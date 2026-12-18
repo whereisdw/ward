@@ -3,11 +3,13 @@
 Prints {"asof", "values": {"users": {"cur": last 7 days, "prev": the 7 days before}}}.
 GitHub only gives running totals, so each run appends a snapshot to
 ~/.local/state/ward/downloads.tsv and windows are differences between snapshots.
+Our own checks (scripts/try-install logs them in self.tsv) are subtracted.
 Exits non-zero when it cannot measure."""
 import datetime as dt, json, pathlib, subprocess, sys, urllib.request
 
 REPO = "whereisdw/ward"
 STATE = pathlib.Path.home() / ".local/state/ward/downloads.tsv"
+SELF = STATE.with_name("self.tsv")
 
 
 def releases():
@@ -48,5 +50,13 @@ if w1 is None:
     sys.exit("unmeasurable: no snapshot 7 days back")
 if w2 is None:
     sys.exit("unmeasurable: no snapshot 14 days back")
-prev = w1 - w2
-print(json.dumps({"asof": now.isoformat(), "values": {"users": {"cur": total - w1, "prev": prev}}}))
+mine = [dt.datetime.fromisoformat(l.split("\t")[0]) for l in (SELF.read_text().split("\n") if SELF.exists() else []) if l]
+
+
+def own(a, b):
+    return sum(1 for t in mine if a < t <= b)
+
+
+cur = max(0, total - w1 - own(now - dt.timedelta(days=7), now))
+prev = max(0, w1 - w2 - own(now - dt.timedelta(days=14), now - dt.timedelta(days=7)))
+print(json.dumps({"asof": now.isoformat(), "values": {"users": {"cur": cur, "prev": prev}}}))

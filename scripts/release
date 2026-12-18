@@ -22,6 +22,12 @@ curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh
 ward audit
 \`\`\`
 NOTES
-after=$(scripts/ship-fingerprint)
+# The public API is CDN-cached (~1 min), so wait for the customer-side view to catch up.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  after=$(scripts/ship-fingerprint 2>/dev/null || echo none)
+  [ "$before" = "$after" ] || break
+  sleep 10
+done
 [ "$before" != "$after" ] || { echo "release: customer fingerprint did not change" >&2; exit 1; }
+scripts/try-install | grep -q "$v" || { echo "release: install.sh did not deliver $v" >&2; exit 1; }
 echo "shipped: $after"

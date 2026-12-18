@@ -1,0 +1,11 @@
+#!/bin/sh
+# Customer-side check: install the latest release into a throwaway HOME exactly as a customer would,
+# run it, and log this download as ours so scripts/number does not count it as a user.
+set -eu
+cd "$(dirname "$0")/.."
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+log="$HOME/.local/state/ward/self.tsv"; mkdir -p "$(dirname "$log")"
+printf '%s\t1\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" >> "$log"
+HOME=$t sh -c 'curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh' >/dev/null
+HOME=$t "$t/.local/bin/ward" audit --json | grep -q '"sessions":0'
+"$t/.local/bin/ward" --version
