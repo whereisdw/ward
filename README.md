@@ -1,0 +1,58 @@
+# ward
+
+**See what your AI coding agents already did on your Mac.**
+
+Claude Code and Codex run shell commands, read files and fetch URLs for you all day.
+`ward audit` reads their local session logs and counts, in seconds:
+
+- agent actions that named a **secret file** (`~/.ssh`, `.env`, cloud credentials, keychain)
+- **live-looking secrets sent to the model** (API keys and private keys inside tool input or output)
+- **destructive commands** (`rm -rf`, `git reset --hard`, force push, `DROP TABLE`)
+- commands that **reached the network** (curl, ssh, git push, publish, web fetch) and how many hosts
+
+```
+ward audit · last 30 days · 412 sessions · 18,204 agent actions (Claude Code 15,911 · Codex 2,293) · 2.1s
+Read-only. Nothing left this Mac.
+
+  ✗     37  agent actions that named a secret file   (~/.ssh, .env, cloud credentials, keychain)
+  ✗      4  live-looking secrets sent to the model   (API keys / private keys in tool input or output)
+  !     61  destructive commands                     (rm -rf, reset --hard, force push, DROP TABLE)
+  !    904  commands that reached the network        (curl, ssh, git push, publish, web fetch · 58 hosts)
+
+  live-looking secrets sent to the model — latest 4:
+    2026-12-17  Claude Code  AWS key appeared in tool output [masked]
+    ...
+```
+
+It is **read-only**: no writes, no network, no telemetry. Secrets are always printed as `[masked]`.
+Single Rust binary, ~2.5 MB.
+
+## Install (Apple Silicon macOS)
+
+```sh
+curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
+ward audit            # last 30 days
+ward audit --days 7   # shorter window
+ward audit --json     # counts only, for scripts
+```
+
+Installs to `~/.local/bin/ward`, no sudo, checksum verified.
+Other platforms: `cargo install --git https://github.com/whereisdw/ward`.
+
+## What it reads
+
+- `~/.claude/projects/**/*.jsonl` (Claude Code)
+- `~/.codex/sessions/**/*.jsonl` (Codex)
+
+Nothing else. Patterns are in [`src/main.rs`](src/main.rs); a false positive or a miss is a bug — please open an issue.
+
+## What's next
+
+`audit` shows what already happened. The next step is stopping it before it happens:
+a kernel sandbox around the agent, a secret-free environment, an allow-list for network hosts,
+and 10 ms undo for every file the agent touches.
+If you want that, ⭐ the repo or open an issue saying which agent you use — that decides what ships first.
+
+## License
+
+MIT

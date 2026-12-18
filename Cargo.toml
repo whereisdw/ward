@@ -1,0 +1,17 @@
+[package]
+name = "ward"
+version = "0.1.0"
+edition = "2024"
+description = "See what your AI coding agents (Claude Code, Codex) already did on your Mac: secret files, leaked keys, destructive and network commands."
+license = "MIT"
+repository = "https://github.com/whereisdw/ward"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
+
+[dependencies]
+rayon = "1.12.0"
+regex = "1.13.2"
+serde_json = "1.0.157"

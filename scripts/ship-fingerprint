@@ -1,0 +1,13 @@
+#!/bin/sh
+# Customer-side fingerprint: latest public release tag + digest of its downloadable assets.
+# Changes only when what a customer can download changes. Non-zero exit if unmeasurable.
+set -eu
+repo=whereisdw/ward
+json=$(curl -fsS --max-time 20 "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null || gh api "repos/$repo/releases/latest" 2>/dev/null) || { echo "unmeasurable: no public release" >&2; exit 1; }
+printf '%s' "$json" | python3 -I -c '
+import hashlib, json, sys
+r = json.load(sys.stdin)
+assets = sorted((a["name"], a["size"], a["updated_at"]) for a in r.get("assets", []))
+if not r.get("tag_name") or not assets: sys.exit("unmeasurable: release has no assets")
+print(r["tag_name"], hashlib.sha256(json.dumps(assets).encode()).hexdigest()[:16])
+'

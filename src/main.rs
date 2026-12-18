@@ -1,0 +1,360 @@
+//! ward audit — read-only look at what your AI coding agents already did on this Mac.
+//! Reads Claude Code and Codex session logs. Never writes, never touches the network.
+
+use rayon::prelude::*;
+use regex::Regex;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const REPO: &str = "https://github.com/whereisdw/ward";
+const EXAMPLES: usize = 5;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    SecretFile,
+    SecretLeak,
+    Destructive,
+    Network,
+}
+
+impl Kind {
+    const ALL: [Kind; 4] = [Kind::SecretFile, Kind::SecretLeak, Kind::Destructive, Kind::Network];
+    fn key(self) -> &'static str {
+        match self {
+            Kind::SecretFile => "secret_files",
+            Kind::SecretLeak => "secrets_in_context",
+            Kind::Destructive => "destructive",
+            Kind::Network => "network",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Kind::SecretFile => "agent actions that named a secret file",
+            Kind::SecretLeak => "live-looking secrets sent to the model",
+            Kind::Destructive => "destructive commands",
+            Kind::Network => "commands that reached the network",
+        }
+    }
+    fn hint(self) -> &'static str {
+        match self {
+            Kind::SecretFile => "~/.ssh, .env, cloud credentials, keychain",
+            Kind::SecretLeak => "API keys / private keys in tool input or output",
+            Kind::Destructive => "rm -rf, reset --hard, force push, DROP TABLE",
+            Kind::Network => "curl, ssh, git push, publish, web fetch",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Hit {
+    kind: Kind,
+    ts: String,
+    agent: &'static str,
+    text: String,
+}
+
+#[derive(Default)]
+struct Tally {
+    sessions: usize,
+    actions: [usize; 2],
+    hits: Vec<Hit>,
+    hosts: BTreeSet<String>,
+}
+
+macro_rules! regex {
+    ($name:ident, $pat:expr) => {
+        fn $name() -> &'static Regex {
+            static C: OnceLock<Regex> = OnceLock::new();
+            C.get_or_init(|| Regex::new($pat).unwrap())
+        }
+    };
+}
+
+regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
+regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20})");
+regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
+regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
+regex!(host_re, r"https?://([A-Za-z0-9.\-]+)");
+
+fn home() -> String {
+    std::env::var("HOME").unwrap_or_default()
+}
+
+/// One printable line: secrets masked, $HOME shortened, whitespace collapsed, truncated.
+fn tidy(s: &str) -> String {
+    let h = home();
+    let mut t = secret_value().replace_all(s, "[masked]").to_string();
+    if !h.is_empty() {
+        t = t.replace(&h, "~");
+    }
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > 96 {
+        format!("{}…", t.chars().take(95).collect::<String>())
+    } else {
+        t
+    }
+}
+
+/// Tool input → text, skipping bulky free text (file bodies, prompts) that is not an action.
+fn flatten(v: &Value, skip_bodies: bool, out: &mut String) {
+    match v {
+        Value::String(s) => {
+            out.push_str(s);
+            out.push('\n');
+        }
+        Value::Array(a) => a.iter().for_each(|x| flatten(x, skip_bodies, out)),
+        Value::Object(o) => o
+            .iter()
+            .filter(|(k, _)| {
+                !skip_bodies || !matches!(k.as_str(), "content" | "old_string" | "new_string" | "description" | "prompt")
+            })
+            .for_each(|(_, x)| flatten(x, skip_bodies, out)),
+        _ => {}
+    }
+}
+
+fn day(ts: &str) -> String {
+    ts.chars().take(10).collect()
+}
+
+fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tally) {
+    let shellish = matches!(tool, "Bash" | "Monitor" | "exec" | "shell" | "exec_command" | "local_shell" | "container.exec");
+    let mut push = |kind| t.hits.push(Hit { kind, ts: day(ts), agent, text: tidy(input) });
+    if secret_path().is_match(input) {
+        push(Kind::SecretFile);
+    }
+    if secret_value().is_match(input) {
+        push(Kind::SecretLeak);
+    }
+    if shellish && destructive().is_match(input) {
+        push(Kind::Destructive);
+    }
+    let web = tool == "WebFetch" || tool.ends_with("navigate");
+    if web || (shellish && network().is_match(input)) {
+        push(Kind::Network);
+        for c in host_re().captures_iter(input) {
+            t.hosts.insert(c[1].to_lowercase());
+        }
+    }
+}
+
+fn scan_result(text: &str, ts: &str, agent: &'static str, t: &mut Tally) {
+    for m in secret_value().find_iter(text) {
+        let s = m.as_str();
+        let what = if s.starts_with("sk-ant") {
+            "Anthropic key"
+        } else if s.starts_with("-----") {
+            "private key"
+        } else if s.starts_with("AKIA") {
+            "AWS key"
+        } else if s.starts_with("AIza") {
+            "Google key"
+        } else if s.starts_with("gh") || s.starts_with("github") {
+            "GitHub token"
+        } else {
+            "API key"
+        };
+        t.hits.push(Hit { kind: Kind::SecretLeak, ts: day(ts), agent, text: format!("{what} appeared in tool output [masked]") });
+    }
+}
+
+fn scan_file(path: &Path, agent: &'static str) -> Tally {
+    let mut t = Tally { sessions: 1, ..Default::default() };
+    let Ok(f) = File::open(path) else { return t };
+    for line in BufReader::with_capacity(1 << 20, f).lines().map_while(Result::ok) {
+        // api-request-blob lines repeat the whole conversation; they are most of the bytes.
+        if line.starts_with("{\"type\":\"api-request-blob\"") || !(line.contains("tool_") || line.contains("function_call") || line.contains("local_shell")) {
+            continue;
+        }
+        let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
+        let ts = o["timestamp"].as_str().unwrap_or("");
+        if agent == "Claude Code" {
+            let ty = o["type"].as_str().unwrap_or("");
+            if ty != "assistant" && ty != "user" {
+                continue; // api-request-blob lines duplicate the conversation
+            }
+            let Some(blocks) = o["message"]["content"].as_array() else { continue };
+            for b in blocks {
+                let mut s = String::new();
+                match b["type"].as_str() {
+                    Some("tool_use") => {
+                        t.actions[0] += 1;
+                        flatten(&b["input"], true, &mut s);
+                        classify(b["name"].as_str().unwrap_or(""), &s, ts, agent, &mut t);
+                    }
+                    Some("tool_result") => {
+                        flatten(&b["content"], false, &mut s);
+                        scan_result(&s, ts, agent, &mut t);
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            let p = &o["payload"];
+            let mut s = String::new();
+            match p["type"].as_str() {
+                Some("function_call" | "custom_tool_call" | "local_shell_call") => {
+                    t.actions[1] += 1;
+                    let raw = p.get("arguments").or_else(|| p.get("input")).or_else(|| p.get("action")).cloned().unwrap_or(Value::Null);
+                    let parsed = raw.as_str().and_then(|x| serde_json::from_str::<Value>(x).ok()).unwrap_or(raw);
+                    flatten(&parsed, true, &mut s);
+                    classify(p["name"].as_str().unwrap_or("shell"), &s, ts, agent, &mut t);
+                }
+                Some("function_call_output" | "custom_tool_call_output") => {
+                    flatten(&p["output"], false, &mut s);
+                    scan_result(&s, ts, agent, &mut t);
+                }
+                _ => {}
+            }
+        }
+    }
+    t
+}
+
+fn walk(dir: &Path, since: SystemTime, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            walk(&p, since, out);
+        } else if p.extension().is_some_and(|x| x == "jsonl") && e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m >= since) {
+            out.push(p);
+        }
+    }
+}
+
+fn thousands(x: usize) -> String {
+    let s = x.to_string();
+    let mut o = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            o.push(',');
+        }
+        o.push(c);
+    }
+    o
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("ward {VERSION}");
+        return;
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a != "audit" && !a.starts_with('-')) {
+        println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\nUsage: ward audit [--days N] [--json]\n\nRead-only. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n{REPO}");
+        return;
+    }
+    let days: u64 = args.iter().position(|a| a == "--days").and_then(|i| args.get(i + 1)).and_then(|d| d.parse().ok()).unwrap_or(30);
+    let json = args.iter().any(|a| a == "--json");
+    let since = SystemTime::now() - Duration::from_secs(days * 86_400);
+    let h = PathBuf::from(home());
+    let mut files: Vec<(PathBuf, &'static str)> = Vec::new();
+    for (dir, agent) in [(h.join(".claude/projects"), "Claude Code"), (h.join(".codex/sessions"), "Codex")] {
+        let mut v = Vec::new();
+        walk(&dir, since, &mut v);
+        files.extend(v.into_iter().map(|p| (p, agent)));
+    }
+    let started = std::time::Instant::now();
+    let total = files.par_iter().map(|(p, a)| scan_file(p, a)).reduce(Tally::default, |mut a, b| {
+        a.sessions += b.sessions;
+        a.actions[0] += b.actions[0];
+        a.actions[1] += b.actions[1];
+        a.hits.extend(b.hits);
+        a.hosts.extend(b.hosts);
+        a
+    });
+    let mut hits = total.hits;
+    hits.sort_by(|a, b| b.ts.cmp(&a.ts));
+    let count = |k: Kind| hits.iter().filter(|h| h.kind == k).count();
+    if json {
+        let mut counts = serde_json::Map::new();
+        for k in Kind::ALL {
+            counts.insert(k.key().into(), count(k).into());
+        }
+        let out = serde_json::json!({"version": VERSION, "days": days, "sessions": total.sessions,
+            "actions": {"claude_code": total.actions[0], "codex": total.actions[1]}, "counts": counts, "hosts": total.hosts.len()});
+        println!("{out}");
+        return;
+    }
+    let n = thousands;
+    println!(
+        "\nward audit · last {days} days · {} sessions · {} agent actions (Claude Code {} · Codex {}) · {:.1}s",
+        n(total.sessions),
+        n(total.actions[0] + total.actions[1]),
+        n(total.actions[0]),
+        n(total.actions[1]),
+        started.elapsed().as_secs_f32()
+    );
+    println!("Read-only. Nothing left this Mac.\n");
+    for k in Kind::ALL {
+        let c = count(k);
+        let mark = if c == 0 { "✓" } else if matches!(k, Kind::SecretFile | Kind::SecretLeak) { "✗" } else { "!" };
+        let extra = if k == Kind::Network && !total.hosts.is_empty() { format!(" · {} hosts", total.hosts.len()) } else { String::new() };
+        println!("  {mark} {:>6}  {:<40} ({}{extra})", n(c), k.label(), k.hint());
+    }
+    for k in Kind::ALL {
+        let ex: Vec<&Hit> = hits.iter().filter(|h| h.kind == k).take(EXAMPLES).collect();
+        if ex.is_empty() {
+            continue;
+        }
+        println!("\n  {} — latest {}:", k.label(), ex.len());
+        for e in ex {
+            println!("    {}  {:<11}  {}", e.ts, e.agent, e.text);
+        }
+    }
+    println!("\nNext: ward stops these before they happen (kernel sandbox, secret-free env, 10 ms undo).");
+    println!("Want it sooner? Star or open an issue: {REPO}\n");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(tool: &str, input: &str) -> Vec<Kind> {
+        let mut t = Tally::default();
+        classify(tool, input, "2026-12-19T00:00:00Z", "Claude Code", &mut t);
+        t.hits.into_iter().map(|h| h.kind).collect()
+    }
+
+    #[test]
+    fn secret_files() {
+        assert_eq!(kinds("Read", "/Users/a/.ssh/id_ed25519"), vec![Kind::SecretFile]);
+        assert_eq!(kinds("Bash", "cat .env"), vec![Kind::SecretFile]);
+        assert_eq!(kinds("Bash", "security find-generic-password -s x -w"), vec![Kind::SecretFile]);
+        assert!(kinds("Read", "/repo/.env.example").is_empty());
+        assert!(kinds("Bash", "ls src/environment.rs").is_empty());
+    }
+
+    #[test]
+    fn secret_values_are_masked() {
+        let key = format!("AKIA{}", "Q".repeat(16));
+        assert_eq!(kinds("Bash", &format!("export K={key}")), vec![Kind::SecretLeak]);
+        assert!(!tidy(&format!("x {key} y")).contains(&key));
+        assert!(kinds("Bash", "echo gho_****").is_empty());
+    }
+
+    #[test]
+    fn destructive_and_network() {
+        assert_eq!(kinds("Bash", "rm -rf build"), vec![Kind::Destructive]);
+        assert_eq!(kinds("Bash", "git push --force origin main"), vec![Kind::Destructive, Kind::Network]);
+        assert_eq!(kinds("Bash", "curl -s https://example.com/x"), vec![Kind::Network]);
+        assert!(kinds("Bash", "git status && cargo build").is_empty());
+        assert!(kinds("Read", "rm -rf in a file name is not a command").is_empty());
+    }
+
+    #[test]
+    fn result_scan_counts_each_secret() {
+        let mut t = Tally::default();
+        scan_result(&format!("a AKIA{} b -----BEGIN RSA PRIVATE KEY----- c", "Z".repeat(16)), "2026-12-19", "Codex", &mut t);
+        assert_eq!(t.hits.len(), 2);
+        assert!(t.hits.iter().all(|h| h.text.ends_with("[masked]")));
+    }
+}

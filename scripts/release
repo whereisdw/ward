@@ -1,0 +1,27 @@
+#!/bin/sh
+# The one way to ship: test → build → package → GitHub release (customer side) → fingerprint check.
+# Usage: scripts/release            (version comes from Cargo.toml)
+set -eu
+cd "$(dirname "$0")/.."
+v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+[ -z "$(git status --porcelain)" ] || { echo "release: commit first" >&2; exit 1; }
+cargo test --release -q
+cargo build --release -q
+out=dist; rm -rf "$out"; mkdir -p "$out"
+tar -czf "$out/ward-darwin-arm64.tar.gz" -C target/release ward
+(cd "$out" && shasum -a 256 ward-darwin-arm64.tar.gz > ward-darwin-arm64.tar.gz.sha256)
+cp install.sh "$out/install.sh"
+"$out/../target/release/ward" --version | grep -q "$v"
+before=$(scripts/ship-fingerprint 2>/dev/null || echo none)
+git push -q origin main
+gh release create "v$v" "$out"/* --title "ward v$v" --notes-file - <<NOTES
+Install (Apple Silicon macOS):
+
+\`\`\`sh
+curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
+ward audit
+\`\`\`
+NOTES
+after=$(scripts/ship-fingerprint)
+[ "$before" != "$after" ] || { echo "release: customer fingerprint did not change" >&2; exit 1; }
+echo "shipped: $after"
