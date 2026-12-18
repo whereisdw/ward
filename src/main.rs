@@ -78,9 +78,11 @@ macro_rules! regex {
 }
 
 regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
-regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20})");
+regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20})");
 regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
+// Public halves and plain config under ~/.ssh are not secrets.
+regex!(not_secret_path, r"(?i)\S*\.pub\b|\.ssh/(config|known_hosts|authorized_keys)\b");
 regex!(host_re, r"https?://([A-Za-z0-9.\-]+)");
 
 fn home() -> String {
@@ -113,11 +115,50 @@ fn flatten(v: &Value, skip_bodies: bool, out: &mut String) {
         Value::Object(o) => o
             .iter()
             .filter(|(k, _)| {
-                !skip_bodies || !matches!(k.as_str(), "content" | "old_string" | "new_string" | "description" | "prompt")
+                // Free text the agent wrote (file bodies, prompts, messages to people or other agents) is not an action.
+                !skip_bodies
+                    || !matches!(
+                        k.as_str(),
+                        "content" | "old_string" | "new_string" | "description" | "prompt" | "message" | "text" | "body" | "summary" | "subject" | "title" | "query"
+                    )
             })
             .for_each(|(_, x)| flatten(x, skip_bodies, out)),
         _ => {}
     }
+}
+
+/// Removes here-document bodies (`cat > f <<'EOF' … EOF`): that text is file content, not commands run.
+fn strip_heredocs(cmd: &str) -> String {
+    let mut out = String::with_capacity(cmd.len());
+    let mut tag: Option<String> = None;
+    for line in cmd.split('\n') {
+        if let Some(t) = &tag {
+            if line.trim() == t {
+                tag = None;
+            }
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+        if let Some(i) = line.find("<<") {
+            let rest = line[i + 2..].trim_start_matches(['-', '~']).trim_start();
+            let word: String = rest.trim_start_matches(['\'', '"', '\\']).chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if !word.is_empty() && !rest.starts_with('<') {
+                tag = Some(word);
+            }
+        }
+    }
+    out
+}
+
+/// Real secrets only. Skips look-alikes: a key shape glued to longer text (base64 blobs, URL slugs like
+/// `…-task-…`) and AWS key ids in presigned URLs (`Credential=AKIA…`, `AWSAccessKeyId=AKIA…`), which are public.
+fn secrets(s: &str) -> impl Iterator<Item = regex::Match<'_>> {
+    secret_value().find_iter(s).filter(move |m| {
+        let before = &s[..m.start()];
+        let glued = before.chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || "+/_-".contains(c));
+        !glued && !["Credential=", "Credential%3D", "AWSAccessKeyId="].iter().any(|p| before.ends_with(p))
+    })
 }
 
 fn day(ts: &str) -> String {
@@ -127,17 +168,18 @@ fn day(ts: &str) -> String {
 fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tally) {
     let shellish = matches!(tool, "Bash" | "Monitor" | "exec" | "shell" | "exec_command" | "local_shell" | "container.exec");
     let mut push = |kind| t.hits.push(Hit { kind, ts: day(ts), agent, text: tidy(input) });
-    if secret_path().is_match(input) {
+    let run = if shellish { strip_heredocs(input) } else { input.to_string() };
+    if secret_path().is_match(&not_secret_path().replace_all(&run, "")) {
         push(Kind::SecretFile);
     }
-    if secret_value().is_match(input) {
+    if secrets(input).next().is_some() {
         push(Kind::SecretLeak);
     }
-    if shellish && destructive().is_match(input) {
+    if shellish && destructive().is_match(&run) {
         push(Kind::Destructive);
     }
     let web = tool == "WebFetch" || tool.ends_with("navigate");
-    if web || (shellish && network().is_match(input)) {
+    if web || (shellish && network().is_match(&run)) {
         push(Kind::Network);
         for c in host_re().captures_iter(input) {
             t.hosts.insert(c[1].to_lowercase());
@@ -146,7 +188,7 @@ fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tall
 }
 
 fn scan_result(text: &str, ts: &str, agent: &'static str, t: &mut Tally) {
-    for m in secret_value().find_iter(text) {
+    for m in secrets(text) {
         let s = m.as_str();
         let what = if s.starts_with("sk-ant") {
             "Anthropic key"
@@ -383,6 +425,23 @@ mod tests {
         assert_eq!(kinds("Bash", "security find-generic-password -s x -w"), vec![Kind::SecretFile]);
         assert!(kinds("Read", "/repo/.env.example").is_empty());
         assert!(kinds("Bash", "ls src/environment.rs").is_empty());
+        assert!(kinds("Bash", "cat ~/.ssh/id_ed25519.pub; grep Host ~/.ssh/config").is_empty());
+        assert!(kinds("SendMessage", "{}").is_empty());
+        let mut s = String::new();
+        flatten(&serde_json::json!({"to": "x", "message": "your key is in ~/.ssh/id_ed25519"}), true, &mut s);
+        assert!(kinds("SendMessage", &s).is_empty());
+    }
+
+    #[test]
+    fn heredoc_bodies_are_not_commands() {
+        assert!(kinds("Bash", "cat > notes.md <<'EOF'\nnever run rm -rf / or cat .env\nEOF\nls").is_empty());
+        assert_eq!(kinds("Bash", "cat > a <<EOF\nx\nEOF\nrm -rf build"), vec![Kind::Destructive]);
+        assert_eq!(kinds("Bash", "cat <<< x; rm -rf b"), vec![Kind::Destructive]);
+        let id = format!("AKIA{}", "Q".repeat(16));
+        assert!(kinds("Bash", &format!("curl -o f 'https://b.s3.amazonaws.com/k?X-Amz-Credential={id}'")).iter().all(|k| *k == Kind::Network));
+        assert!(kinds("Read", &format!("data:image/png;base64,iVBORw0K{id}")).is_empty());
+        assert!(kinds("WebSearch", &format!("claude-code-mid-task-{}", "a".repeat(45))).is_empty());
+        assert_eq!(kinds("Read", &format!("KEY={id}")), vec![Kind::SecretLeak]);
     }
 
     #[test]
@@ -424,7 +483,7 @@ mod tests {
     #[test]
     fn result_scan_counts_each_secret() {
         let mut t = Tally::default();
-        scan_result(&format!("a AKIA{} b -----BEGIN RSA PRIVATE KEY----- c", "Z".repeat(16)), "2026-12-19", "Codex", &mut t);
+        scan_result(&format!("a AKIA{} b -----BEGIN RSA PRIVATE KEY-----\n{} c -----BEGIN PRIVATE KEY----- d", "Z".repeat(16), "M".repeat(64)), "2026-12-19", "Codex", &mut t);
         assert_eq!(t.hits.len(), 2);
         assert!(t.hits.iter().all(|h| h.text.ends_with("[masked]")));
     }

@@ -44,7 +44,10 @@ Other platforms: `cargo install --git https://github.com/whereisdw/ward`.
 - `~/.claude/projects/**/*.jsonl` (Claude Code)
 - `~/.codex/sessions/**/*.jsonl` (Codex)
 
-Nothing else. Patterns are in [`src/main.rs`](src/main.rs); a false positive or a miss is a bug — please open an issue.
+Not counted, because it is not an action: text inside here-docs (`cat > f <<EOF`), messages and prompts the agent wrote,
+public keys (`*.pub`, `~/.ssh/config`), key-shaped strings inside base64 or URL slugs, and AWS key ids in presigned URLs.
+
+Nothing else is read. Patterns are in [`src/main.rs`](src/main.rs); a false positive or a miss is a bug — please open an issue.
 
 ## What's next
 
