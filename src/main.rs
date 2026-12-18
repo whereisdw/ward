@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
@@ -71,7 +71,8 @@ macro_rules! regex {
     ($name:ident, $pat:expr) => {
         fn $name() -> &'static Regex {
             static C: OnceLock<Regex> = OnceLock::new();
-            C.get_or_init(|| Regex::new($pat).unwrap())
+            // ASCII word boundaries: Unicode \b drops non-English logs onto the slow engine (10x).
+            C.get_or_init(|| Regex::new(&$pat.replace(r"\b", r"(?-u:\b)")).unwrap())
         }
     };
 }
@@ -164,33 +165,68 @@ fn scan_result(text: &str, ts: &str, agent: &'static str, t: &mut Tally) {
     }
 }
 
-fn scan_file(path: &Path, agent: &'static str) -> Tally {
-    let mut t = Tally { sessions: 1, ..Default::default() };
-    let Ok(f) = File::open(path) else { return t };
-    for line in BufReader::with_capacity(1 << 20, f).lines().map_while(Result::ok) {
-        // api-request-blob lines repeat the whole conversation; they are most of the bytes.
-        if line.starts_with("{\"type\":\"api-request-blob\"") || !(line.contains("tool_") || line.contains("function_call") || line.contains("local_shell")) {
-            continue;
+/// Big session files (GBs) are split into byte ranges so all cores share them.
+const CHUNK: u64 = 32 << 20;
+
+/// Scans the lines that start inside [start, end) of one session file.
+fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64) -> Tally {
+    let mut t = Tally { sessions: usize::from(start == 0), ..Default::default() };
+    let Ok(mut f) = File::open(path) else { return t };
+    let mut pos = start.saturating_sub(1);
+    if f.seek(SeekFrom::Start(pos)).is_err() {
+        return t;
+    }
+    let mut r = BufReader::with_capacity(1 << 20, f);
+    let mut buf = Vec::new();
+    if start > 0 {
+        pos += r.read_until(b'\n', &mut buf).unwrap_or(0) as u64; // the line we start inside belongs to the previous range
+    }
+    while pos < end {
+        buf.clear();
+        match r.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => pos += n as u64,
         }
-        let Ok(o) = serde_json::from_str::<Value>(&line) else { continue };
+        if let Ok(line) = std::str::from_utf8(&buf) {
+            scan_line(line, agent, &mut t);
+        }
+    }
+    t
+}
+
+fn scan_line(line: &str, agent: &'static str, t: &mut Tally) {
+    {
+        // api-request-blob lines repeat the whole conversation; they are most of the bytes.
+        if line.starts_with("{\"type\":\"api-request-blob\"") {
+            return;
+        }
+        // Parsing is the cost. Tool outputs are most of the bytes, but only matter when they hold a secret,
+        // so parse a line only if it carries an action or a raw secret match.
+        let action = ["\"type\":\"tool_use\"", "\"type\":\"function_call\"", "\"type\":\"custom_tool_call\"", "\"type\":\"local_shell_call\""]
+            .iter()
+            .any(|k| line.contains(k));
+        if !action && !secret_value().is_match(line) {
+            return;
+        }
+        let Ok(o) = serde_json::from_str::<Value>(line) else { return };
         let ts = o["timestamp"].as_str().unwrap_or("");
         if agent == "Claude Code" {
             let ty = o["type"].as_str().unwrap_or("");
             if ty != "assistant" && ty != "user" {
-                continue; // api-request-blob lines duplicate the conversation
+                return; // api-request-blob lines duplicate the conversation
             }
-            let Some(blocks) = o["message"]["content"].as_array() else { continue };
+            let Some(blocks) = o["message"]["content"].as_array() else { return };
             for b in blocks {
                 let mut s = String::new();
                 match b["type"].as_str() {
                     Some("tool_use") => {
                         t.actions[0] += 1;
                         flatten(&b["input"], true, &mut s);
-                        classify(b["name"].as_str().unwrap_or(""), &s, ts, agent, &mut t);
+                        classify(b["name"].as_str().unwrap_or(""), &s, ts, agent, t);
                     }
                     Some("tool_result") => {
                         flatten(&b["content"], false, &mut s);
-                        scan_result(&s, ts, agent, &mut t);
+                        scan_result(&s, ts, agent, t);
                     }
                     _ => {}
                 }
@@ -204,17 +240,16 @@ fn scan_file(path: &Path, agent: &'static str) -> Tally {
                     let raw = p.get("arguments").or_else(|| p.get("input")).or_else(|| p.get("action")).cloned().unwrap_or(Value::Null);
                     let parsed = raw.as_str().and_then(|x| serde_json::from_str::<Value>(x).ok()).unwrap_or(raw);
                     flatten(&parsed, true, &mut s);
-                    classify(p["name"].as_str().unwrap_or("shell"), &s, ts, agent, &mut t);
+                    classify(p["name"].as_str().unwrap_or("shell"), &s, ts, agent, t);
                 }
                 Some("function_call_output" | "custom_tool_call_output") => {
                     flatten(&p["output"], false, &mut s);
-                    scan_result(&s, ts, agent, &mut t);
+                    scan_result(&s, ts, agent, t);
                 }
                 _ => {}
             }
         }
     }
-    t
 }
 
 fn walk(dir: &Path, since: SystemTime, out: &mut Vec<PathBuf>) {
@@ -262,8 +297,19 @@ fn main() {
         walk(&dir, since, &mut v);
         files.extend(v.into_iter().map(|p| (p, agent)));
     }
+    let ranges: Vec<(&Path, &'static str, u64, u64)> = files
+        .iter()
+        .flat_map(|(p, a)| {
+            let len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+            (0..len.div_ceil(CHUNK).max(1)).map(move |i| (p.as_path(), *a, i * CHUNK, ((i + 1) * CHUNK).min(len)))
+        })
+        .collect();
+    if !json && !files.is_empty() {
+        let bytes: u64 = ranges.iter().map(|r| r.3 - r.2).sum();
+        eprintln!("Scanning {} session logs ({:.1} GB)…", thousands(files.len()), bytes as f64 / 1e9);
+    }
     let started = std::time::Instant::now();
-    let total = files.par_iter().map(|(p, a)| scan_file(p, a)).reduce(Tally::default, |mut a, b| {
+    let total = ranges.par_iter().map(|&(p, a, s, e)| scan_range(p, a, s, e)).reduce(Tally::default, |mut a, b| {
         a.sessions += b.sessions;
         a.actions[0] += b.actions[0];
         a.actions[1] += b.actions[1];
@@ -285,6 +331,12 @@ fn main() {
         return;
     }
     let n = thousands;
+    if total.sessions == 0 {
+        println!("\nward audit · last {days} days · no Claude Code or Codex sessions found");
+        println!("Looked in ~/.claude/projects and ~/.codex/sessions. Nothing to report yet — not the same as safe.");
+        println!("Older history? Try: ward audit --days 365\n");
+        return;
+    }
     println!(
         "\nward audit · last {days} days · {} sessions · {} agent actions (Claude Code {} · Codex {}) · {:.1}s",
         n(total.sessions),
@@ -348,6 +400,25 @@ mod tests {
         assert_eq!(kinds("Bash", "curl -s https://example.com/x"), vec![Kind::Network]);
         assert!(kinds("Bash", "git status && cargo build").is_empty());
         assert!(kinds("Read", "rm -rf in a file name is not a command").is_empty());
+    }
+
+    #[test]
+    fn split_ranges_match_whole_file() {
+        let line = |i: usize| format!("{{\"type\":\"assistant\",\"timestamp\":\"2026-12-19\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"rm -rf b{i} && curl https://h{i}.io\"}}}}]}}}}\n");
+        let body: String = (0..300).map(line).collect();
+        let p = std::env::temp_dir().join(format!("ward-split-{}.jsonl", std::process::id()));
+        std::fs::write(&p, &body).unwrap();
+        let len = body.len() as u64;
+        let whole = scan_range(&p, "Claude Code", 0, len);
+        for step in [1u64, 7, 64, 333, 4096] {
+            let parts: Vec<Tally> = (0..len.div_ceil(step)).map(|i| scan_range(&p, "Claude Code", i * step, ((i + 1) * step).min(len))).collect();
+            assert_eq!(parts.iter().map(|t| t.actions[0]).sum::<usize>(), whole.actions[0], "step {step}");
+            assert_eq!(parts.iter().map(|t| t.hits.len()).sum::<usize>(), whole.hits.len(), "step {step}");
+            assert_eq!(parts.iter().map(|t| t.sessions).sum::<usize>(), 1);
+        }
+        assert_eq!(whole.actions[0], 300);
+        assert_eq!(whole.hosts.len(), 300);
+        std::fs::remove_file(&p).ok();
     }
 
     #[test]
