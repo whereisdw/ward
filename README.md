@@ -49,6 +49,15 @@ ward audit --json     # counts only, for scripts
 
 Other platforms (or with Rust): `cargo install ward-audit` — the command is still `ward`.
 
+As a Claude Code plugin:
+
+```sh
+/plugin marketplace add whereisdw/ward
+/plugin install ward@ward
+```
+
+Then run `/ward:audit` (or `/ward:audit --days 7`) inside Claude Code.
+
 ## What it reads
 
 - `~/.claude/projects/**/*.jsonl` (Claude Code)
