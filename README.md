@@ -30,13 +30,23 @@ Single Rust binary, ~2.5 MB.
 ## Install (Apple Silicon macOS)
 
 ```sh
+brew install whereisdw/ward/ward
+```
+
+Or without Homebrew (installs to `~/.local/bin/ward`, no sudo, checksum verified):
+
+```sh
 curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
+```
+
+Then run:
+
+```sh
 ward audit            # last 30 days
 ward audit --days 7   # shorter window
 ward audit --json     # counts only, for scripts
 ```
 
-Installs to `~/.local/bin/ward`, no sudo, checksum verified.
 Other platforms (or with Rust): `cargo install ward-audit` — the command is still `ward`.
 
 ## What it reads
