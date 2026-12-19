@@ -37,7 +37,7 @@ ward audit --json     # counts only, for scripts
 ```
 
 Installs to `~/.local/bin/ward`, no sudo, checksum verified.
-Other platforms: `cargo install --git https://github.com/whereisdw/ward`.
+Other platforms (or with Rust): `cargo install ward-audit` — the command is still `ward`.
 
 ## What it reads
 
