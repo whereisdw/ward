@@ -55,6 +55,24 @@ ward audit --json        # counts only, for scripts
 
 `ward audit` is read-only by default. Only `--since-last` writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
 
+### Share a 5-line anonymous summary
+
+Copy a safe 5-line summary straight to your clipboard on macOS:
+
+```sh
+ward audit --share | pbcopy
+```
+
+Example output (counts and install link only — no file paths, hostnames, or raw secret values):
+
+```
+ward audit (last 30 days) · 412 sessions · 18,204 agent actions
+  37 secret-file hits · 4 live-looking secrets sent to model
+  61 destructive commands · 904 network commands (58 hosts)
+  Read-only local scan · no paths or secrets included
+  Install: https://github.com/whereisdw/ward
+```
+
 Other platforms (or with Rust): `cargo install ward-audit` — the command is still `ward`.
 
 As a Claude Code plugin:
