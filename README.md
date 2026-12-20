@@ -2,6 +2,10 @@
 
 **See what your AI coding agents already did on your Mac.**
 
+```sh
+curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
+```
+
 Claude Code and Codex run shell commands, read files and fetch URLs for you all day.
 `ward audit` reads their local session logs and counts, in seconds:
 
@@ -78,13 +82,11 @@ public keys (`*.pub`, `~/.ssh/config`), key-shaped strings inside base64 or URL 
 
 Nothing else is read. Patterns are in [`src/main.rs`](src/main.rs); a false positive or a miss is a bug — please open an issue.
 
-## What's next
+## What's next (planned)
 
-`audit` shows what already happened. The next step is stopping it before it happens:
-a kernel sandbox around the agent, a secret-free environment, an allow-list for network hosts,
-and 10 ms undo for every file the agent touches.
-If you want that, ⭐ the repo or open an issue saying which agent you use — that decides what ships first.
-Running long agent sessions on a MacBook? [Lidnight](https://lidnight.app/en/buy/?from=ward) keeps it awake with the lid closed while agents work.
+`audit` is read-only and shows what already happened. Planned future work includes a kernel sandbox around the agent,
+a secret-free environment, an allow-list for network hosts, and fast undo for file edits.
+Running overnight agent sessions on a MacBook? [Lidnight Pro](https://lidnight.app/en/buy/?from=ward) keeps it awake with the lid closed (one-time bundle with ward Pro).
 
 ## License
 

@@ -592,9 +592,8 @@ fn main() {
             println!("    {}  {:<11}  {}", e.ts, e.agent, e.text);
         }
     }
-    println!("\nNext: ward stops these before they happen (kernel sandbox, secret-free env, 10 ms undo).");
-    println!("Running long sessions? Keep your Mac awake while agents work: https://lidnight.app/en/buy/?from=ward");
-    println!("Want it sooner? Star or open an issue: {REPO}\n");
+    println!("\nDaily check: run `ward audit --since-last` tomorrow to see only new risks since today.");
+    println!("Overnight MacBook runs? Lidnight Pro keeps it awake lid-closed (one-time bundle with ward Pro): https://lidnight.app/en/buy/?from=ward\n");
 }
 
 #[cfg(test)]

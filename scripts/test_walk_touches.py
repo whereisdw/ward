@@ -133,6 +133,8 @@ import json, os, pathlib, sys
 args = sys.argv[1:]
 if "--version" in args:
     print("ward 0.1.7-test")
+elif not args or args[0] != "audit":
+    print("Usage: ward audit [--days N] [--since-last] [--share] [--json]")
 elif "--json" in args:
     cp = pathlib.Path(os.environ["HOME"]) / ".local/state/ward/last-audit.json"
     prev = json.loads(cp.read_text(encoding="utf-8"))["iso"] if cp.is_file() else None
@@ -142,6 +144,11 @@ elif "--json" in args:
         cp.write_text(json.dumps({{"iso": iso}}) + "\\n", encoding="utf-8")
     print(json.dumps({{"sessions": 1, "counts": {{"secret_files": 1, "destructive": 1}}, "since_last": "--since-last" in args, "previous_check": prev, "new_risks": 2, "days_checked_7d": 1}}))
 else:
+    home = pathlib.Path(os.environ["HOME"])
+    has_any = any((home / rel).is_dir() and any((home / rel).rglob("*.jsonl")) for rel in (".claude/projects", ".codex/sessions"))
+    if not has_any:
+        print("no Claude Code or Codex sessions found")
+        sys.exit(0)
     print("Read-only. Nothing left this Mac.")
     print("  x 1 agent actions that named a secret file")
     print("  ! 1 destructive commands")

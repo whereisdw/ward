@@ -25,7 +25,8 @@ REPO_URL = "https://github.com/whereisdw/ward"
 INSTALL_URL = "https://github.com/whereisdw/ward/releases/latest/download/install.sh"
 UA = "ward-walk/1.0"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-DEFAULT_SHOT_DIR = pathlib.Path.home() / ".local/state/ward/walk-shots"
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+DEFAULT_SHOT_DIR = REPO_ROOT / ".walk-shots"
 MACOS_BROWSERS = (
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -62,16 +63,23 @@ PAYMENT_PATTERNS = (
 )
 
 
+def _price_sort_key(price: str) -> tuple[float, str]:
+    m = re.search(r"[0-9][0-9,]*(?:\.[0-9]+)?", price)
+    val = float(m.group(0).replace(",", "")) if m else 0.0
+    return (val, price)
+
+
 def extract_prices_and_currencies(body: str) -> tuple[list[str], list[str]]:
+    cleaned = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body, flags=re.I | re.S)
     prices: set[str] = set()
     currencies: list[str] = []
     for code, pat in PRICE_PATTERNS:
-        found = pat.findall(body)
+        found = pat.findall(cleaned)
         if found:
             prices.update(found)
             if code not in currencies:
                 currencies.append(code)
-    return sorted(prices), currencies
+    return sorted(prices, key=_price_sort_key), currencies
 
 
 def extract_payment_methods(body: str) -> list[str]:
@@ -208,12 +216,13 @@ def main() -> None:
     has_install = "install.sh" in html or "brew install whereisdw/ward/ward" in html
     if not (has_prop and has_install):
         emit("landing", ms, 1, f"missing value prop or install command at {final_url}", ok=False)
+    t_shot = time.monotonic()
     try:
         shot_path = capture_landing_screenshot(final_url)
     except Exception as e:
         emit("landing", int((time.monotonic() - t0) * 1000), 1, f"screenshot failed: {e}", ok=False)
-    ms = int((time.monotonic() - t0) * 1000)
-    emit("landing", ms, 1, f"{final_url} HTTP {status}, value prop + install command visible, shot={shot_path}")
+    shot_ms = int((time.monotonic() - t_shot) * 1000)
+    emit("landing", ms, 1, f"{final_url} HTTP {status}, value prop + install command visible, shot_ms={shot_ms}ms, shot={shot_path}")
     if os.environ.get("WARD_WALK_LANDING_ONLY") == "1":
         return
 
@@ -306,12 +315,13 @@ def main() -> None:
         if not urls:
             emit("value", ms, value_touches, "ward audit output missing shared-wallet (Lidnight) URL", ok=False)
         pricing_url = urls[-1]
+        t_shot = time.monotonic()
         try:
             v_shot = capture_value_screenshot(f"ward audit ({session_mode} session)", screen_text, pathlib.Path(tmp))
         except Exception as e:
             emit("value", int((time.monotonic() - t0) * 1000), value_touches, f"screenshot failed: {e}", ok=False)
-        ms = int((time.monotonic() - t0) * 1000)
-        emit("value", ms, value_touches, f"{ver.stdout.strip()} installed & audited {session_mode} session (read-only, link={pricing_url}, shot={v_shot})")
+        shot_ms = int((time.monotonic() - t_shot) * 1000)
+        emit("value", ms, value_touches, f"{ver.stdout.strip()} installed & audited {session_mode} session (read-only, link={pricing_url}, shot_ms={shot_ms}ms, shot={v_shot})")
 
         # 3 & 4. Pricing -> Pre-checkout (direct /buy/ URL skips extra pricing hop)
         pricing_prices: list[str] | None = None
@@ -333,16 +343,17 @@ def main() -> None:
                 emit("pricing", ms, 1, f"missing price or buy link at {final_url}", ok=False)
             pricing_prices = prices
             buy_url = urllib.parse.urljoin(final_url, m_buy.group(1))
+            t_shot = time.monotonic()
             try:
                 p_shot = capture_screenshot("pricing", final_url)
             except Exception as e:
                 emit("pricing", int((time.monotonic() - t0) * 1000), 1, f"screenshot failed: {e}", ok=False)
-            ms = int((time.monotonic() - t0) * 1000)
+            shot_ms = int((time.monotonic() - t_shot) * 1000)
             emit(
                 "pricing",
                 ms,
                 1,
-                f"{final_url} HTTP {status}, prices={','.join(prices[:3])}, currency={','.join(p_currencies)}, buy={buy_url}, shot={p_shot}",
+                f"{final_url} HTTP {status}, prices={','.join(prices[:5])}, currency={','.join(p_currencies)}, buy={buy_url}, shot_ms={shot_ms}ms, shot={p_shot}",
             )
 
         # 4. Pre-checkout (verify checkout entry page, stop before executing payment)
@@ -367,16 +378,17 @@ def main() -> None:
         b_payments = extract_payment_methods(b_html)
         if not b_payments:
             emit("pre-checkout", ms, 1, f"no payment methods visible on checkout page {final_url}", ok=False)
+        t_shot = time.monotonic()
         try:
             b_shot = capture_screenshot("pre-checkout", final_url)
         except Exception as e:
             emit("pre-checkout", int((time.monotonic() - t0) * 1000), 1, f"screenshot failed: {e}", ok=False)
-        ms = int((time.monotonic() - t0) * 1000)
+        shot_ms = int((time.monotonic() - t_shot) * 1000)
         emit(
             "pre-checkout",
             ms,
             1,
-            f"{final_url} HTTP {status}, prices={','.join(b_prices[:3])}, currency={','.join(b_currencies)}, payments={','.join(b_payments[:4])}, stopped before payment, shot={b_shot}",
+            f"{final_url} HTTP {status}, prices={','.join(b_prices[:5])}, currency={','.join(b_currencies)}, payments={','.join(b_payments[:4])}, stopped before payment, shot_ms={shot_ms}ms, shot={b_shot}",
         )
 
         # 5. Return (two-pass --since-last delta check + local checkpoint)

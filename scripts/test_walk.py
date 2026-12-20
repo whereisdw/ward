@@ -210,6 +210,40 @@ for a in sys.argv[1:]:
                 else:
                     os.environ["WARD_WALK_BROWSER"] = old
 
+    def test_default_shot_dir_is_inside_repo_root(self) -> None:
+        mod = _load_walk_module()
+        self.assertEqual(mod.DEFAULT_SHOT_DIR.resolve(), (ROOT / ".walk-shots").resolve())
+
+    def test_landing_ms_excludes_screenshot_capture_overhead(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-walk-") as td:
+            tmp = pathlib.Path(td)
+            landing_url = self._write_landing_page(tmp)
+            shot_dir = tmp / "shots"
+            browser = _make_mock_browser(
+                tmp,
+                f"""
+import pathlib, sys, time
+time.sleep(0.35)
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        pathlib.Path(a.split("=", 1)[1]).write_bytes({VALID_PNG!r})
+""",
+            )
+            res = self._run_landing(
+                landing_url,
+                {
+                    "WARD_WALK_BROWSER": str(browser),
+                    "WARD_WALK_SHOT_DIR": str(shot_dir),
+                },
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            m = re.match(r"^OK\tlanding\t(\d+)ms\ttouches=1\t.*shot_ms=(\d+)ms", res.stdout.strip())
+            self.assertIsNotNone(m, msg=f"unexpected landing line: {res.stdout!r}")
+            fetch_ms = int(m.group(1))
+            shot_ms = int(m.group(2))
+            self.assertLess(fetch_ms, 250, msg=f"fetch_ms should exclude browser sleep: {res.stdout!r}")
+            self.assertGreaterEqual(shot_ms, 300, msg=f"shot_ms should record capture time: {res.stdout!r}")
+
 
 BUY_HTML = (
     "<!doctype html><html><head><title>Lidnight Buy</title></head><body>"
@@ -260,6 +294,8 @@ import json, os, pathlib, sys
 args = sys.argv[1:]
 if "--version" in args:
     print("ward 0.1.9-test")
+elif not args or args[0] != "audit":
+    print("Usage: ward audit [--days N] [--since-last] [--share] [--json]")
 elif "--json" in args:
     cp = pathlib.Path(os.environ["HOME"]) / ".local/state/ward/last-audit.json"
     prev = json.loads(cp.read_text(encoding="utf-8"))["iso"] if cp.is_file() else None
@@ -277,6 +313,10 @@ elif "--json" in args:
     }}))
 else:
     home = pathlib.Path(os.environ["HOME"])
+    has_any = any((home / rel).is_dir() and any((home / rel).rglob("*.jsonl")) for rel in (".claude/projects", ".codex/sessions"))
+    if not has_any:
+        print("no Claude Code or Codex sessions found")
+        sys.exit(0)
     has_sample = (home / ".claude/projects/walk/session.jsonl").is_file()
     pathlib.Path({str(audit_log)!r}).write_text(f"{{home.resolve()}}\\n{{has_sample}}\\n", encoding="utf-8")
     print("ward audit · last 30 days · 1 sessions · 2 agent actions")
