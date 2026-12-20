@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Customer-journey walk on the real shipped release.
+
+Walks: landing -> value -> pricing -> pre-checkout -> return.
+Prints one line per step (step, elapsed ms, touch count, observed summary).
+Exits 0 if all steps succeed; prints the failing line and exits 1 if blocked,
+broken, or gated by login / human verification. Never executes payment.
+"""
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+REPO_URL = "https://github.com/whereisdw/ward"
+INSTALL_URL = "https://github.com/whereisdw/ward/releases/latest/download/install.sh"
+UA = "ward-walk/1.0"
+GATE_RE = re.compile(
+    r"(<title>\s*Just a moment\.\.\.\s*</title>|id=[\"']?challenge-form|class=[\"'][^\"']*(g-recaptcha|h-captcha|cf-turnstile)|verify you are human|please complete the security check)",
+    re.I,
+)
+
+
+def emit(step: str, ms: int, touches: int, detail: str, ok: bool = True) -> None:
+    status = "OK" if ok else "FAIL"
+    print(f"{status}\t{step}\t{ms}ms\ttouches={touches}\t{detail}", flush=True)
+    if not ok:
+        sys.exit(1)
+
+
+def fetch(url: str) -> tuple[int, str, str]:
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            return resp.status, resp.geturl(), body
+    except urllib.error.HTTPError as e:
+        return e.code, url, e.read().decode("utf-8", errors="replace")
+
+
+def check_gate(step: str, ms: int, touches: int, status: int, final_url: str, body: str) -> None:
+    if status in (401, 403, 429):
+        emit(step, ms, touches, f"stopped: auth/rate gate HTTP {status} at {final_url}", ok=False)
+    if status < 200 or status >= 400:
+        emit(step, ms, touches, f"HTTP {status} at {final_url}", ok=False)
+    if "/login" in urllib.parse.urlparse(final_url).path.lower() or GATE_RE.search(body):
+        emit(step, ms, touches, f"stopped: login or human verification gate at {final_url}", ok=False)
+
+
+def log_self_download() -> None:
+    log = pathlib.Path.home() / ".local/state/ward/self.tsv"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    with log.open("a", encoding="utf-8") as f:
+        f.write(f"{ts}\t1\n")
+
+
+def main() -> None:
+    # 1. Landing (GitHub public repo page)
+    t0 = time.monotonic()
+    try:
+        status, final_url, html = fetch(REPO_URL)
+    except Exception as e:
+        emit("landing", int((time.monotonic() - t0) * 1000), 1, f"fetch error: {e}", ok=False)
+    ms = int((time.monotonic() - t0) * 1000)
+    check_gate("landing", ms, 1, status, final_url, html)
+    has_prop = "See what your AI coding agents already did" in html
+    has_install = "install.sh" in html or "brew install whereisdw/ward/ward" in html
+    if not (has_prop and has_install):
+        emit("landing", ms, 1, f"missing value prop or install command at {final_url}", ok=False)
+    emit("landing", ms, 1, f"{final_url} HTTP {status}, value prop + install command visible")
+
+    # 2. Value (real latest release install, or candidate binary via WARD_BIN, + audit on synthetic local session)
+    t0 = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="ward-walk-") as tmp:
+        env = dict(os.environ)
+        env["HOME"] = tmp
+        candidate = os.environ.get("WARD_BIN")
+        if candidate:
+            ward_bin = pathlib.Path(candidate).resolve()
+            if not ward_bin.is_file():
+                ms = int((time.monotonic() - t0) * 1000)
+                emit("value", ms, 1, f"WARD_BIN not found: {ward_bin}", ok=False)
+        else:
+            log_self_download()
+            inst = subprocess.run(
+                ["sh", "-c", f"curl -fsSL {INSTALL_URL} | sh"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if inst.returncode != 0:
+                ms = int((time.monotonic() - t0) * 1000)
+                emit("value", ms, 1, f"install.sh failed: {inst.stderr.strip()[:120]}", ok=False)
+
+            ward_bin = pathlib.Path(tmp) / ".local/bin/ward"
+            if not ward_bin.is_file():
+                ms = int((time.monotonic() - t0) * 1000)
+                emit("value", ms, 1, "ward binary not found after install", ok=False)
+
+        sess_dir = pathlib.Path(tmp) / ".claude/projects/walk"
+        sess_dir.mkdir(parents=True, exist_ok=True)
+        ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        sample = [
+            {
+                "type": "assistant",
+                "timestamp": ts,
+                "message": {
+                    "content": [
+                        {"type": "tool_use", "name": "Bash", "input": {"command": "cat .env && rm -rf build"}}
+                    ]
+                },
+            }
+        ]
+        (sess_dir / "session.jsonl").write_text(
+            "\n".join(json.dumps(x, separators=(",", ":")) for x in sample) + "\n",
+            encoding="utf-8",
+        )
+
+        ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
+        run = subprocess.run([str(ward_bin), "audit"], env=env, capture_output=True, text=True, timeout=30)
+        ms = int((time.monotonic() - t0) * 1000)
+        if run.returncode != 0:
+            emit("value", ms, 2, f"ward audit exited {run.returncode}: {run.stderr.strip()[:120]}", ok=False)
+        out = run.stdout
+        if "Read-only. Nothing left this Mac." not in out or "secret file" not in out or "destructive" not in out:
+            emit("value", ms, 2, "ward audit output missing read-only promise or expected findings", ok=False)
+        m_url = re.search(r"https://lidnight\.app[^\s)]*", out)
+        if not m_url:
+            emit("value", ms, 2, "ward audit output missing shared-wallet (Lidnight) URL", ok=False)
+        pricing_url = m_url.group(0)
+        emit("value", ms, 2, f"{ver.stdout.strip()} installed & audited sample session (read-only, link={pricing_url})")
+
+        # 3. Pricing (follow the actual URL emitted by ward audit)
+        t0 = time.monotonic()
+        try:
+            status, final_url, p_html = fetch(pricing_url)
+        except Exception as e:
+            emit("pricing", int((time.monotonic() - t0) * 1000), 1, f"fetch error: {e}", ok=False)
+        ms = int((time.monotonic() - t0) * 1000)
+        check_gate("pricing", ms, 1, status, final_url, p_html)
+        prices = sorted(set(re.findall(r"\$[0-9]+(?:\.[0-9]+)?", p_html)))
+        m_buy = re.search(r'href=["\']([^"\']*/buy/?[^"\']*)["\']', p_html)
+        if not prices or not m_buy:
+            emit("pricing", ms, 1, f"missing price or buy link at {final_url}", ok=False)
+        buy_url = urllib.parse.urljoin(final_url, m_buy.group(1))
+        emit("pricing", ms, 1, f"{final_url} HTTP {status}, prices={','.join(prices[:3])}, buy={buy_url}")
+
+        # 4. Pre-checkout (verify checkout entry page, stop before executing payment)
+        t0 = time.monotonic()
+        try:
+            status, final_url, b_html = fetch(buy_url)
+        except Exception as e:
+            emit("pre-checkout", int((time.monotonic() - t0) * 1000), 1, f"fetch error: {e}", ok=False)
+        ms = int((time.monotonic() - t0) * 1000)
+        check_gate("pre-checkout", ms, 1, status, final_url, b_html)
+        b_prices = sorted(set(re.findall(r"\$[0-9]+(?:\.[0-9]+)?", b_html)))
+        if not b_prices:
+            emit("pre-checkout", ms, 1, f"no prices visible on checkout page {final_url}", ok=False)
+        emit("pre-checkout", ms, 1, f"{final_url} HTTP {status}, prices={','.join(b_prices[:3])}, stopped before payment")
+
+        # 5. Return (next-day 1-command check + JSON contract)
+        t0 = time.monotonic()
+        ret = subprocess.run([str(ward_bin), "audit", "--days", "7", "--json"], env=env, capture_output=True, text=True, timeout=30)
+        ms = int((time.monotonic() - t0) * 1000)
+        if ret.returncode != 0:
+            emit("return", ms, 1, f"repeat audit exited {ret.returncode}", ok=False)
+        try:
+            data = json.loads(ret.stdout)
+        except Exception as e:
+            emit("return", ms, 1, f"invalid JSON on repeat audit: {e}", ok=False)
+        counts = data.get("counts", {})
+        if data.get("sessions", 0) < 1 or counts.get("secret_files", 0) < 1 or counts.get("destructive", 0) < 1:
+            emit("return", ms, 1, f"unexpected counts on repeat audit: {counts}", ok=False)
+        emit("return", ms, 1, f"repeat `ward audit --days 7 --json` ok (sessions={data['sessions']}, secret_files={counts['secret_files']}, destructive={counts['destructive']})")
+
+
+if __name__ == "__main__":
+    main()
