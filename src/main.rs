@@ -426,11 +426,15 @@ fn save_state(path: &Path, state: &State, sessions: usize, hosts: usize) -> std:
     std::fs::write(path, format!("{body}\n"))
 }
 
-fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize) -> String {
+fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize, days_checked_7d: Option<usize>) -> String {
     let n = thousands;
     let scope = if since_last { "since last check".to_string() } else { format!("last {days} days") };
+    let status_line = match days_checked_7d {
+        Some(checked) => format!("Read-only local scan · checked {checked}/7 days · no paths or secrets included"),
+        None => "Read-only local scan · no paths or secrets included".to_string(),
+    };
     format!(
-        "ward audit ({scope}) · {} sessions · {} agent actions\n  {} secret-file hits · {} live-looking secrets sent to model\n  {} destructive commands · {} network commands ({} hosts)\n  Read-only local scan · no paths or secrets included\n  Install: {REPO}",
+        "ward audit ({scope}) · {} sessions · {} agent actions\n  {} secret-file hits · {} live-looking secrets sent to model\n  {} destructive commands · {} network commands ({} hosts)\n  {status_line}\n  Install: {REPO}",
         n(sessions),
         n(actions),
         n(counts[0]),
@@ -441,11 +445,15 @@ fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: u
     )
 }
 
-fn format_share_markdown(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize) -> String {
+fn format_share_markdown(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize, days_checked_7d: Option<usize>) -> String {
     let n = thousands;
     let scope = if since_last { "since last check".to_string() } else { format!("last {days} days") };
+    let heading = match days_checked_7d {
+        Some(checked) => format!("### ward audit ({scope} · checked {checked}/7 days)"),
+        None => format!("### ward audit ({scope})"),
+    };
     format!(
-        "### ward audit ({scope})\n\n| Metric | Count |\n| --- | ---: |\n| Sessions scanned | {} |\n| Agent actions | {} |\n| Secret-file hits | {} |\n| Live-looking secrets sent to model | {} |\n| Destructive commands | {} |\n| Network commands | {} ({} hosts) |\n\nRead-only local scan — no paths, hostnames, or raw secrets included. Install: [whereisdw/ward]({REPO})",
+        "{heading}\n\n| Metric | Count |\n| --- | ---: |\n| Sessions scanned | {} |\n| Agent actions | {} |\n| Secret-file hits | {} |\n| Live-looking secrets sent to model | {} |\n| Destructive commands | {} |\n| Network commands | {} ({} hosts) |\n\nRead-only local scan — no paths, hostnames, or raw secrets included. Install: [whereisdw/ward]({REPO})",
         n(sessions),
         n(actions),
         n(counts[0]),
@@ -546,10 +554,11 @@ fn main() {
         return;
     }
     if share {
+        let checked_7d = if since_last { Some(check_days.len()) } else { None };
         let out = if markdown {
-            format_share_markdown(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len())
+            format_share_markdown(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len(), checked_7d)
         } else {
-            format_share_summary(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len())
+            format_share_summary(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len(), checked_7d)
         };
         println!("{out}");
         return;
@@ -750,10 +759,11 @@ mod tests {
         std::fs::remove_file(&p).ok();
         let c = |k: Kind| t.hits.iter().filter(|h| h.kind == k).count();
         let counts = [c(Kind::SecretFile), c(Kind::SecretLeak), c(Kind::Destructive), c(Kind::Network)];
-        let out = format_share_summary(30, false, t.sessions, t.actions[0] + t.actions[1], counts, t.hosts.len());
+        let out = format_share_summary(30, false, t.sessions, t.actions[0] + t.actions[1], counts, t.hosts.len(), None);
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines.len(), 5, "expected 5 lines, got: {out}");
         assert!(out.contains(REPO));
+        assert!(!out.contains("checked "));
         assert!(out.contains("1 sessions · 1 agent actions"));
         assert!(out.contains("1 secret-file hits · 1 live-looking secrets sent to model"));
         assert!(out.contains("1 destructive commands · 1 network commands (1 hosts)"));
@@ -762,9 +772,10 @@ mod tests {
         }
         assert!(!secret_value().is_match(&out));
 
-        let delta_out = format_share_summary(30, true, 2, 1_234, [0, 0, 1, 2], 3);
+        let delta_out = format_share_summary(30, true, 2, 1_234, [0, 0, 1, 2], 3, Some(4));
         assert_eq!(delta_out.lines().count(), 5);
         assert!(delta_out.contains("since last check"));
+        assert!(delta_out.contains("checked 4/7 days"));
         assert!(delta_out.contains("1,234 agent actions"));
         assert!(delta_out.contains(REPO));
     }
@@ -782,8 +793,9 @@ mod tests {
         std::fs::remove_file(&p).ok();
         let c = |k: Kind| t.hits.iter().filter(|h| h.kind == k).count();
         let counts = [c(Kind::SecretFile), c(Kind::SecretLeak), c(Kind::Destructive), c(Kind::Network)];
-        let out = format_share_markdown(30, false, t.sessions, t.actions[0] + t.actions[1], counts, t.hosts.len());
-        assert!(out.starts_with("### ward audit (last 30 days)"));
+        let out = format_share_markdown(30, false, t.sessions, t.actions[0] + t.actions[1], counts, t.hosts.len(), None);
+        assert!(out.starts_with("### ward audit (last 30 days)\n"));
+        assert!(!out.contains("checked "));
         assert!(out.contains("| Metric | Count |"));
         assert!(out.contains("| --- | ---: |"));
         assert!(out.contains("| Sessions scanned | 1 |"));
@@ -798,9 +810,9 @@ mod tests {
         }
         assert!(!secret_value().is_match(&out));
 
-        let delta_out = format_share_markdown(30, true, 2, 1_234, [0, 0, 1, 2], 3);
-        assert!(delta_out.starts_with("### ward audit (since last check)"));
+        let delta_out = format_share_markdown(30, true, 2, 1_234, [0, 0, 1, 2], 3, Some(5));
+        assert!(delta_out.starts_with("### ward audit (since last check · checked 5/7 days)"));
         assert!(delta_out.contains("| Agent actions | 1,234 |"));
-        assert!(delta_out.contains(REPO));
+        assert!(delta_out.contains(&format!("[whereisdw/ward]({REPO})")));
     }
 }

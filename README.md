@@ -58,10 +58,11 @@ ward audit --json            # counts only, for scripts
 
 ### Share a 5-line anonymous summary
 
-Copy a safe 5-line summary (or a Markdown table with `--markdown`) straight to your clipboard on macOS:
+Copy a safe 5-line summary (or a Markdown table with `--markdown`) straight to your clipboard on macOS — combine with `--since-last` to include your 7-day check count (`checked N/7 days`):
 
 ```sh
 ward audit --share | pbcopy
+ward audit --share --since-last | pbcopy
 ward audit --share --markdown | pbcopy
 ```
 
