@@ -31,7 +31,7 @@ run_step() {
 
 check_shell_syntax() {
   for f in install.sh scripts/lane-gate scripts/release scripts/ship-fingerprint scripts/try-install; do
-    sh -n "$f"
+    sh -n "$f" || return $?
   done
 }
 
