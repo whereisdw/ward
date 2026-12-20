@@ -199,11 +199,25 @@ fn is_shell_rw_cmd(cmd: &str) -> bool {
     )
 }
 
-fn strip_shell_comment(line: &str) -> &str {
+fn split_shell_subcommands(cmd: &str) -> Vec<(&str, bool)> {
+    let mut out = Vec::new();
     let mut quote: Option<char> = None;
-    let mut prev_ws = true;
     let mut escaped = false;
-    for (i, c) in line.char_indices() {
+    let mut prev_ws = true;
+    let mut in_comment = false;
+    let mut piped = false;
+    let mut start = 0;
+    let mut iter = cmd.char_indices().peekable();
+    while let Some((i, c)) = iter.next() {
+        if in_comment {
+            if c == '\n' {
+                in_comment = false;
+                prev_ws = true;
+                piped = false;
+                start = i + 1;
+            }
+            continue;
+        }
         if escaped {
             escaped = false;
             prev_ws = false;
@@ -216,130 +230,281 @@ fn strip_shell_comment(line: &str) -> &str {
                 quote = None;
             }
             prev_ws = false;
-        } else {
-            match c {
-                '\'' | '"' => {
-                    quote = Some(c);
-                    prev_ws = false;
-                }
-                '\\' => {
-                    escaped = true;
-                    prev_ws = false;
-                }
-                '#' if prev_ws => return &line[..i],
-                c if c.is_ascii_whitespace() => prev_ws = true,
-                _ => prev_ws = false,
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                prev_ws = false;
             }
+            '\\' => {
+                escaped = true;
+                prev_ws = false;
+            }
+            '#' if prev_ws => {
+                out.push((&cmd[start..i], piped));
+                in_comment = true;
+                start = cmd.len();
+            }
+            '\n' | ';' => {
+                out.push((&cmd[start..i], piped));
+                piped = false;
+                start = i + 1;
+                prev_ws = true;
+            }
+            '|' => {
+                out.push((&cmd[start..i], piped));
+                if iter.peek().is_some_and(|&(_, nc)| nc == '|') {
+                    iter.next();
+                    piped = false;
+                    start = i + 2;
+                } else {
+                    piped = true;
+                    start = i + 1;
+                }
+                prev_ws = true;
+            }
+            '&' if iter.peek().is_some_and(|&(_, nc)| nc == '&') => {
+                out.push((&cmd[start..i], piped));
+                iter.next();
+                piped = false;
+                start = i + 2;
+                prev_ws = true;
+            }
+            c if c.is_ascii_whitespace() => prev_ws = true,
+            _ => prev_ws = false,
         }
     }
-    line
-}
-
-fn split_shell_subcommands(cmd: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    for raw_line in cmd.split('\n') {
-        let line = strip_shell_comment(raw_line);
-        let mut quote: Option<char> = None;
-        let mut escaped = false;
-        let mut start = 0;
-        let mut iter = line.char_indices().peekable();
-        while let Some((i, c)) = iter.next() {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            if let Some(q) = quote {
-                if c == '\\' && q == '"' {
-                    escaped = true;
-                } else if c == q {
-                    quote = None;
-                }
-                continue;
-            }
-            match c {
-                '\'' | '"' => quote = Some(c),
-                '\\' => escaped = true,
-                ';' | '|' => {
-                    out.push(&line[start..i]);
-                    if c == '|' && iter.peek().is_some_and(|&(_, nc)| nc == '|') {
-                        iter.next();
-                        start = i + 2;
-                    } else {
-                        start = i + 1;
-                    }
-                }
-                '&' if iter.peek().is_some_and(|&(_, nc)| nc == '&') => {
-                    out.push(&line[start..i]);
-                    iter.next();
-                    start = i + 2;
-                }
-                _ => {}
-            }
-        }
-        out.push(&line[start..]);
+    if !in_comment && start < cmd.len() {
+        out.push((&cmd[start..], piped));
     }
     out
 }
 
-fn shell_reads_or_writes_secret_file(cmd: &str) -> bool {
-    for sub in split_shell_subcommands(cmd) {
-        let sub = sub.trim();
+fn split_shell_tokens(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut in_tok = false;
+    for c in s.chars() {
+        if escaped {
+            cur.push(c);
+            escaped = false;
+            in_tok = true;
+            continue;
+        }
+        if let Some(q) = quote {
+            if c == '\\' && q == '"' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            } else {
+                cur.push(c);
+            }
+            in_tok = true;
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                in_tok = true;
+            }
+            '\\' => {
+                escaped = true;
+                in_tok = true;
+            }
+            c if c.is_ascii_whitespace() => {
+                if in_tok {
+                    out.push(std::mem::take(&mut cur));
+                    in_tok = false;
+                }
+            }
+            _ => {
+                cur.push(c);
+                in_tok = true;
+            }
+        }
+    }
+    if in_tok {
+        out.push(cur);
+    }
+    out
+}
+
+fn is_pattern_only_piped_filter(base: &str, args: &[String]) -> bool {
+    let is_grep = matches!(base, "grep" | "egrep" | "fgrep" | "rg" | "ag" | "ack");
+    let is_awk_sed = matches!(base, "awk" | "gawk" | "mawk" | "sed");
+    if !is_grep && !is_awk_sed {
+        return false;
+    }
+    let mut end_of_opts = false;
+    let mut has_explicit_pattern = false;
+    let mut positional = 0usize;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if !end_of_opts && arg == "--" {
+            end_of_opts = true;
+            i += 1;
+            continue;
+        }
+        if !end_of_opts && arg.starts_with('-') && arg != "-" {
+            if arg == "-f" || arg == "--file" {
+                if let Some(val) = args.get(i + 1) {
+                    if secret_path().is_match(val) {
+                        return false;
+                    }
+                }
+                has_explicit_pattern = true;
+                i += 2;
+                continue;
+            }
+            if let Some(val) = arg.strip_prefix("--file=") {
+                if secret_path().is_match(val) {
+                    return false;
+                }
+                has_explicit_pattern = true;
+                i += 1;
+                continue;
+            }
+            if arg == "-e" || (is_grep && arg == "--regexp") || (is_awk_sed && arg == "--expression") {
+                has_explicit_pattern = true;
+                i += 2;
+                continue;
+            }
+            if (is_grep && arg.starts_with("--regexp=")) || (is_awk_sed && arg.starts_with("--expression=")) {
+                has_explicit_pattern = true;
+                i += 1;
+                continue;
+            }
+            let takes_val = if is_grep {
+                matches!(arg, "-m" | "-A" | "-B" | "-C" | "-g" | "-t" | "--max-count" | "--after-context" | "--before-context" | "--context" | "--glob" | "--type")
+            } else {
+                matches!(arg, "-F" | "-v")
+            };
+            i += if takes_val { 2 } else { 1 };
+            continue;
+        }
+        positional += 1;
+        i += 1;
+    }
+    if has_explicit_pattern { positional == 0 } else { positional <= 1 }
+}
+
+fn tidy_secret_hit(s: &str) -> String {
+    let h = home();
+    let mut t = secret_value().replace_all(s, "[masked]").to_string();
+    if !h.is_empty() {
+        t = t.replace(&h, "~");
+    }
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = t.chars().collect();
+    if chars.len() <= 96 {
+        return t;
+    }
+    let m = secret_path().find(&t).or_else(|| keychain_cmd().find(&t));
+    let Some(m) = m else {
+        return format!("{}…", chars[..95].iter().collect::<String>());
+    };
+    let mc_start = t[..m.start()].chars().count();
+    let mc_end = t[..m.end()].chars().count();
+    if mc_end <= 95 {
+        return format!("{}…", chars[..95].iter().collect::<String>());
+    }
+    let mut prefix_len = 28.min(mc_start);
+    while prefix_len > 0 && !chars[prefix_len].is_whitespace() && prefix_len > 12 {
+        prefix_len -= 1;
+    }
+    let prefix: String = chars[..prefix_len].iter().collect::<String>().trim_end().to_string();
+    let prefix_chars = prefix.chars().count();
+    let budget = 96usize.saturating_sub(prefix_chars + 3);
+    let match_len = mc_end.saturating_sub(mc_start);
+    let win_start = if match_len >= budget {
+        mc_start
+    } else {
+        let pad = (budget - match_len) / 2;
+        mc_start.saturating_sub(pad).max(prefix_chars)
+    };
+    let max_end = (win_start + budget).min(chars.len());
+    let needs_trail = max_end < chars.len();
+    let win_end = if needs_trail { max_end.saturating_sub(1).max(mc_end.min(max_end)) } else { max_end };
+    let window: String = chars[win_start..win_end].iter().collect::<String>().trim_start().to_string();
+    if needs_trail {
+        format!("{prefix} … {window}…")
+    } else {
+        format!("{prefix} … {window}")
+    }
+}
+
+fn shell_reads_or_writes_secret_file(cmd: &str) -> Option<String> {
+    for (raw_sub, is_piped) in split_shell_subcommands(cmd) {
+        let sub = raw_sub.trim();
         if sub.is_empty() {
             continue;
         }
         let cleaned = not_secret_path().replace_all(sub, "");
         if keychain_cmd().is_match(&cleaned) {
-            return true;
+            return Some(sub.to_string());
         }
         if redir_target().captures_iter(&cleaned).any(|c| secret_path().is_match(&c[1])) {
-            return true;
+            return Some(sub.to_string());
         }
-        let mut tokens = cleaned.split_whitespace().peekable();
+        let tokens = split_shell_tokens(&cleaned);
+        let mut idx = 0;
         let mut cmd_tok: Option<&str> = None;
-        while let Some(tok) = tokens.next() {
-            let unquoted = tok.trim_matches(['\'', '"', '(', ')']);
+        while idx < tokens.len() {
+            let unquoted = tokens[idx].trim_matches(['(', ')']);
             if unquoted.is_empty() {
+                idx += 1;
                 continue;
             }
             if unquoted.contains('=') && !unquoted.starts_with('=') && !unquoted.starts_with('-') {
+                idx += 1;
                 continue;
             }
             let base = unquoted.rsplit('/').next().unwrap_or(unquoted);
             if matches!(base, "sudo" | "env" | "command" | "nohup" | "time" | "nice" | "timeout" | "xargs" | "builtin" | "exec") {
-                while tokens.peek().is_some_and(|t| t.starts_with('-')) {
-                    tokens.next();
+                idx += 1;
+                while idx < tokens.len() && tokens[idx].starts_with('-') {
+                    idx += 1;
                 }
                 continue;
             }
             cmd_tok = Some(base);
+            idx += 1;
             break;
         }
         if let Some(base) = cmd_tok {
             if is_shell_rw_cmd(base) {
-                let rest = tokens.collect::<Vec<_>>().join(" ");
+                let rest_tokens = &tokens[idx..];
+                if is_piped && is_pattern_only_piped_filter(base, rest_tokens) {
+                    continue;
+                }
+                let rest = rest_tokens.join(" ");
                 if secret_path().is_match(&rest) {
-                    return true;
+                    return Some(sub.to_string());
                 }
             }
         }
     }
-    false
+    None
 }
 
 fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tally) {
     let shellish = matches!(tool, "Bash" | "Monitor" | "exec" | "shell" | "exec_command" | "local_shell" | "container.exec");
-    let mut push = |kind| t.hits.push(Hit { kind, ts: day(ts), agent, text: tidy(input) });
     let run = if shellish { strip_heredocs(input) } else { input.to_string() };
     let secret_file_hit = if shellish {
         shell_reads_or_writes_secret_file(&run)
-    } else if is_file_rw_tool(tool) {
-        secret_path().is_match(&not_secret_path().replace_all(&run, ""))
+    } else if is_file_rw_tool(tool) && secret_path().is_match(&not_secret_path().replace_all(&run, "")) {
+        Some(run.clone())
     } else {
-        false
+        None
     };
-    if secret_file_hit {
-        push(Kind::SecretFile);
+    if let Some(matched) = secret_file_hit {
+        t.hits.push(Hit { kind: Kind::SecretFile, ts: day(ts), agent, text: tidy_secret_hit(&matched) });
     }
+    let mut push = |kind| t.hits.push(Hit { kind, ts: day(ts), agent, text: tidy(input) });
     if secrets(input).next().is_some() {
         push(Kind::SecretLeak);
     }
@@ -950,6 +1115,52 @@ mod tests {
             assert!(kinds(tool, input).contains(&Kind::SecretFile), "expected SecretFile for ({tool}, {input})");
         }
         assert!(Kind::SecretFile.label().contains("secret file"));
+    }
+
+    #[test]
+    fn secret_file_preview_and_pipe_false_positives() {
+        // Multi-line quoted strings and piped pattern-only filters must not trigger SecretFile.
+        for cmd in [
+            "ssh prod '\ncat .env\n'",
+            "git commit -m \"notes\ncat .env\n\"",
+            "ps aux | grep .env",
+            "git diff | grep credentials.json",
+            "hdiutil info | grep -i keychain",
+            "git diff | rg -i auth.json",
+            "ps aux | awk '/.env/ {print $2}'",
+            "git diff | sed 's/.env/x/g'",
+            "ps aux | grep -e .env",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::SecretFile), "unexpected SecretFile for: {cmd}");
+        }
+        // Piped filter with an actual file operand must still trigger SecretFile.
+        assert!(kinds("Bash", "echo x | grep API_KEY .env").contains(&Kind::SecretFile));
+
+        // Compound commands must display the matched secret-file subcommand rather than an unrelated leading prefix.
+        let long_pad = "a".repeat(100);
+        for (cmd, expected_needle, forbidden_prefix) in [
+            (format!("git diff --stat {long_pad} && cat .env"), "cat .env", "git diff"),
+            (format!("hdiutil info {long_pad}\ncat ~/.ssh/id_ed25519"), "~/.ssh/id_ed25519", "hdiutil"),
+            (format!("ps aux {long_pad}; security find-generic-password -s app -w"), "find-generic-password", "ps aux"),
+            (format!("ssh host echo {long_pad} && head -n 5 .env.local"), ".env.local", "ssh host"),
+        ] {
+            let mut t = Tally::default();
+            classify("Bash", &cmd, "2026-12-20T00:00:00Z", "Claude Code", &mut t);
+            let sf: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::SecretFile).collect();
+            assert_eq!(sf.len(), 1, "expected 1 SecretFile hit for: {cmd}");
+            assert!(sf[0].text.chars().count() <= 96, "preview too long: {}", sf[0].text);
+            assert!(sf[0].text.contains(expected_needle), "preview missing {expected_needle}: {}", sf[0].text);
+            assert!(!sf[0].text.starts_with(forbidden_prefix), "preview kept unrelated prefix {forbidden_prefix}: {}", sf[0].text);
+        }
+
+        // Single long command with secret path past char 95 must still show the secret path within 96 chars.
+        let long_single = format!("cat --number --squeeze-blank {} ~/.ssh/id_ed25519", "x".repeat(90));
+        let mut t = Tally::default();
+        classify("Bash", &long_single, "2026-12-20T00:00:00Z", "Claude Code", &mut t);
+        let sf: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::SecretFile).collect();
+        assert_eq!(sf.len(), 1);
+        assert!(sf[0].text.chars().count() <= 96, "preview too long: {}", sf[0].text);
+        assert!(sf[0].text.contains("~/.ssh/id_ed25519"), "preview missing secret path: {}", sf[0].text);
     }
 
     #[test]
