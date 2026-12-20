@@ -299,6 +299,13 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(str(offers.get("price")), "0")
         self.assertEqual(offers.get("priceCurrency"), "USD")
 
+    def test_landing_page_includes_raycast_extension_link(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        raycast_url = f"{SCHEME}github.com/whereisdw/raycast-ward"
+        self.assertIn("Raycast extension", html)
+        self.assertIn(f'href="{raycast_url}"', html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
