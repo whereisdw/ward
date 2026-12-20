@@ -293,8 +293,31 @@
       gap: 12px;
     }
     @media (max-width: 860px) {
+      .wrap { padding: 16px 16px 32px; }
+      header, .brand { flex-wrap: wrap; }
       .headline { font-size: 28px; }
+      .install-row {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .install-cmd {
+        width: 100%;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        overflow-x: visible;
+      }
+      .copy-actions { flex-wrap: wrap; }
+      .install-alt code, .below-fold code, footer a {
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
       .hero-grid, .below-fold { grid-template-columns: 1fr; }
+      .hero-grid > *, .below-fold > * { min-width: 0; }
+      .terminal pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
     }
   </style>
 </head>
@@ -395,10 +418,7 @@
 
   <script>
     (function () {
-      function copyText(text) {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          return navigator.clipboard.writeText(text);
-        }
+      function execCommandFallback(text) {
         return new Promise(function (resolve, reject) {
           var ta = document.createElement("textarea");
           ta.value = text;
@@ -408,14 +428,26 @@
           document.body.appendChild(ta);
           ta.select();
           try {
-            document.execCommand("copy");
+            var ok = document.execCommand("copy");
             document.body.removeChild(ta);
-            resolve();
+            if (ok) {
+              resolve();
+            } else {
+              reject(new Error("Copy command failed"));
+            }
           } catch (err) {
             document.body.removeChild(ta);
             reject(err);
           }
         });
+      }
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text).catch(function () {
+            return execCommandFallback(text);
+          });
+        }
+        return execCommandFallback(text);
       }
       var buttons = document.querySelectorAll("[data-copy-target], [data-copy-text]");
       buttons.forEach(function (btn) {
@@ -429,6 +461,9 @@
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          }, function () {
+            btn.textContent = "Copy failed";
             setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
           });
         });

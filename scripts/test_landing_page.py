@@ -193,11 +193,13 @@ class LandingPageTests(unittest.TestCase):
 
         # OpenGraph & Twitter Card metadata for external channel link previews
         self.assertIn(f'<link rel="canonical" href="{PAGES_URL}">', html)
+        self.assertNotIn(f'<link rel="canonical" href="{REPO_URL}', html)
         self.assertIn('<meta property="og:type" content="website">', html)
         self.assertIn('<meta property="og:site_name" content="ward">', html)
         self.assertRegex(html, r'<meta property="og:title" content="[^"]*ward[^"]*">')
         self.assertRegex(html, r'<meta property="og:description" content="[^"]*Claude Code[^"]*">')
         self.assertIn(f'<meta property="og:url" content="{PAGES_URL}">', html)
+        self.assertNotIn(f'<meta property="og:url" content="{REPO_URL}', html)
         self.assertIn(f'<meta property="og:image" content="{OG_IMAGE_URL}">', html)
         self.assertIn('<meta property="og:image:type" content="image/png">', html)
         self.assertIn('<meta property="og:image:width" content="1200">', html)
@@ -377,6 +379,143 @@ class LandingPageTests(unittest.TestCase):
             html,
             r'<button\b[^>]*\bid="copy-share-markdown-btn"[^>]*\bdata-copy-target="share-markdown-cmd"[^>]*>Copy</button>',
         )
+
+    def _run_chrome_probe(self, html: str, probe_script: str, probe_id: str, window_size: str) -> dict | None:
+        walk_mod = _load_walk_module()
+        browser = walk_mod.find_browser()
+        if not browser:
+            return None
+        with tempfile.TemporaryDirectory(prefix="ward-landing-probe-") as tmp:
+            tmp_path = pathlib.Path(tmp)
+            probe_page = tmp_path / "index.html"
+            profile_dir = tmp_path / "chrome-profile"
+            injected = html.replace("</body>", f"{probe_script}</body>")
+            probe_page.write_text(injected, encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    browser,
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--disable-extensions",
+                    "--disable-background-networking",
+                    "--disable-sync",
+                    "--disable-component-update",
+                    "--metrics-recording-only",
+                    "--use-mock-keychain",
+                    "--password-store=basic",
+                    "--hide-scrollbars",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={profile_dir}",
+                    f"--window-size={window_size}",
+                    "--virtual-time-budget=2000",
+                    "--dump-dom",
+                    probe_page.as_uri(),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            m = re.search(rf'<pre id="{probe_id}">([^<]+)</pre>', proc.stdout)
+            if m is None:
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIsNotNone(m, msg=f"probe {probe_id} missing from rendered DOM")
+            assert m is not None
+            return json.loads(m.group(1))
+
+    def test_copy_text_does_not_show_copied_on_failure(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        # Must check boolean return value of execCommand("copy") and show failure feedback instead of false "Copied".
+        self.assertRegex(
+            html,
+            r'var\s+ok\s*=\s*document\.execCommand\(["\']copy["\']\)|if\s*\(\s*document\.execCommand\(["\']copy["\']\)',
+            msg="copyText() must check the boolean return value of document.execCommand('copy')",
+        )
+        self.assertIn("Copy failed", html, msg="copy handler must provide failure feedback instead of false Copied")
+
+        probe_script = (
+            "<script>"
+            "(function () {"
+            "  Object.defineProperty(navigator, 'clipboard', {"
+            "    configurable: true,"
+            "    value: { writeText: function () { return Promise.reject(new Error('denied')); } }"
+            "  });"
+            "  document.execCommand = function () { return false; };"
+            "  var btn = document.getElementById('copy-btn');"
+            "  btn.click();"
+            "  setTimeout(function () {"
+            "    var pre = document.createElement('pre');"
+            "    pre.id = 'ward-copy-probe';"
+            "    pre.textContent = JSON.stringify({ label: btn.textContent });"
+            "    document.body.appendChild(pre);"
+            "  }, 50);"
+            "})();"
+            "</script>"
+        )
+        result = self._run_chrome_probe(html, probe_script, "ward-copy-probe", "1280,900")
+        if result is not None:
+            self.assertNotEqual(result.get("label"), "Copied", msg=f"false Copied shown on copy failure: {result}")
+            self.assertEqual(result.get("label"), "Copy failed", msg=f"unexpected failure label: {result}")
+
+    def test_mobile_install_command_not_clipped_and_no_overflow(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        media_start = re.search(r"@media\s*\(max-width:\s*860px\)\s*\{", html)
+        self.assertIsNotNone(media_start, msg="missing @media (max-width: 860px) mobile CSS block")
+        assert media_start is not None
+        depth = 1
+        pos = media_start.end()
+        while pos < len(html) and depth > 0:
+            if html[pos] == "{":
+                depth += 1
+            elif html[pos] == "}":
+                depth -= 1
+            pos += 1
+        self.assertEqual(depth, 0, msg="unclosed @media (max-width: 860px) mobile CSS block")
+        mobile_css = html[media_start.end():pos - 1]
+        self.assertIn(".install-row", mobile_css, msg="mobile CSS must stack .install-row vertically")
+        self.assertIn("flex-direction: column", mobile_css, msg="mobile .install-row must use flex-direction: column")
+        self.assertIn(".install-cmd", mobile_css, msg="mobile CSS must wrap .install-cmd")
+
+        probe_script = (
+            "<script>"
+            "(function () {"
+            "  var cmd = document.getElementById('install-cmd');"
+            "  var btn = document.getElementById('copy-btn');"
+            "  var cr = cmd.getBoundingClientRect();"
+            "  var br = btn.getBoundingClientRect();"
+            "  var out = {"
+            "    overflowX: document.documentElement.scrollWidth > window.innerWidth,"
+            "    scrollWidth: document.documentElement.scrollWidth,"
+            "    innerWidth: window.innerWidth,"
+            "    cmdWidth: Math.round(cr.width),"
+            "    cmdScrollWidth: cmd.scrollWidth,"
+            "    cmdClientWidth: cmd.clientWidth,"
+            "    cmdBottom: Math.round(cr.bottom),"
+            "    btnTop: Math.round(br.top)"
+            "  };"
+            "  var pre = document.createElement('pre');"
+            "  pre.id = 'ward-mobile-probe';"
+            "  pre.textContent = JSON.stringify(out);"
+            "  document.body.appendChild(pre);"
+            "})();"
+            "</script>"
+        )
+        metrics = self._run_chrome_probe(html, probe_script, "ward-mobile-probe", "390,844")
+        if metrics is not None:
+            self.assertFalse(metrics["overflowX"], msg=f"horizontal overflow at 390x844: {metrics}")
+            self.assertGreaterEqual(metrics["cmdWidth"], 260, msg=f"#install-cmd squeezed too narrow on mobile: {metrics}")
+            self.assertLessEqual(
+                metrics["cmdScrollWidth"],
+                metrics["cmdClientWidth"] + 2,
+                msg=f"#install-cmd clipped horizontally on mobile: {metrics}",
+            )
+            self.assertGreaterEqual(
+                metrics["btnTop"],
+                metrics["cmdBottom"] - 2,
+                msg=f"#copy-btn should stack below #install-cmd on mobile: {metrics}",
+            )
 
 
 if __name__ == "__main__":
