@@ -268,6 +268,7 @@ class WalkInstallBudgetTests(unittest.TestCase):
         *,
         install_sleep: float = 0.0,
         audit_sleep: float = 0.0,
+        cold_start_sleep: float = 0.0,
         with_real_session: bool = False,
         extra_env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
@@ -298,11 +299,17 @@ for a in sys.argv[1:]:
         )
 
         audit_sleep_cmd = f"sleep {audit_sleep}\n" if audit_sleep > 0 else ""
+        warm_marker = tmp / "ward-warmed"
+        cold_start_cmd = (
+            f'if [ ! -f "{warm_marker}" ]; then\n  sleep {cold_start_sleep}\n  : > "{warm_marker}"\nfi\n'
+            if cold_start_sleep > 0
+            else ""
+        )
         installed_ward = _make_exec(
             tmp / "payload-ward.sh",
             f"""#!/bin/sh
 set -eu
-case "$*" in
+{cold_start_cmd}case "$*" in
   *--version*)
     echo "ward 0.1.13-test"
     ;;
@@ -351,7 +358,9 @@ mkdir -p "$HOME/.local/bin"
 cp "{installed_ward}" "$HOME/.local/bin/ward"
 chmod +x "$HOME/.local/bin/ward"
 echo "ward installed: $HOME/.local/bin/ward"
-"$HOME/.local/bin/ward" audit
+if [ "${{WARD_SKIP_AUDIT:-0}}" != "1" ]; then
+  "$HOME/.local/bin/ward" audit
+fi
 """,
             encoding="utf-8",
         )
@@ -425,6 +434,21 @@ set -eu
             self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"), msg=lines["value"])
             self.assertIn("first_output_ms", lines["value"])
             self.assertIn("100ms", lines["value"])
+
+    def test_install_path_warms_binary_via_version_before_audit_budget(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-cold-start-") as td:
+            res = self._run_install_walk(
+                pathlib.Path(td),
+                cold_start_sleep=0.22,
+                with_real_session=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            val = lines["value"]
+            self.assertTrue(val.startswith("OK\tvalue\t"), msg=val)
+            m = re.search(r"(?:, |\()first_output_ms=(\d+)ms", val)
+            self.assertIsNotNone(m, msg=val)
+            self.assertLessEqual(int(m.group(1)), 100, msg=val)
 
 
 if __name__ == "__main__":

@@ -359,6 +359,7 @@ def main() -> None:
         progress_stderr = ""
         install_first_output_ms: int | None = None
         audit_first_output_ms: int | None = None
+        ver: subprocess.CompletedProcess[str] | None = None
         if candidate:
             ward_bin = pathlib.Path(candidate).resolve()
             if not ward_bin.is_file():
@@ -388,6 +389,7 @@ def main() -> None:
             ward_bin = pathlib.Path(tmp) / ".local/bin/ward"
             if not ward_bin.is_file():
                 emit("value", ms, 1, "ward binary not found after install", ok=False)
+            ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
             out = inst_out
             progress_stderr = inst_err
             if use_real:
@@ -446,7 +448,8 @@ def main() -> None:
             emit("value", ms, value_touches, "missing progress output on stderr while waiting", ok=False)
         progress_summary = " | ".join(progress_lines[:3]) if progress_lines else "none"
 
-        ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
+        if ver is None:
+            ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
         if "Read-only. Nothing left this Mac." not in out or "secret file" not in out or "destructive" not in out:
             emit("value", ms, value_touches, "ward audit output missing read-only promise or expected findings", ok=False)
         url_pat = r"(?:https://lidnight\.app|file://)[^\s)]*" if os.environ.get("WARD_WALK_ALLOW_LOCAL_URLS") == "1" else r"https://lidnight\.app[^\s)]*"
