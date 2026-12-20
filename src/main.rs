@@ -593,7 +593,7 @@ fn main() {
         }
     }
     println!("\nDaily check: run `ward audit --since-last` tomorrow to see only new risks since today.");
-    println!("Overnight MacBook runs? Lidnight Pro keeps it awake lid-closed (one-time bundle with ward Pro): https://lidnight.app/en/buy/?from=ward\n");
+    println!("Overnight MacBook runs? Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase): https://lidnight.app/en/buy/?from=ward\n");
 }
 
 #[cfg(test)]
