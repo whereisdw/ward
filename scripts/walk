@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import re
+import selectors
 import shutil
 import subprocess
 import sys
@@ -178,6 +179,85 @@ def has_local_sessions(home_dir: pathlib.Path) -> bool:
     return False
 
 
+def run_with_first_output(
+    cmd: list[str],
+    env: dict[str, str],
+    timeout: float,
+) -> tuple[int, str, str, int]:
+    t_start = time.monotonic()
+    proc = subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
+    sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    first_output_ms: int | None = None
+    deadline = t_start + timeout
+    try:
+        while sel.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                proc.kill()
+                proc.wait()
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            for key, _ in sel.select(timeout=min(remaining, 0.2)):
+                chunk = os.read(key.fd, 4096)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+                if first_output_ms is None:
+                    first_output_ms = int((time.monotonic() - t_start) * 1000)
+                if key.data == "stdout":
+                    out_chunks.append(chunk)
+                else:
+                    err_chunks.append(chunk)
+        rc = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+    finally:
+        sel.close()
+        proc.stdout.close()
+        proc.stderr.close()
+    if first_output_ms is None:
+        first_output_ms = int((time.monotonic() - t_start) * 1000)
+    return (
+        rc,
+        b"".join(out_chunks).decode("utf-8", errors="replace"),
+        b"".join(err_chunks).decode("utf-8", errors="replace"),
+        first_output_ms,
+    )
+
+
+def capture_value_wait_screenshot(
+    title: str,
+    progress_lines: list[str],
+    first_output_ms: int,
+    tmp_dir: pathlib.Path,
+) -> pathlib.Path:
+    page = tmp_dir / "value-wait-screen.html"
+    escaped_title = html_lib.escape(title)
+    body_text = "\n".join(progress_lines) if progress_lines else "(no stderr progress output)"
+    escaped_body = html_lib.escape(body_text)
+    page.write_text(
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        f"<title>{escaped_title}</title>"
+        "<style>body{margin:0;padding:32px;background:#0d1117;color:#e6edf3;"
+        "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;line-height:1.5}"
+        "h1{font-size:16px;color:#58a6ff;margin:0 0 8px}"
+        ".meta{color:#8b949e;margin:0 0 16px}pre{white-space:pre-wrap;margin:0}</style>"
+        f"</head><body><h1>{escaped_title}</h1>"
+        f"<div class='meta'>First response: {first_output_ms}ms</div>"
+        f"<pre>{escaped_body}</pre></body></html>",
+        encoding="utf-8",
+    )
+    return capture_screenshot("value-wait", page.as_uri())
+
+
 def capture_value_screenshot(title: str, terminal_output: str, tmp_dir: pathlib.Path) -> pathlib.Path:
     page = tmp_dir / "value-screen.html"
     escaped_title = html_lib.escape(title)
@@ -258,54 +338,72 @@ def main() -> None:
         audit_env["HOME"] = str(session_home) if use_real else tmp
 
         candidate = os.environ.get("WARD_BIN")
+        progress_stderr = ""
+        first_output_ms = 0
         if candidate:
             ward_bin = pathlib.Path(candidate).resolve()
             if not ward_bin.is_file():
                 ms = int((time.monotonic() - t0) * 1000)
                 emit("value", ms, 1, f"WARD_BIN not found: {ward_bin}", ok=False)
-            run = subprocess.run([str(ward_bin), "audit"], env=audit_env, capture_output=True, text=True, timeout=30)
+            rc, out, err, first_output_ms = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
             ms = int((time.monotonic() - t0) * 1000)
-            if run.returncode != 0:
-                emit("value", ms, 1, f"ward audit exited {run.returncode}: {run.stderr.strip()[:120]}", ok=False)
-            out = run.stdout
+            if rc != 0:
+                emit("value", ms, 1, f"ward audit exited {rc}: {err.strip()[:120]}", ok=False)
+            progress_stderr = err
             screen_text = f"$ {ward_bin.name} audit\n{out}"
             value_touches = 1
         else:
             log_self_download()
-            inst = subprocess.run(
+            inst_rc, inst_out, inst_err, first_output_ms = run_with_first_output(
                 ["sh", "-c", f"curl -fsSL {INSTALL_URL} | sh"],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=60,
+                env,
+                60,
             )
             ms = int((time.monotonic() - t0) * 1000)
-            if inst.returncode != 0:
-                emit("value", ms, 1, f"install.sh failed: {inst.stderr.strip()[:120]}", ok=False)
+            if inst_rc != 0:
+                emit("value", ms, 1, f"install.sh failed: {inst_err.strip()[:120]}", ok=False)
 
             ward_bin = pathlib.Path(tmp) / ".local/bin/ward"
             if not ward_bin.is_file():
                 emit("value", ms, 1, "ward binary not found after install", ok=False)
-            out = inst.stdout
+            out = inst_out
+            progress_stderr = inst_err
             if use_real:
-                run = subprocess.run([str(ward_bin), "audit"], env=audit_env, capture_output=True, text=True, timeout=30)
+                rc, run_out, run_err, _ = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
                 ms = int((time.monotonic() - t0) * 1000)
-                if run.returncode != 0:
-                    emit("value", ms, 1, f"ward audit exited {run.returncode}: {run.stderr.strip()[:120]}", ok=False)
-                out = run.stdout
-                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst.stdout}\n$ ward audit\n{out}"
-                value_touches = 1 if "Read-only. Nothing left this Mac." in inst.stdout else 2
+                if rc != 0:
+                    emit("value", ms, 1, f"ward audit exited {rc}: {run_err.strip()[:120]}", ok=False)
+                out = run_out
+                progress_stderr = "\n".join(s for s in (inst_err, run_err) if s.strip())
+                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst_out}\n$ ward audit\n{out}"
+                value_touches = 1 if "Read-only. Nothing left this Mac." in inst_out else 2
             elif "Read-only. Nothing left this Mac." not in out:
-                run = subprocess.run([str(ward_bin), "audit"], env=audit_env, capture_output=True, text=True, timeout=30)
+                rc, run_out, run_err, _ = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
                 ms = int((time.monotonic() - t0) * 1000)
-                if run.returncode != 0:
-                    emit("value", ms, 2, f"ward audit exited {run.returncode}: {run.stderr.strip()[:120]}", ok=False)
-                out = run.stdout
-                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst.stdout}\n$ ward audit\n{out}"
+                if rc != 0:
+                    emit("value", ms, 2, f"ward audit exited {rc}: {run_err.strip()[:120]}", ok=False)
+                out = run_out
+                progress_stderr = "\n".join(s for s in (inst_err, run_err) if s.strip())
+                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst_out}\n$ ward audit\n{out}"
                 value_touches = 2
             else:
                 screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{out}"
                 value_touches = 1
+
+        max_first_raw = os.environ.get("WARD_WALK_MAX_FIRST_OUTPUT_MS")
+        max_first_ms = int(max_first_raw) if max_first_raw else (None if candidate else 100)
+        if max_first_ms is not None and max_first_ms > 0 and first_output_ms > max_first_ms:
+            emit(
+                "value",
+                ms,
+                value_touches,
+                f"first_output_ms={first_output_ms}ms exceeded budget {max_first_ms}ms",
+                ok=False,
+            )
+        progress_lines = [ln.strip() for ln in progress_stderr.splitlines() if ln.strip()]
+        if os.environ.get("WARD_WALK_REQUIRE_PROGRESS") == "1" and not progress_lines:
+            emit("value", ms, value_touches, "missing progress output on stderr while waiting", ok=False)
+        progress_summary = " | ".join(progress_lines[:3]) if progress_lines else "none"
 
         ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
         if "Read-only. Nothing left this Mac." not in out or "secret file" not in out or "destructive" not in out:
@@ -317,11 +415,22 @@ def main() -> None:
         pricing_url = urls[-1]
         t_shot = time.monotonic()
         try:
+            wait_shot = capture_value_wait_screenshot(
+                f"ward audit waiting ({session_mode} session)",
+                progress_lines,
+                first_output_ms,
+                pathlib.Path(tmp),
+            )
             v_shot = capture_value_screenshot(f"ward audit ({session_mode} session)", screen_text, pathlib.Path(tmp))
         except Exception as e:
             emit("value", int((time.monotonic() - t0) * 1000), value_touches, f"screenshot failed: {e}", ok=False)
         shot_ms = int((time.monotonic() - t_shot) * 1000)
-        emit("value", ms, value_touches, f"{ver.stdout.strip()} installed & audited {session_mode} session (read-only, link={pricing_url}, shot_ms={shot_ms}ms, shot={v_shot})")
+        emit(
+            "value",
+            ms,
+            value_touches,
+            f"{ver.stdout.strip()} installed & audited {session_mode} session (read-only, first_output_ms={first_output_ms}ms, progress={progress_summary}, link={pricing_url}, wait_shot={wait_shot}, shot_ms={shot_ms}ms, shot={v_shot})",
+        )
 
         # 3 & 4. Pricing -> Pre-checkout (direct /buy/ URL skips extra pricing hop)
         pricing_prices: list[str] | None = None
