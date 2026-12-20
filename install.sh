@@ -5,9 +5,9 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) asset=ward-darwin-arm64.tar.gz ;;
   *) echo "ward: prebuilt binary is Apple Silicon macOS only for now. Build from source: cargo install --git https://github.com/whereisdw/ward" >&2; exit 1 ;;
 esac
+echo "Downloading ward ($asset)..." >&2
 base=https://github.com/whereisdw/ward/releases/latest/download
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-echo "Downloading ward ($asset)..." >&2
 curl -fsSL "$base/$asset" -o "$tmp/$asset"
 curl -fsSL "$base/$asset.sha256" -o "$tmp/sum"
 echo "Verifying checksum..." >&2
