@@ -56,6 +56,23 @@ class PluginCommandsTests(unittest.TestCase):
         self.assertIn("/ward:daily", readme)
         self.assertIn("/ward:share", readme)
 
+    def test_audit_command_documents_since_last_and_share_options(self) -> None:
+        audit_path = COMMANDS_DIR / "audit.md"
+        text = audit_path.read_text(encoding="utf-8")
+        fm = text.split("---\n", 2)[1]
+
+        self.assertIn("--since-last", fm)
+        self.assertIn("--share", fm)
+        self.assertIn("--markdown", fm)
+        self.assertIn("ward audit $ARGUMENTS", text)
+        self.assertIn("ward audit --since-last", text)
+        self.assertIn("ward audit --share", text)
+        self.assertIn("--markdown", text)
+        self.assertIn("checked N/7 days", text)
+        self.assertIn(ONE_LINE_INSTALL, text)
+        self.assertIn("no file paths", text.lower())
+        self.assertIn("raw secret", text.lower())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
