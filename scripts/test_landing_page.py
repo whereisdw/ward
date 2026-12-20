@@ -10,9 +10,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LANDING_HTML = ROOT / "docs" / "index.html"
+OG_CARD_SVG = ROOT / "docs" / "og-card.svg"
 WALK = ROOT / "scripts" / "walk"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
@@ -178,9 +180,15 @@ class LandingPageTests(unittest.TestCase):
         self.assertRegex(html, r'<meta property="og:title" content="[^"]*ward[^"]*">')
         self.assertRegex(html, r'<meta property="og:description" content="[^"]*Claude Code[^"]*">')
         self.assertIn(f'<meta property="og:url" content="{REPO_URL}">', html)
-        self.assertIn('<meta name="twitter:card" content="summary">', html)
+        self.assertIn('<meta property="og:image" content="og-card.svg">', html)
+        self.assertIn('<meta property="og:image:width" content="1200">', html)
+        self.assertIn('<meta property="og:image:height" content="630">', html)
+        self.assertRegex(html, r'<meta property="og:image:alt" content="[^"]*ward[^"]*">')
+        self.assertIn('<meta name="twitter:card" content="summary_large_image">', html)
         self.assertRegex(html, r'<meta name="twitter:title" content="[^"]*ward[^"]*">')
         self.assertRegex(html, r'<meta name="twitter:description" content="[^"]*Claude Code[^"]*">')
+        self.assertIn('<meta name="twitter:image" content="og-card.svg">', html)
+        self.assertRegex(html, r'<meta name="twitter:image:alt" content="[^"]*ward[^"]*">')
 
         # One-click copy controls for install command and shareable one-liner
         self.assertIn('id="copy-btn"', html)
@@ -190,6 +198,21 @@ class LandingPageTests(unittest.TestCase):
         self.assertIn('id="copy-share-cmd-btn"', html)
         self.assertIn('data-copy-target="share-cmd"', html)
         self.assertIn("navigator.clipboard", html)
+
+    def test_og_card_svg_exists_valid_xml_1200x630_and_safe(self) -> None:
+        self.assertTrue(OG_CARD_SVG.is_file(), msg=f"missing social card SVG: {OG_CARD_SVG}")
+        svg_text = OG_CARD_SVG.read_text(encoding="utf-8")
+        root = ET.fromstring(svg_text)
+        self.assertTrue(root.tag.endswith("svg"), msg=f"unexpected root tag: {root.tag}")
+        self.assertEqual(root.attrib.get("width"), "1200")
+        self.assertEqual(root.attrib.get("height"), "630")
+        self.assertEqual(root.attrib.get("viewBox"), "0 0 1200 630")
+        for expected in ("ward", "Claude Code", "Codex", "Read-only", "[masked]", "github.com/whereisdw/ward"):
+            self.assertIn(expected, svg_text)
+        self.assertNotIn("<image", svg_text.lower())
+        self.assertNotIn("@import", svg_text.lower())
+        for forbidden in ("sk-ant-", "AKIA", "ghp_"):
+            self.assertNotIn(forbidden, svg_text)
 
 
 if __name__ == "__main__":
