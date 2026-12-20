@@ -269,6 +269,30 @@ class LandingPageTests(unittest.TestCase):
         self.assertTrue(fav_root.tag.endswith("svg"), msg=f"unexpected favicon root: {fav_root.tag}")
         self.assertTrue(fav_root.attrib.get("viewBox"), msg="favicon.svg missing viewBox")
 
+    def test_landing_page_has_valid_software_application_json_ld(self) -> None:
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        self.assertGreaterEqual(len(blocks), 1, msg="missing application/ld+json script block")
+        data = json.loads(blocks[0])
+        self.assertEqual(data.get("@context"), f"{SCHEME}schema.org")
+        self.assertEqual(data.get("@type"), "SoftwareApplication")
+        self.assertEqual(data.get("name"), "ward")
+        self.assertEqual(data.get("applicationCategory"), "DeveloperApplication")
+        self.assertEqual(data.get("operatingSystem"), "macOS")
+        self.assertEqual(data.get("url"), PAGES_URL)
+        self.assertEqual(data.get("codeRepository"), REPO_URL)
+        self.assertEqual(data.get("image"), OG_IMAGE_URL)
+        self.assertIn("Claude Code", data.get("description", ""))
+        offers = data.get("offers")
+        self.assertIsInstance(offers, dict, msg=f"missing offers object: {data}")
+        self.assertEqual(offers.get("@type"), "Offer")
+        self.assertEqual(str(offers.get("price")), "0")
+        self.assertEqual(offers.get("priceCurrency"), "USD")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
