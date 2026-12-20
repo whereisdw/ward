@@ -29,6 +29,7 @@ BUY_HTML = (
     "<!doctype html><html><head><title>Lidnight Buy</title></head><body>"
     "<h1>Buy Lidnight</h1>"
     "<p>One-time price: $9</p>"
+    "<p>Pay with Card or Apple Pay</p>"
     "<button>Checkout</button>"
     "</body></html>"
 )

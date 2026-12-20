@@ -41,6 +41,45 @@ GATE_RE = re.compile(
     r"(<title>\s*Just a moment\.\.\.\s*</title>|id=[\"']?challenge-form|class=[\"'][^\"']*(g-recaptcha|h-captcha|cf-turnstile)|verify you are human|please complete the security check)",
     re.I,
 )
+PRICE_PATTERNS = (
+    ("USD", re.compile(r"\$[0-9][0-9,]*(?:\.[0-9]+)?")),
+    ("KRW", re.compile(r"₩[0-9][0-9,]*(?:\.[0-9]+)?|[0-9][0-9,]*원")),
+    ("EUR", re.compile(r"€[0-9][0-9,]*(?:\.[0-9]+)?")),
+    ("GBP", re.compile(r"£[0-9][0-9,]*(?:\.[0-9]+)?")),
+    ("JPY", re.compile(r"¥[0-9][0-9,]*(?:\.[0-9]+)?")),
+)
+PAYMENT_PATTERNS = (
+    ("Apple Pay", re.compile(r"apple\s*pay", re.I)),
+    ("Google Pay", re.compile(r"google\s*pay", re.I)),
+    ("PayPal", re.compile(r"paypal", re.I)),
+    ("KakaoPay", re.compile(r"kakao\s*pay|카카오페이", re.I)),
+    ("Naver Pay", re.compile(r"naver\s*pay|네이버페이", re.I)),
+    ("Toss Pay", re.compile(r"toss\s*pay|토스페이", re.I)),
+    ("Card", re.compile(r"credit\s*card|debit\s*card|\bcard\b|\bvisa\b|\bmastercard\b|\bamex\b|신용카드|체크카드", re.I)),
+    ("Paddle", re.compile(r"\bpaddle\b", re.I)),
+    ("Stripe", re.compile(r"\bstripe\b", re.I)),
+)
+
+
+def extract_prices_and_currencies(body: str) -> tuple[list[str], list[str]]:
+    prices: set[str] = set()
+    currencies: list[str] = []
+    for code, pat in PRICE_PATTERNS:
+        found = pat.findall(body)
+        if found:
+            prices.update(found)
+            if code not in currencies:
+                currencies.append(code)
+    return sorted(prices), currencies
+
+
+def extract_payment_methods(body: str) -> list[str]:
+    cleaned = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body, flags=re.I | re.S)
+    methods: list[str] = []
+    for label, pat in PAYMENT_PATTERNS:
+        if pat.search(cleaned):
+            methods.append(label)
+    return methods
 
 
 def emit(step: str, ms: int, touches: int, detail: str, ok: bool = True) -> None:
@@ -228,6 +267,7 @@ def main() -> None:
         emit("value", ms, value_touches, f"{ver.stdout.strip()} installed & audited sample session (read-only, link={pricing_url})")
 
         # 3 & 4. Pricing -> Pre-checkout (direct /buy/ URL skips extra pricing hop)
+        pricing_prices: list[str] | None = None
         is_direct_buy = "/buy" in urllib.parse.urlparse(pricing_url).path.lower()
         if is_direct_buy:
             emit("pricing", 0, 0, f"direct to buy page ({pricing_url}), skipped extra hop")
@@ -240,17 +280,23 @@ def main() -> None:
                 emit("pricing", int((time.monotonic() - t0) * 1000), 1, f"fetch error: {e}", ok=False)
             ms = int((time.monotonic() - t0) * 1000)
             check_gate("pricing", ms, 1, status, final_url, p_html)
-            prices = sorted(set(re.findall(r"\$[0-9]+(?:\.[0-9]+)?", p_html)))
+            prices, p_currencies = extract_prices_and_currencies(p_html)
             m_buy = re.search(r'href=["\']([^"\']*/buy/?[^"\']*)["\']', p_html)
             if not prices or not m_buy:
                 emit("pricing", ms, 1, f"missing price or buy link at {final_url}", ok=False)
+            pricing_prices = prices
             buy_url = urllib.parse.urljoin(final_url, m_buy.group(1))
             try:
                 p_shot = capture_screenshot("pricing", final_url)
             except Exception as e:
                 emit("pricing", int((time.monotonic() - t0) * 1000), 1, f"screenshot failed: {e}", ok=False)
             ms = int((time.monotonic() - t0) * 1000)
-            emit("pricing", ms, 1, f"{final_url} HTTP {status}, prices={','.join(prices[:3])}, buy={buy_url}, shot={p_shot}")
+            emit(
+                "pricing",
+                ms,
+                1,
+                f"{final_url} HTTP {status}, prices={','.join(prices[:3])}, currency={','.join(p_currencies)}, buy={buy_url}, shot={p_shot}",
+            )
 
         # 4. Pre-checkout (verify checkout entry page, stop before executing payment)
         t0 = time.monotonic()
@@ -260,15 +306,31 @@ def main() -> None:
             emit("pre-checkout", int((time.monotonic() - t0) * 1000), 1, f"fetch error: {e}", ok=False)
         ms = int((time.monotonic() - t0) * 1000)
         check_gate("pre-checkout", ms, 1, status, final_url, b_html)
-        b_prices = sorted(set(re.findall(r"\$[0-9]+(?:\.[0-9]+)?", b_html)))
-        if not b_prices:
-            emit("pre-checkout", ms, 1, f"no prices visible on checkout page {final_url}", ok=False)
+        b_prices, b_currencies = extract_prices_and_currencies(b_html)
+        if not b_prices or not b_currencies:
+            emit("pre-checkout", ms, 1, f"no prices or currency visible on checkout page {final_url}", ok=False)
+        if pricing_prices is not None and set(pricing_prices) != set(b_prices):
+            emit(
+                "pre-checkout",
+                ms,
+                1,
+                f"price mismatch between pricing ({','.join(pricing_prices[:3])}) and pre-checkout ({','.join(b_prices[:3])})",
+                ok=False,
+            )
+        b_payments = extract_payment_methods(b_html)
+        if not b_payments:
+            emit("pre-checkout", ms, 1, f"no payment methods visible on checkout page {final_url}", ok=False)
         try:
             b_shot = capture_screenshot("pre-checkout", final_url)
         except Exception as e:
             emit("pre-checkout", int((time.monotonic() - t0) * 1000), 1, f"screenshot failed: {e}", ok=False)
         ms = int((time.monotonic() - t0) * 1000)
-        emit("pre-checkout", ms, 1, f"{final_url} HTTP {status}, prices={','.join(b_prices[:3])}, stopped before payment, shot={b_shot}")
+        emit(
+            "pre-checkout",
+            ms,
+            1,
+            f"{final_url} HTTP {status}, prices={','.join(b_prices[:3])}, currency={','.join(b_currencies)}, payments={','.join(b_payments[:4])}, stopped before payment, shot={b_shot}",
+        )
 
         # 5. Return (next-day 1-command check + JSON contract)
         t0 = time.monotonic()
