@@ -107,6 +107,10 @@ shot.write_bytes({VALID_PNG!r})
             recorded = args_log.read_text(encoding="utf-8").splitlines()
             self.assertIn("--headless=new", recorded)
             self.assertIn("--window-size=1280,900", recorded)
+            self.assertTrue(
+                any(arg.startswith("--user-data-dir=") for arg in recorded),
+                msg=f"expected isolated --user-data-dir in browser args: {recorded}",
+            )
             self.assertIn(landing_url, recorded)
 
     def test_landing_fails_when_browser_exits_nonzero(self) -> None:
