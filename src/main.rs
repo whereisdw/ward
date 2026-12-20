@@ -6,8 +6,9 @@ use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, IsTerminal, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -491,6 +492,80 @@ fn thousands(x: usize) -> String {
     o
 }
 
+const PROGRESS_INTERVAL_MS: u64 = 250;
+
+fn format_scan_progress(done: usize, total: usize, bytes: u64) -> String {
+    format!("Scanning {}/{} session logs ({:.1} GB)…", thousands(done), thousands(total), bytes as f64 / 1e9)
+}
+
+struct ScanProgress {
+    total: usize,
+    bytes: u64,
+    enabled: bool,
+    interval_ms: u64,
+    done: AtomicUsize,
+    last_emitted_done: AtomicUsize,
+    last_emit_ms: AtomicU64,
+}
+
+impl ScanProgress {
+    fn new(total: usize, bytes: u64, enabled: bool, interval_ms: u64) -> Self {
+        Self {
+            total,
+            bytes,
+            enabled,
+            interval_ms,
+            done: AtomicUsize::new(0),
+            last_emitted_done: AtomicUsize::new(0),
+            last_emit_ms: AtomicU64::new(0),
+        }
+    }
+
+    fn record_range_done(&self, is_session_start: bool, elapsed_ms: u64) -> Option<(String, bool)> {
+        if !is_session_start {
+            return None;
+        }
+        let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+        if !self.enabled || self.total == 0 {
+            return None;
+        }
+        let clamped = done.min(self.total);
+        let is_final = clamped == self.total;
+        if !is_final {
+            let mut prev_ms = self.last_emit_ms.load(Ordering::Relaxed);
+            loop {
+                if elapsed_ms.saturating_sub(prev_ms) < self.interval_ms {
+                    return None;
+                }
+                match self.last_emit_ms.compare_exchange_weak(prev_ms, elapsed_ms, Ordering::Relaxed, Ordering::Relaxed) {
+                    Ok(_) => break,
+                    Err(actual) => prev_ms = actual,
+                }
+            }
+        }
+        let prev_done = self.last_emitted_done.fetch_max(clamped, Ordering::Relaxed);
+        if clamped <= prev_done {
+            return None;
+        }
+        Some((format_scan_progress(clamped, self.total, self.bytes), is_final))
+    }
+}
+
+fn write_progress_line(line: &str, is_tty: bool, is_final: bool) {
+    let stderr = std::io::stderr();
+    let mut lock = stderr.lock();
+    if is_tty {
+        if is_final {
+            let _ = writeln!(lock, "\r{line}");
+        } else {
+            let _ = write!(lock, "\r{line}");
+            let _ = lock.flush();
+        }
+    } else {
+        let _ = writeln!(lock, "{line}");
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct State {
     ts: u64,
@@ -673,12 +748,25 @@ fn main() {
             (0..len.div_ceil(CHUNK).max(1)).map(move |i| (p.as_path(), *a, i * CHUNK, ((i + 1) * CHUNK).min(len)))
         })
         .collect();
-    if !json && !share && !files.is_empty() {
-        let bytes: u64 = ranges.iter().map(|r| r.3 - r.2).sum();
-        eprintln!("Scanning {} session logs ({:.1} GB)…", thousands(files.len()), bytes as f64 / 1e9);
+    let bytes: u64 = ranges.iter().map(|r| r.3 - r.2).sum();
+    let show_progress = !json && !share && !files.is_empty();
+    let is_tty = std::io::stderr().is_terminal();
+    if show_progress {
+        let initial = format_scan_progress(0, files.len(), bytes);
+        write_progress_line(&initial, is_tty, false);
     }
+    let progress = ScanProgress::new(files.len(), bytes, show_progress, PROGRESS_INTERVAL_MS);
     let started = std::time::Instant::now();
-    let total = ranges.par_iter().map(|&(p, a, s, e)| scan_range(p, a, s, e, since_iso)).reduce(Tally::default, |mut a, b| {
+    let total = ranges
+        .par_iter()
+        .map(|&(p, a, s, e)| {
+            let tally = scan_range(p, a, s, e, since_iso);
+            if let Some((line, is_final)) = progress.record_range_done(s == 0, started.elapsed().as_millis() as u64) {
+                write_progress_line(&line, is_tty, is_final);
+            }
+            tally
+        })
+        .reduce(Tally::default, |mut a, b| {
         a.sessions += b.sessions;
         a.actions[0] += b.actions[0];
         a.actions[1] += b.actions[1];
@@ -1028,5 +1116,36 @@ mod tests {
         assert!(delta_out.starts_with("### ward audit (since last check · checked 5/7 days)"));
         assert!(delta_out.contains("| Agent actions | 1,234 |"));
         assert!(delta_out.contains(&format!("[whereisdw/ward]({REPO})")));
+    }
+
+    #[test]
+    fn scan_progress() {
+        assert_eq!(
+            format_scan_progress(1_200, 7_825, 16_400_000_000),
+            "Scanning 1,200/7,825 session logs (16.4 GB)…"
+        );
+
+        let tracker = ScanProgress::new(4, 2_500_000_000, true, 250);
+        // Non-start chunks of multi-chunk files do not increment session count.
+        assert_eq!(tracker.record_range_done(false, 300), None);
+        // Before the 250ms throttle interval elapses, intermediate progress is suppressed.
+        assert_eq!(tracker.record_range_done(true, 100), None);
+        // Once the interval elapses, progress emits monotonically.
+        assert_eq!(
+            tracker.record_range_done(true, 250),
+            Some(("Scanning 2/4 session logs (2.5 GB)…".to_string(), false))
+        );
+        // Within the next 250ms window, intermediate progress is throttled again.
+        assert_eq!(tracker.record_range_done(true, 400), None);
+        // Completing the final session always emits total/total with is_final = true.
+        assert_eq!(
+            tracker.record_range_done(true, 450),
+            Some(("Scanning 4/4 session logs (2.5 GB)…".to_string(), true))
+        );
+
+        // Disabled progress (--json / --share) emits nothing, even on completion.
+        let silent = ScanProgress::new(2, 1_000_000_000, false, 250);
+        assert_eq!(silent.record_range_done(true, 300), None);
+        assert_eq!(silent.record_range_done(true, 600), None);
     }
 }
