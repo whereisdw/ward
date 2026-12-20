@@ -345,6 +345,23 @@ class LandingPageTests(unittest.TestCase):
         locs = [el.text.strip() for el in sitemap_root.iter() if el.tag.endswith("loc") and el.text]
         self.assertIn(LLMS_URL, locs, msg=f"sitemap.xml missing {LLMS_URL}")
 
+    def test_landing_page_has_llms_discovery_links_and_daily_copy_button(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        self.assertRegex(
+            html,
+            r'<link\b[^>]*\brel="alternate"[^>]*\btype="text/plain"[^>]*\bhref="llms\.txt"[^>]*>',
+        )
+        footer_match = re.search(r"<footer>(.*?)</footer>", html, flags=re.DOTALL)
+        self.assertIsNotNone(footer_match, msg="missing footer element")
+        assert footer_match is not None
+        self.assertIn('href="llms.txt"', footer_match.group(1))
+        self.assertIn('<code id="daily-cmd">ward audit --since-last</code>', html)
+        self.assertRegex(
+            html,
+            r'<button\b[^>]*\bid="copy-daily-btn"[^>]*\bdata-copy-target="daily-cmd"[^>]*>Copy</button>',
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

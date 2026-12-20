@@ -6,6 +6,7 @@
   <title>ward — See what your AI coding agents already did on your Mac</title>
   <meta name="description" content="Read-only local audit for Claude Code and Codex session logs on macOS. Find secret-file hits, masked secrets, destructive commands, and network calls in seconds.">
   <link rel="canonical" href="https://whereisdw.github.io/ward/">
+  <link rel="alternate" type="text/plain" href="llms.txt" title="LLMs summary">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ward">
@@ -356,7 +357,7 @@
     <section class="below-fold">
       <div>
         <strong>Daily delta check</strong><br>
-        <code>ward audit --since-last</code><br>
+        <code id="daily-cmd">ward audit --since-last</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-daily-btn" data-copy-target="daily-cmd" aria-label="Copy daily delta check command">Copy</button><br>
         Show only new risks since your previous local checkpoint.
       </div>
       <div>
@@ -379,7 +380,7 @@
 
     <footer>
       <span>MIT License · Built for macOS AI coding workflows</span>
-      <a href="https://github.com/whereisdw/ward">View source on GitHub (https://github.com/whereisdw/ward)</a>
+      <span><a href="llms.txt">llms.txt</a> · <a href="https://github.com/whereisdw/ward">View source on GitHub (https://github.com/whereisdw/ward)</a></span>
     </footer>
   </main>
 
