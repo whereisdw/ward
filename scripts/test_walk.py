@@ -475,6 +475,144 @@ for a in sys.argv[1:]:
             self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"))
             self.assertIn("value browser crashed", lines["value"])
 
+    def test_value_real_session_screen_excludes_fake_sample(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-val-no-fake-") as td:
+            tmp = pathlib.Path(td)
+            landing_page = tmp / "landing.html"
+            landing_page.write_text(LANDING_HTML, encoding="utf-8")
+            buy_dir = tmp / "buy"
+            buy_dir.mkdir()
+            buy_page = buy_dir / "index.html"
+            buy_page.write_text(BUY_HTML, encoding="utf-8")
+            shot_dir = tmp / "shots"
+            caller_home = tmp / "caller-home"
+            caller_home.mkdir()
+            real_home = tmp / "real-home"
+            real_sess = real_home / ".claude/projects/real/session.jsonl"
+            real_sess.parent.mkdir(parents=True)
+            real_sess.write_text('{"type":"assistant","timestamp":"2026-12-20T00:00:00Z"}\n', encoding="utf-8")
+
+            captured_html = tmp / "captured-value.html"
+            skip_log = tmp / "skip-audit.txt"
+
+            browser = _make_exec(
+                tmp / "mock-browser.py",
+                f"""#!{sys.executable}
+import pathlib, sys, urllib.parse
+url = sys.argv[-1]
+shot = None
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        shot = pathlib.Path(a.split("=", 1)[1])
+if shot is not None:
+    if shot.name.startswith("value-") and not shot.name.startswith("value-wait-") and url.startswith("file://"):
+        src = pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(url).path))
+        pathlib.Path({str(captured_html)!r}).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    shot.write_bytes({VALID_PNG!r})
+""",
+            )
+
+            installed_ward = _make_exec(
+                tmp / "payload-ward.sh",
+                f"""#!/bin/sh
+set -eu
+case "$*" in
+  *--version*)
+    echo "ward 0.1.20-test"
+    ;;
+  *not-a-command*)
+    echo "Usage: ward audit [--days N] [--since-last] [--share] [--json]"
+    ;;
+  *--since-last*--json*)
+    cp="$HOME/.local/state/ward/last-audit.json"
+    mkdir -p "$(dirname "$cp")"
+    if [ -f "$cp" ]; then
+      prev='"2026-12-20T01:00:00Z"'
+      iso="2026-12-20T01:00:05Z"
+    else
+      prev="null"
+      iso="2026-12-20T01:00:00Z"
+    fi
+    printf '{{"iso":"%s"}}\\n' "$iso" > "$cp"
+    printf '{{"sessions":1,"counts":{{"secret_files":1,"destructive":1}},"since_last":true,"previous_check":%s,"new_risks":2,"days_checked_7d":1}}\\n' "$prev"
+    ;;
+  *--json*)
+    printf '{{"sessions":1,"counts":{{"secret_files":1,"destructive":1}}}}\\n'
+    ;;
+  *--days*)
+    echo "ward audit · last 7 days · no Claude Code or Codex sessions found"
+    ;;
+  *)
+    if [ -f "$HOME/.claude/projects/walk/session.jsonl" ]; then
+      echo "ward audit · last 30 days · 1 sessions · 1 agent actions"
+      echo "Read-only. Nothing left this Mac."
+      echo "  x 1 agent actions that read or wrote a secret file"
+      echo "    2026-12-20  Claude Code  cat .env && rm -rf build"
+      echo "  ! 1 destructive commands"
+      echo "Overnight MacBook runs? {buy_page.as_uri()}"
+    else
+      echo "ward audit · last 30 days · 7 sessions · 42 agent actions"
+      echo "Read-only. Nothing left this Mac."
+      echo "  x 1 agent actions that read or wrote a secret file"
+      echo "    2026-12-20  Claude Code  cat ~/.env.real"
+      echo "  ! 1 destructive commands"
+      echo "Overnight MacBook runs? {buy_page.as_uri()}"
+    fi
+    ;;
+esac
+""",
+            )
+
+            fake_install_sh = tmp / "fake-install.sh"
+            fake_install_sh.write_text(
+                f"""#!/bin/sh
+set -eu
+mkdir -p "$HOME/.local/bin"
+cp "{installed_ward}" "$HOME/.local/bin/ward"
+chmod +x "$HOME/.local/bin/ward"
+printf '%s\\n' "${{WARD_SKIP_AUDIT:-0}}" > "{skip_log}"
+echo "ward installed: $HOME/.local/bin/ward"
+if [ "${{WARD_SKIP_AUDIT:-0}}" != "1" ]; then
+  "$HOME/.local/bin/ward" audit
+fi
+""",
+                encoding="utf-8",
+            )
+
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            _make_exec(bin_dir / "curl", f'#!/bin/sh\nset -eu\ncat "{fake_install_sh}"\n')
+
+            env = dict(os.environ)
+            env["HOME"] = str(caller_home)
+            env["PATH"] = f"{bin_dir}:{env.get('PATH', '/usr/bin:/bin')}"
+            env["WARD_WALK_REPO_URL"] = landing_page.as_uri()
+            env["WARD_WALK_BROWSER"] = str(browser)
+            env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
+            env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+            env["WARD_WALK_SESSION_HOME"] = str(real_home)
+            env["WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS"] = "5000"
+            env.pop("WARD_BIN", None)
+            env.pop("WARD_WALK_LANDING_ONLY", None)
+
+            res = subprocess.run(
+                [sys.executable, str(WALK_SCRIPT)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=25,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            self.assertRegex(lines["value"], r"^OK\tvalue\t\d+ms\ttouches=1\t")
+            self.assertEqual(skip_log.read_text(encoding="utf-8").strip(), "1")
+            html_body = captured_html.read_text(encoding="utf-8")
+            self.assertIn("7 sessions · 42 agent actions", html_body)
+            self.assertIn("cat ~/.env.real", html_body)
+            self.assertNotIn("cat .env &amp;&amp; rm -rf build", html_body)
+            self.assertNotIn("cat .env && rm -rf build", html_body)
+            self.assertNotIn("1 sessions · 1 agent actions", html_body)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

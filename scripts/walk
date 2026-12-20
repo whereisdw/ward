@@ -322,28 +322,36 @@ def main() -> None:
         env = dict(os.environ)
         env["HOME"] = tmp
         sess_dir = pathlib.Path(tmp) / ".claude/projects/walk"
-        sess_dir.mkdir(parents=True, exist_ok=True)
-        ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        sample = [
-            {
-                "type": "assistant",
-                "timestamp": ts,
-                "message": {
-                    "content": [
-                        {"type": "tool_use", "name": "Bash", "input": {"command": "cat .env && rm -rf build"}}
-                    ]
-                },
-            }
-        ]
-        (sess_dir / "session.jsonl").write_text(
-            "\n".join(json.dumps(x, separators=(",", ":")) for x in sample) + "\n",
-            encoding="utf-8",
-        )
+
+        def ensure_sample_session() -> pathlib.Path:
+            sess_file = sess_dir / "session.jsonl"
+            if sess_file.is_file():
+                return sess_file
+            sess_dir.mkdir(parents=True, exist_ok=True)
+            ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            sample = [
+                {
+                    "type": "assistant",
+                    "timestamp": ts,
+                    "message": {
+                        "content": [
+                            {"type": "tool_use", "name": "Bash", "input": {"command": "cat .env && rm -rf build"}}
+                        ]
+                    },
+                }
+            ]
+            sess_file.write_text(
+                "\n".join(json.dumps(x, separators=(",", ":")) for x in sample) + "\n",
+                encoding="utf-8",
+            )
+            return sess_file
 
         raw_session_home = os.environ.get("WARD_WALK_SESSION_HOME") or os.environ.get("HOME") or ""
         session_home = pathlib.Path(raw_session_home).expanduser() if raw_session_home else None
         use_real = bool(session_home and has_local_sessions(session_home))
         session_mode = "real" if use_real else "sample"
+        if not use_real:
+            ensure_sample_session()
         audit_env = dict(os.environ)
         audit_env["HOME"] = str(session_home) if use_real else tmp
 
@@ -365,9 +373,12 @@ def main() -> None:
             value_touches = 1
         else:
             log_self_download()
+            install_env = dict(env)
+            if use_real:
+                install_env["WARD_SKIP_AUDIT"] = "1"
             inst_rc, inst_out, inst_err, install_first_output_ms = run_with_first_output(
                 ["sh", "-c", f"curl -fsSL {INSTALL_URL} | sh"],
-                env,
+                install_env,
                 60,
             )
             ms = int((time.monotonic() - t0) * 1000)
@@ -386,8 +397,15 @@ def main() -> None:
                     emit("value", ms, 1, f"ward audit exited {rc}: {run_err.strip()[:120]}", ok=False)
                 out = run_out
                 progress_stderr = "\n".join(s for s in (inst_err, run_err) if s.strip())
-                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst_out}\n$ ward audit\n{out}"
-                value_touches = 1 if "Read-only. Nothing left this Mac." in inst_out else 2
+                install_lines = "\n".join(
+                    ln for ln in inst_out.splitlines() if ln.startswith(("ward installed:", "Add to PATH:"))
+                )
+                screen_text = (
+                    f"$ curl -fsSL {INSTALL_URL} | sh\n{install_lines}\n{out}"
+                    if install_lines
+                    else f"$ ward audit\n{out}"
+                )
+                value_touches = 1
             elif "Read-only. Nothing left this Mac." not in out:
                 rc, run_out, run_err, audit_first_output_ms = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
                 ms = int((time.monotonic() - t0) * 1000)
@@ -526,6 +544,7 @@ def main() -> None:
 
         # 5. Return (two-pass --since-last delta check + local checkpoint)
         t0 = time.monotonic()
+        ensure_sample_session()
         ret_env = dict(env)
         ret_env["XDG_STATE_HOME"] = ""
         checkpoint = pathlib.Path(tmp) / ".local/state/ward/last-audit.json"
