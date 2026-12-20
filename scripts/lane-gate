@@ -5,6 +5,16 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
+for d in "${HOME:-}/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
+  if [ -d "$d" ]; then
+    case ":${PATH:-}:" in
+      *":$d:"*) ;;
+      *) PATH="$d${PATH:+:$PATH}" ;;
+    esac
+  fi
+done
+export PATH
+
 start_ts=$(date +%s)
 passed=""
 
