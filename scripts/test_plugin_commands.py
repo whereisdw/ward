@@ -27,8 +27,12 @@ class PluginCommandsTests(unittest.TestCase):
         fm = text.split("---\n", 2)[1]
 
         self.assertIn("--markdown", fm)
+        self.assertIn("--since-last", fm)
         self.assertIn("ward audit --share $ARGUMENTS", text)
         self.assertIn("ward audit --share --markdown", text)
+        self.assertIn("/ward:share --since-last", text)
+        self.assertIn("ward audit --share --since-last", text)
+        self.assertIn("checked N/7 days", text)
         self.assertIn(ONE_LINE_INSTALL, text)
         self.assertIn("no file paths", text.lower())
         self.assertIn("raw secret", text.lower())
@@ -39,7 +43,11 @@ class PluginCommandsTests(unittest.TestCase):
         fm = text.split("---\n", 2)[1]
 
         self.assertIn("--since-last", fm)
+        self.assertIn("--share", fm)
         self.assertIn("ward audit --since-last $ARGUMENTS", text)
+        self.assertIn("/ward:daily --share", text)
+        self.assertIn("ward audit --share --since-last", text)
+        self.assertIn("checked N/7 days", text)
         self.assertIn("last-audit.json", text)
         self.assertIn(ONE_LINE_INSTALL, text)
         self.assertIn("raw secret", text.lower())
