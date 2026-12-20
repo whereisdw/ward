@@ -22,7 +22,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-REPO_URL = "https://github.com/whereisdw/ward"
+REPO_URL = "https://whereisdw.github.io/ward/"
 INSTALL_URL = "https://github.com/whereisdw/ward/releases/latest/download/install.sh"
 UA = "ward-walk/1.0"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
