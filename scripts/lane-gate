@@ -29,7 +29,25 @@ run_step() {
   fi
 }
 
-run_step "shell-syntax" sh -n install.sh scripts/lane-gate scripts/release scripts/ship-fingerprint scripts/try-install scripts/number
+check_shell_syntax() {
+  for f in install.sh scripts/lane-gate scripts/release scripts/ship-fingerprint scripts/try-install; do
+    sh -n "$f"
+  done
+}
+
+check_python_syntax() {
+  PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+import ast, pathlib
+
+targets = [pathlib.Path("scripts/number"), pathlib.Path("scripts/walk")]
+targets.extend(sorted(pathlib.Path("scripts").glob("test_*.py")))
+for path in targets:
+    ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+PY
+}
+
+run_step "shell-syntax" check_shell_syntax
+run_step "python-syntax" check_python_syntax
 run_step "cargo-test" cargo test -q
 run_step "python-unittest" env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py'
 
