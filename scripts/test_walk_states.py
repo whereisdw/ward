@@ -3,6 +3,7 @@
 import json
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -162,6 +163,85 @@ for a in sys.argv[1:]:
             self.assertNotEqual(res.returncode, 0)
             lines = _extract_step_lines(res.stdout)
             self.assertTrue(lines["error-state"].startswith("FAIL\terror-state\t"))
+
+
+class WalkStateScreenshotsTests(WalkStatesTests):
+    def _assert_state_shot(self, line: str, step: str, shot_dir: pathlib.Path) -> pathlib.Path:
+        self.assertTrue(line.startswith(f"OK\t{step}\t"), msg=line)
+        self.assertRegex(line, r"shot_ms=\d+ms")
+        m = re.search(r"shot=([^\s,)]+)", line)
+        self.assertIsNotNone(m, msg=f"missing shot= for {step}: {line!r}")
+        shot_path = pathlib.Path(m.group(1))
+        self.assertEqual(shot_path.parent.resolve(), shot_dir.resolve())
+        self.assertTrue(
+            shot_path.name.startswith(f"{step}-") and shot_path.name.endswith(".png"),
+            msg=f"unexpected filename for {step}: {shot_path.name}",
+        )
+        self.assertTrue(shot_path.is_file(), msg=f"screenshot missing: {shot_path}")
+        self.assertTrue(shot_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+        return shot_path
+
+    def test_empty_and_error_states_capture_valid_png_screenshots(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-state-shots-") as td:
+            tmp = pathlib.Path(td)
+            res = self._run_walk(tmp, GOOD_WARD_BODY)
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            shot_dir = tmp / "shots"
+            self._assert_state_shot(lines["empty-state"], "empty-state", shot_dir)
+            self._assert_state_shot(lines["error-state"], "error-state", shot_dir)
+
+    def test_empty_state_fails_when_screenshot_fails_empty_or_non_png(self) -> None:
+        cases = (
+            ("browser-fail", "sys.stderr.write('empty shot boom\\n'); sys.exit(1)", "empty shot boom"),
+            ("empty-file", "p.write_bytes(b'')", "empty"),
+            ("non-png", "p.write_bytes(b'not-png')", "png"),
+        )
+        for label, action, expected in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-empty-shot-{label}-") as td:
+                    browser_body = f"""#!{sys.executable}
+import pathlib, sys
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        p = pathlib.Path(a.split("=", 1)[1])
+        if p.name.startswith("empty-state-"):
+            {action}
+        else:
+            p.write_bytes({VALID_PNG!r})
+"""
+                    res = self._run_walk(pathlib.Path(td), GOOD_WARD_BODY, browser_body=browser_body)
+                    self.assertNotEqual(res.returncode, 0)
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertIn("empty-state", lines, msg=f"stdout={res.stdout!r}")
+                    self.assertTrue(lines["empty-state"].startswith("FAIL\tempty-state\t"), msg=lines["empty-state"])
+                    self.assertIn(expected, lines["empty-state"].lower())
+
+    def test_error_state_fails_when_screenshot_fails_empty_or_non_png(self) -> None:
+        cases = (
+            ("browser-fail", "sys.stderr.write('error shot boom\\n'); sys.exit(1)", "error shot boom"),
+            ("empty-file", "p.write_bytes(b'')", "empty"),
+            ("non-png", "p.write_bytes(b'not-png')", "png"),
+        )
+        for label, action, expected in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-error-shot-{label}-") as td:
+                    browser_body = f"""#!{sys.executable}
+import pathlib, sys
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        p = pathlib.Path(a.split("=", 1)[1])
+        if p.name.startswith("error-state-"):
+            {action}
+        else:
+            p.write_bytes({VALID_PNG!r})
+"""
+                    res = self._run_walk(pathlib.Path(td), GOOD_WARD_BODY, browser_body=browser_body)
+                    self.assertNotEqual(res.returncode, 0)
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertIn("error-state", lines, msg=f"stdout={res.stdout!r}")
+                    self.assertTrue(lines["error-state"].startswith("FAIL\terror-state\t"), msg=lines["error-state"])
+                    self.assertIn(expected, lines["error-state"].lower())
 
 
 if __name__ == "__main__":

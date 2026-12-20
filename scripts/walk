@@ -260,8 +260,8 @@ def capture_value_wait_screenshot(
     return capture_screenshot("value-wait", page.as_uri())
 
 
-def capture_value_screenshot(title: str, terminal_output: str, tmp_dir: pathlib.Path) -> pathlib.Path:
-    page = tmp_dir / "value-screen.html"
+def capture_terminal_screenshot(step: str, title: str, terminal_output: str, tmp_dir: pathlib.Path) -> pathlib.Path:
+    page = tmp_dir / f"{step}-screen.html"
     escaped_title = html_lib.escape(title)
     escaped_body = html_lib.escape(terminal_output)
     page.write_text(
@@ -273,7 +273,11 @@ def capture_value_screenshot(title: str, terminal_output: str, tmp_dir: pathlib.
         f"</head><body><h1>{escaped_title}</h1><pre>{escaped_body}</pre></body></html>",
         encoding="utf-8",
     )
-    return capture_screenshot("value", page.as_uri())
+    return capture_screenshot(step, page.as_uri())
+
+
+def capture_value_screenshot(title: str, terminal_output: str, tmp_dir: pathlib.Path) -> pathlib.Path:
+    return capture_terminal_screenshot("value", title, terminal_output, tmp_dir)
 
 
 def log_self_download() -> None:
@@ -615,7 +619,18 @@ def main() -> None:
             ms = int((time.monotonic() - t0) * 1000)
             if empty_run.returncode != 0 or "no Claude Code or Codex sessions found" not in empty_run.stdout:
                 emit("empty-state", ms, 1, f"unexpected empty-state output (rc={empty_run.returncode})", ok=False)
-            emit("empty-state", ms, 1, "clean empty-state guidance shown for 0 sessions (rc=0)")
+            t_shot = time.monotonic()
+            try:
+                empty_shot = capture_terminal_screenshot(
+                    "empty-state",
+                    "ward audit empty-state (0 sessions)",
+                    f"$ ward audit --days 7\n{empty_run.stdout}",
+                    pathlib.Path(empty_home),
+                )
+            except Exception as e:
+                emit("empty-state", ms, 1, f"screenshot failed: {e}", ok=False)
+            shot_ms = int((time.monotonic() - t_shot) * 1000)
+            emit("empty-state", ms, 1, f"clean empty-state guidance shown for 0 sessions (rc=0), shot_ms={shot_ms}ms, shot={empty_shot}")
 
         # 7. Error-state (malformed JSONL + unknown subcommand -> no panic, clear usage)
         t0 = time.monotonic()
@@ -646,7 +661,19 @@ def main() -> None:
                 or "Usage: ward audit" not in unk_run.stdout
             ):
                 emit("error-state", ms, 1, f"unexpected error-state behavior (bad_rc={bad_run.returncode}, unk_rc={unk_run.returncode})", ok=False)
-            emit("error-state", ms, 1, "malformed JSONL skipped cleanly & unknown subcommand prints usage without panic")
+            t_shot = time.monotonic()
+            try:
+                err_screen = f"$ ward audit --days 7 --json\n{bad_run.stdout}\n$ ward not-a-command\n{unk_run.stdout}"
+                err_shot = capture_terminal_screenshot(
+                    "error-state",
+                    "ward audit error-state (corrupt JSONL + unknown subcommand)",
+                    err_screen,
+                    pathlib.Path(err_home),
+                )
+            except Exception as e:
+                emit("error-state", ms, 1, f"screenshot failed: {e}", ok=False)
+            shot_ms = int((time.monotonic() - t_shot) * 1000)
+            emit("error-state", ms, 1, f"malformed JSONL skipped cleanly & unknown subcommand prints usage without panic, shot_ms={shot_ms}ms, shot={err_shot}")
 
 
 if __name__ == "__main__":
