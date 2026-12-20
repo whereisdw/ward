@@ -302,10 +302,10 @@ def main() -> None:
         if "Read-only. Nothing left this Mac." not in out or "secret file" not in out or "destructive" not in out:
             emit("value", ms, value_touches, "ward audit output missing read-only promise or expected findings", ok=False)
         url_pat = r"(?:https://lidnight\.app|file://)[^\s)]*" if os.environ.get("WARD_WALK_ALLOW_LOCAL_URLS") == "1" else r"https://lidnight\.app[^\s)]*"
-        m_url = re.search(url_pat, out)
-        if not m_url:
+        urls = re.findall(url_pat, out)
+        if not urls:
             emit("value", ms, value_touches, "ward audit output missing shared-wallet (Lidnight) URL", ok=False)
-        pricing_url = m_url.group(0)
+        pricing_url = urls[-1]
         try:
             v_shot = capture_value_screenshot(f"ward audit ({session_mode} session)", screen_text, pathlib.Path(tmp))
         except Exception as e:
