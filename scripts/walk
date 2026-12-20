@@ -86,14 +86,14 @@ def find_browser() -> str | None:
     return None
 
 
-def capture_landing_screenshot(url: str) -> pathlib.Path:
+def capture_screenshot(step: str, url: str) -> pathlib.Path:
     browser = find_browser()
     if not browser:
         raise RuntimeError("no headless Chrome/Chromium browser found (set WARD_WALK_BROWSER)")
     shot_dir = pathlib.Path(os.environ.get("WARD_WALK_SHOT_DIR") or DEFAULT_SHOT_DIR)
     shot_dir.mkdir(parents=True, exist_ok=True)
     ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    shot_path = shot_dir / f"landing-{ts}.png"
+    shot_path = shot_dir / f"{step}-{ts}.png"
     cmd = [
         browser,
         "--headless=new",
@@ -116,6 +116,10 @@ def capture_landing_screenshot(url: str) -> pathlib.Path:
     if not data.startswith(PNG_MAGIC):
         raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}")
     return shot_path
+
+
+def capture_landing_screenshot(url: str) -> pathlib.Path:
+    return capture_screenshot("landing", url)
 
 
 def log_self_download() -> None:
@@ -241,7 +245,12 @@ def main() -> None:
             if not prices or not m_buy:
                 emit("pricing", ms, 1, f"missing price or buy link at {final_url}", ok=False)
             buy_url = urllib.parse.urljoin(final_url, m_buy.group(1))
-            emit("pricing", ms, 1, f"{final_url} HTTP {status}, prices={','.join(prices[:3])}, buy={buy_url}")
+            try:
+                p_shot = capture_screenshot("pricing", final_url)
+            except Exception as e:
+                emit("pricing", int((time.monotonic() - t0) * 1000), 1, f"screenshot failed: {e}", ok=False)
+            ms = int((time.monotonic() - t0) * 1000)
+            emit("pricing", ms, 1, f"{final_url} HTTP {status}, prices={','.join(prices[:3])}, buy={buy_url}, shot={p_shot}")
 
         # 4. Pre-checkout (verify checkout entry page, stop before executing payment)
         t0 = time.monotonic()
@@ -254,7 +263,12 @@ def main() -> None:
         b_prices = sorted(set(re.findall(r"\$[0-9]+(?:\.[0-9]+)?", b_html)))
         if not b_prices:
             emit("pre-checkout", ms, 1, f"no prices visible on checkout page {final_url}", ok=False)
-        emit("pre-checkout", ms, 1, f"{final_url} HTTP {status}, prices={','.join(b_prices[:3])}, stopped before payment")
+        try:
+            b_shot = capture_screenshot("pre-checkout", final_url)
+        except Exception as e:
+            emit("pre-checkout", int((time.monotonic() - t0) * 1000), 1, f"screenshot failed: {e}", ok=False)
+        ms = int((time.monotonic() - t0) * 1000)
+        emit("pre-checkout", ms, 1, f"{final_url} HTTP {status}, prices={','.join(b_prices[:3])}, stopped before payment, shot={b_shot}")
 
         # 5. Return (next-day 1-command check + JSON contract)
         t0 = time.monotonic()
