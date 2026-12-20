@@ -6,6 +6,12 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 COMMANDS_DIR = ROOT / "commands"
 ONE_LINE_INSTALL = "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh"
+BREW_INSTALL = "brew install whereisdw/ward/ward"
+CARGO_GIT_INSTALL = "cargo install --git https://github.com/whereisdw/ward"
+UNIFIED_INSTALL_GUIDANCE = (
+    f": on Apple Silicon macOS, run `{ONE_LINE_INSTALL}` (or `{BREW_INSTALL}`); "
+    f"on other platforms (Intel Mac, Linux), run `{CARGO_GIT_INSTALL}`."
+)
 
 
 class PluginCommandsTests(unittest.TestCase):
@@ -72,6 +78,34 @@ class PluginCommandsTests(unittest.TestCase):
         self.assertIn(ONE_LINE_INSTALL, text)
         self.assertIn("no file paths", text.lower())
         self.assertIn("raw secret", text.lower())
+
+    def test_all_commands_provide_unified_platform_install_guidance(self) -> None:
+        expected_rerun = {
+            "audit.md": "ward audit $ARGUMENTS",
+            "daily.md": "ward audit --since-last $ARGUMENTS",
+            "share.md": "ward audit --share $ARGUMENTS",
+        }
+        for name, rerun_cmd in expected_rerun.items():
+            text = (COMMANDS_DIR / name).read_text(encoding="utf-8")
+            expected_line = (
+                f"- If `ward` is not installed yet, install it by platform and then "
+                f"re-run `{rerun_cmd}`{UNIFIED_INSTALL_GUIDANCE}"
+            )
+            self.assertIn(expected_line, text, msg=f"{name} missing unified platform install guidance")
+            self.assertIn("Apple Silicon macOS", text, msg=f"{name} missing Apple Silicon macOS label")
+            self.assertIn(ONE_LINE_INSTALL, text, msg=f"{name} missing curl installer")
+            self.assertIn(BREW_INSTALL, text, msg=f"{name} missing Homebrew installer")
+            self.assertIn(CARGO_GIT_INSTALL, text, msg=f"{name} missing cargo install --git fallback (ward-0084)")
+            self.assertNotIn(
+                "cargo install ward-audit",
+                text,
+                msg=f"ward-0084: {name} must guide non-Apple Silicon platforms to cargo install --git",
+            )
+            self.assertNotIn(
+                "whereisdw/homebrew-tap",
+                text,
+                msg=f"ward-0085: {name} must not reference shared Lidnight homebrew tap",
+            )
 
 
 if __name__ == "__main__":
