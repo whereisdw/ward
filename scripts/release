@@ -21,6 +21,22 @@ Install (Apple Silicon macOS):
 curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
 ward audit
 \`\`\`
+
+Or via Homebrew:
+
+\`\`\`sh
+brew install whereisdw/ward/ward
+ward audit
+\`\`\`
+
+Or as a Claude Code plugin:
+
+\`\`\`
+/plugin marketplace add whereisdw/ward
+/plugin install ward@ward
+\`\`\`
+
+Overview & live sample: https://whereisdw.github.io/ward/
 NOTES
 # The public API is CDN-cached (~1 min), so wait for the customer-side view to catch up.
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
