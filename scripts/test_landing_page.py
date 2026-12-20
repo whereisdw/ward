@@ -95,8 +95,12 @@ class LandingPageTests(unittest.TestCase):
             "for (const id of ids) {"
             "  const el = document.getElementById(id);"
             "  const r = el ? el.getBoundingClientRect() : null;"
-            "  out[id] = r ? {top: Math.round(r.top), bottom: Math.round(r.bottom), right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height)} : null;"
+            "  out[id] = r ? {top: Math.round(r.top), bottom: Math.round(r.bottom), right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height), scrollWidth: Math.ceil(el.scrollWidth), clientWidth: Math.floor(el.clientWidth)} : null;"
             "}"
+            "const samplePre = document.querySelector('#hero-sample pre');"
+            "out._samplePre = samplePre ? {scrollWidth: Math.ceil(samplePre.scrollWidth), clientWidth: Math.floor(samplePre.clientWidth)} : null;"
+            "const installCmd = document.getElementById('install-cmd');"
+            "out._installCmd = installCmd ? {scrollWidth: Math.ceil(installCmd.scrollWidth), clientWidth: Math.floor(installCmd.clientWidth)} : null;"
             "out._overflowX = document.documentElement.scrollWidth > window.innerWidth;"
             "const pre = document.createElement('pre');"
             "pre.id = 'ward-layout-probe';"
@@ -153,6 +157,25 @@ class LandingPageTests(unittest.TestCase):
                 self.assertGreaterEqual(box["top"], 0, msg=f"{elem_id} starts above viewport: {box}")
                 self.assertLessEqual(box["bottom"], 900, msg=f"{elem_id} pushed below 900px fold: {box}")
                 self.assertLessEqual(box["right"], 1280, msg=f"{elem_id} overflows 1280px width: {box}")
+                self.assertLessEqual(
+                    box["scrollWidth"],
+                    box["clientWidth"],
+                    msg=f"{elem_id} horizontally clipped at 1280x900: {box}",
+                )
+            sample_pre = metrics.get("_samplePre")
+            self.assertIsNotNone(sample_pre, msg="#hero-sample pre missing in DOM")
+            self.assertLessEqual(
+                sample_pre["scrollWidth"],
+                sample_pre["clientWidth"],
+                msg=f"#hero-sample pre horizontally clipped at 1280x900: {sample_pre}",
+            )
+            install_cmd = metrics.get("_installCmd")
+            self.assertIsNotNone(install_cmd, msg="#install-cmd missing in DOM")
+            self.assertLessEqual(
+                install_cmd["scrollWidth"],
+                install_cmd["clientWidth"],
+                msg=f"#install-cmd horizontally clipped at 1280x900: {install_cmd}",
+            )
 
     def test_walk_landing_step_passes_on_docs_index_html(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
@@ -234,6 +257,11 @@ class LandingPageTests(unittest.TestCase):
                     html,
                     rf'<button\b[^>]*\bid="{btn_id}"[^>]*\bdata-copy-target="{code_id}"[^>]*>Copy</button>',
                 )
+        self.assertNotIn(
+            "cargo install ward-audit",
+            html,
+            msg="ward-0084: other platforms must be guided to cargo install --git, not cargo install ward-audit",
+        )
         self.assertLess(
             html.index("/plugin marketplace add whereisdw/ward"),
             html.index("/plugin install ward@ward"),
