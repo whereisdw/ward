@@ -1,0 +1,62 @@
+# ward
+
+> See what your AI coding agents (Claude Code, Codex) already did on your Mac.
+
+`ward audit` is a fast, read-only local CLI (~2.5 MB Rust binary, MIT license) for macOS that scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs in seconds.
+
+## What it counts
+
+- Agent actions that read or wrote a secret file (`~/.ssh`, `.env`, cloud credentials, keychain)
+- Live-looking secrets sent to the model (API keys and private keys in tool input or output — always printed as `[masked]`)
+- Destructive commands (`rm -rf`, `git reset --hard`, force push, `DROP TABLE`)
+- Commands that reached the network (`curl`, `ssh`, `git push`, publish, web fetch) and contacted host count
+
+## Read-only guarantee
+
+- Read-only by default: zero writes, zero network calls, zero telemetry. Nothing leaves the Mac.
+- Secrets are never printed raw; every matched secret value is shown as `[masked]`.
+- Only `ward audit --since-last` writes a small local checkpoint (`~/.local/state/ward/last-audit.json`) containing timestamp, counts, and recent check dates (no file paths or secrets).
+
+## Install
+
+Apple Silicon macOS (one-line installer, no sudo, checksum verified):
+
+```sh
+curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
+```
+
+Homebrew (Apple Silicon macOS):
+
+```sh
+brew install whereisdw/ward/ward
+```
+
+Other platforms / Rust:
+
+```sh
+cargo install ward-audit
+# or: cargo install --git https://github.com/whereisdw/ward
+```
+
+Claude Code plugin:
+
+```sh
+/plugin marketplace add whereisdw/ward
+/plugin install ward@ward
+```
+
+## Common commands
+
+- `ward audit` — scan the last 30 days (read-only)
+- `ward audit --days 7` — scan a shorter window
+- `ward audit --since-last` — show only new risks since the previous check
+- `ward audit --share` — 5-line anonymous summary (counts + install URL, no paths or secrets; add `--markdown` for a Markdown table)
+- `ward audit --json` — machine-readable JSON counts for scripts
+
+## Links
+
+- Landing page: https://whereisdw.github.io/ward/
+- GitHub repository: https://github.com/whereisdw/ward
+- Releases: https://github.com/whereisdw/ward/releases/latest
+- Raycast extension: https://github.com/whereisdw/raycast-ward
+- Claude Code plugin commands: `/ward:audit`, `/ward:daily`, `/ward:share` (installed via `/plugin marketplace add whereisdw/ward` and `/plugin install ward@ward`)

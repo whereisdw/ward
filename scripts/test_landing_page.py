@@ -20,10 +20,13 @@ OG_CARD_PNG = ROOT / "docs" / "og-card.png"
 ROBOTS_TXT = ROOT / "docs" / "robots.txt"
 SITEMAP_XML = ROOT / "docs" / "sitemap.xml"
 FAVICON_SVG = ROOT / "docs" / "favicon.svg"
+LLMS_TXT = ROOT / "docs" / "llms.txt"
 WALK = ROOT / "scripts" / "walk"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
+RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
+LLMS_URL = f"{PAGES_URL}llms.txt"
 OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
@@ -305,6 +308,34 @@ class LandingPageTests(unittest.TestCase):
         raycast_url = f"{SCHEME}github.com/whereisdw/raycast-ward"
         self.assertIn("Raycast extension", html)
         self.assertIn(f'href="{raycast_url}"', html)
+
+    def test_llms_txt_exists_with_required_content_and_sitemap_entry(self) -> None:
+        self.assertTrue(LLMS_TXT.is_file(), msg=f"missing llms.txt: {LLMS_TXT}")
+        text = LLMS_TXT.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# ward\n"), msg="llms.txt must start with '# ward'")
+        for expected in (
+            "Claude Code",
+            "Codex",
+            "macOS",
+            "Read-only",
+            "zero telemetry",
+            "[masked]",
+            ONE_LINE_INSTALL,
+            BREW_INSTALL,
+            "cargo install ward-audit",
+            "/plugin marketplace add whereisdw/ward",
+            "/plugin install ward@ward",
+            PAGES_URL,
+            REPO_URL,
+            RAYCAST_URL,
+        ):
+            self.assertIn(expected, text, msg=f"llms.txt missing {expected!r}")
+        for forbidden in ("sk-ant-", "AKIA", "ghp_"):
+            self.assertNotIn(forbidden, text)
+
+        sitemap_root = ET.fromstring(SITEMAP_XML.read_text(encoding="utf-8"))
+        locs = [el.text.strip() for el in sitemap_root.iter() if el.tag.endswith("loc") and el.text]
+        self.assertIn(LLMS_URL, locs, msg=f"sitemap.xml missing {LLMS_URL}")
 
 
 if __name__ == "__main__":
