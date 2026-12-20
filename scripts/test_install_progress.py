@@ -160,6 +160,51 @@ esac
             self.assertIn("Verifying checksum", err)
             self.assertIn("Installing", err)
 
+    def test_install_sh_registers_path_idempotently_without_manual_prompt(self) -> None:
+        export_line = 'export PATH="$HOME/.local/bin:$PATH"'
+        cases = [
+            ("/bin/zsh", ".zshrc"),
+            ("/bin/bash", ".bash_profile"),
+            ("/bin/sh", ".profile"),
+        ]
+        for shell_path, rc_name in cases:
+            with self.subTest(shell=shell_path, rc=rc_name):
+                with tempfile.TemporaryDirectory(prefix="ward-inst-path-") as td:
+                    tmp = pathlib.Path(td)
+                    env = self._prepare_mock_env(tmp)
+                    home = pathlib.Path(env["HOME"])
+                    env["SHELL"] = shell_path
+                    env["WARD_SKIP_AUDIT"] = "1"
+                    path_parts = [p for p in env["PATH"].split(":") if p != str(home / ".local/bin")]
+                    env["PATH"] = ":".join(path_parts)
+
+                    rc1, out1, err1, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+                    self.assertEqual(rc1, 0, msg=f"out={out1!r} err={err1!r}")
+                    self.assertNotIn("Add to PATH:", out1)
+                    self.assertNotIn("Add to PATH:", err1)
+
+                    rc_file = home / rc_name
+                    self.assertTrue(rc_file.is_file(), msg=f"expected {rc_file} to be created")
+                    lines1 = rc_file.read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(lines1.count(export_line), 1, msg=f"unexpected rc content: {lines1!r}")
+
+                    rc2, out2, err2, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+                    self.assertEqual(rc2, 0, msg=f"out={out2!r} err={err2!r}")
+                    self.assertNotIn("Add to PATH:", out2)
+                    self.assertNotIn("Add to PATH:", err2)
+                    lines2 = rc_file.read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(lines2.count(export_line), 1, msg=f"duplicate PATH line: {lines2!r}")
+
+                    check = subprocess.run(
+                        ["/bin/sh", "-c", f'. "$HOME/{rc_name}" && command -v ward'],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    self.assertEqual(check.returncode, 0, msg=f"stderr={check.stderr!r}")
+                    self.assertEqual(check.stdout.strip(), str(home / ".local/bin/ward"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
