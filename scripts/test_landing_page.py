@@ -355,6 +355,14 @@ class LandingPageTests(unittest.TestCase):
         raycast_url = f"{SCHEME}github.com/whereisdw/raycast-ward"
         self.assertIn("Raycast extension", html)
         self.assertIn(f'href="{raycast_url}"', html)
+        self.assertIn(
+            '<code id="raycast-cmd">gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code>',
+            html,
+        )
+        self.assertRegex(
+            html,
+            r'<button\b[^>]*\bid="copy-raycast-btn"[^>]*\bdata-copy-target="raycast-cmd"[^>]*>Copy</button>',
+        )
 
     def test_llms_txt_exists_with_required_content_and_sitemap_entry(self) -> None:
         self.assertTrue(LLMS_TXT.is_file(), msg=f"missing llms.txt: {LLMS_TXT}")
