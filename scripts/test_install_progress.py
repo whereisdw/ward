@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Offline tests verifying install.sh emits immediate stderr progress stages."""
+import hashlib
+import os
+import pathlib
+import selectors
+import stat
+import subprocess
+import tarfile
+import tempfile
+import time
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+INSTALL_SH = ROOT / "install.sh"
+
+
+def _make_exec(path: pathlib.Path, content: str) -> pathlib.Path:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+def _stream_run(cmd: list[str], env: dict[str, str], timeout: float = 15.0) -> tuple[int, str, str, int | None]:
+    t0 = time.monotonic()
+    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    assert proc.stdout is not None and proc.stderr is not None
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
+    sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    first_err_ms: int | None = None
+    deadline = t0 + timeout
+    try:
+        while sel.get_map():
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                proc.kill()
+                proc.wait()
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            for key, _ in sel.select(timeout=min(rem, 0.1)):
+                chunk = os.read(key.fd, 4096)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+                if key.data == "stdout":
+                    out_chunks.append(chunk)
+                else:
+                    if first_err_ms is None:
+                        first_err_ms = int((time.monotonic() - t0) * 1000)
+                    err_chunks.append(chunk)
+        rc = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+    finally:
+        sel.close()
+        proc.stdout.close()
+        proc.stderr.close()
+    return (
+        rc,
+        b"".join(out_chunks).decode("utf-8", errors="replace"),
+        b"".join(err_chunks).decode("utf-8", errors="replace"),
+        first_err_ms,
+    )
+
+
+class InstallProgressTests(unittest.TestCase):
+    def _prepare_mock_env(self, tmp: pathlib.Path, *, curl_delay: float = 0.0) -> dict[str, str]:
+        home = tmp / "home"
+        home.mkdir()
+        mock_bin = tmp / "mock-bin"
+        mock_bin.mkdir()
+        dist = tmp / "dist"
+        dist.mkdir()
+
+        fake_ward = _make_exec(
+            dist / "ward",
+            """#!/bin/sh
+echo "Read-only. Nothing left this Mac."
+""",
+        )
+        tarball = dist / "ward-darwin-arm64.tar.gz"
+        with tarfile.open(tarball, "w:gz") as tf:
+            tf.add(fake_ward, arcname="ward")
+        digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+        sha_file = dist / "ward-darwin-arm64.tar.gz.sha256"
+        sha_file.write_text(f"{digest}  ward-darwin-arm64.tar.gz\n", encoding="utf-8")
+
+        _make_exec(
+            mock_bin / "uname",
+            """#!/bin/sh
+if [ "$1" = "-s" ]; then echo "Darwin"; else echo "arm64"; fi
+""",
+        )
+        delay_cmd = f"sleep {curl_delay}\n" if curl_delay > 0 else ""
+        _make_exec(
+            mock_bin / "curl",
+            f"""#!/bin/sh
+set -eu
+url=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+case "$url" in
+  *.sha256) cp "{sha_file}" "$out" ;;
+  *) {delay_cmd}cp "{tarball}" "$out" ;;
+esac
+""",
+        )
+
+        env = dict(os.environ)
+        env["HOME"] = str(home)
+        env["PATH"] = f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}"
+        return env
+
+    def test_install_sh_emits_three_progress_stages_to_stderr_immediately(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-inst-prog-") as td:
+            tmp = pathlib.Path(td)
+            env = self._prepare_mock_env(tmp, curl_delay=0.2)
+            t0 = time.monotonic()
+            rc, out, err, first_err_ms = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+            total_ms = int((time.monotonic() - t0) * 1000)
+
+            self.assertEqual(rc, 0, msg=f"out={out!r} err={err!r}")
+            self.assertIsNotNone(first_err_ms, msg=f"expected stderr progress, got err={err!r}")
+            assert first_err_ms is not None
+            self.assertLessEqual(first_err_ms, 100, msg=f"first stderr progress took {first_err_ms}ms (expected <= 100ms)")
+            self.assertGreaterEqual(total_ms, 180)
+
+            err_lower = err.lower()
+            i_dl = err_lower.find("downloading")
+            i_sum = err_lower.find("verifying checksum")
+            i_inst = err_lower.find("installing")
+            self.assertNotEqual(i_dl, -1, msg=f"missing download progress in stderr: {err!r}")
+            self.assertNotEqual(i_sum, -1, msg=f"missing checksum progress in stderr: {err!r}")
+            self.assertNotEqual(i_inst, -1, msg=f"missing install progress in stderr: {err!r}")
+            self.assertLess(i_dl, i_sum)
+            self.assertLess(i_sum, i_inst)
+
+            self.assertIn("ward installed:", out)
+            self.assertIn("Read-only. Nothing left this Mac.", out)
+
+    def test_install_sh_keeps_stdout_clean_when_skip_audit_set(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-inst-skip-") as td:
+            tmp = pathlib.Path(td)
+            env = self._prepare_mock_env(tmp)
+            env["WARD_SKIP_AUDIT"] = "1"
+            rc, out, err, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+
+            self.assertEqual(rc, 0, msg=f"out={out!r} err={err!r}")
+            self.assertIn("ward installed:", out)
+            self.assertNotIn("Downloading", out)
+            self.assertNotIn("Verifying checksum", out)
+            self.assertIn("Downloading", err)
+            self.assertIn("Verifying checksum", err)
+            self.assertIn("Installing", err)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

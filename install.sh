@@ -7,10 +7,13 @@ case "$(uname -s)-$(uname -m)" in
 esac
 base=https://github.com/whereisdw/ward/releases/latest/download
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+echo "Downloading ward ($asset)..." >&2
 curl -fsSL "$base/$asset" -o "$tmp/$asset"
 curl -fsSL "$base/$asset.sha256" -o "$tmp/sum"
+echo "Verifying checksum..." >&2
 want=$(cut -d' ' -f1 "$tmp/sum"); got=$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1)
 [ "$want" = "$got" ] || { echo "ward: checksum mismatch, not installing" >&2; exit 1; }
+echo "Installing ward to ~/.local/bin/ward..." >&2
 mkdir -p "$HOME/.local/bin"
 tar -xzf "$tmp/$asset" -C "$tmp"
 install -m 0755 "$tmp/ward" "$HOME/.local/bin/ward"
