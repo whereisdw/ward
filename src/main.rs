@@ -481,6 +481,9 @@ fn main() {
         None => now.checked_sub(Duration::from_secs(days * 86_400)).unwrap_or(UNIX_EPOCH),
     };
     let since_iso = prev.as_ref().map(|p| p.iso.as_str());
+    if !json && !share {
+        eprintln!("Checking local Claude Code and Codex session logs…");
+    }
     let h = PathBuf::from(home());
     let mut files: Vec<(PathBuf, &'static str)> = Vec::new();
     for (dir, agent) in [(h.join(".claude/projects"), "Claude Code"), (h.join(".codex/sessions"), "Codex")] {
