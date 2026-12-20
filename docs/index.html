@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ward — See what your AI coding agents already did on your Mac</title>
+  <meta name="description" content="Read-only local audit for Claude Code and Codex session logs on macOS. Find secret-file hits, masked secrets, destructive commands, and network calls in seconds.">
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111822;
+      --panel-2: #0d131b;
+      --border: #233042;
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+      --red: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 28px 40px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+      font-family: var(--mono);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      color: var(--green);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.1);
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-size: 14px;
+    }
+    .hero-head {
+      margin-bottom: 18px;
+    }
+    .headline {
+      margin: 0 0 8px;
+      font-size: 36px;
+      line-height: 1.15;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+    }
+    .subhead {
+      margin: 0;
+      color: var(--muted);
+      font-size: 16px;
+      max-width: 780px;
+    }
+    .install-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+    }
+    .install-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .install-cmd {
+      font-family: var(--mono);
+      font-size: 13.5px;
+      color: var(--text);
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .copy-btn {
+      flex: 0 0 auto;
+      background: var(--accent);
+      color: #081018;
+      border: 0;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { opacity: 0.92; }
+    .install-alt {
+      margin-top: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .install-alt code {
+      font-family: var(--mono);
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.05);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1fr 1.25fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .benefits {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 10px;
+      font-size: 14px;
+    }
+    .benefits li {
+      display: grid;
+      grid-template-columns: 18px 1fr;
+      gap: 8px;
+      align-items: start;
+      color: var(--muted);
+    }
+    .benefits strong { color: var(--text); }
+    .dot-r { color: var(--red); font-weight: 700; }
+    .dot-a { color: var(--amber); font-weight: 700; }
+    .dot-g { color: var(--green); font-weight: 700; }
+    .terminal {
+      background: #070a0f;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-family: var(--mono);
+      font-size: 12.2px;
+      line-height: 1.5;
+      overflow-x: auto;
+    }
+    .term-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #1b2533;
+    }
+    .terminal pre {
+      margin: 0;
+      white-space: pre;
+      font-family: inherit;
+    }
+    .c-dim { color: var(--muted); }
+    .c-red { color: var(--red); }
+    .c-amb { color: var(--amber); }
+    .c-grn { color: var(--green); }
+    .below-fold {
+      margin-top: 32px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .below-fold code {
+      font-family: var(--mono);
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    footer {
+      margin-top: 24px;
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    @media (max-width: 860px) {
+      .headline { font-size: 28px; }
+      .hero-grid, .below-fold { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="brand">
+        <h1 id="hero-title">ward</h1>
+        <span class="badge">Read-only · Local-only · ~2.5 MB Rust binary</span>
+      </div>
+      <nav>
+        <a href="https://github.com/whereisdw/ward">GitHub</a>
+        <a href="https://github.com/whereisdw/ward/releases/latest">Releases</a>
+      </nav>
+    </header>
+
+    <section class="hero-head">
+      <p id="hero-value" class="headline">See what your AI coding agents already did on your Mac.</p>
+      <p class="subhead">
+        Scans local <strong>Claude Code</strong> and <strong>Codex</strong> session logs in seconds — counting secret-file hits, live-looking secrets (always <code>[masked]</code>), destructive commands, and network calls.
+      </p>
+    </section>
+
+    <section id="hero-install" class="install-card" aria-label="Install ward">
+      <div class="install-row">
+        <code id="install-cmd" class="install-cmd">curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code>
+        <button type="button" class="copy-btn" id="copy-btn">Copy</button>
+      </div>
+      <div class="install-alt">
+        <span>Homebrew: <code>brew install whereisdw/ward/ward</code></span>
+        <span>Rust: <code>cargo install ward-audit</code></span>
+        <span>Apple Silicon macOS · no sudo · checksum verified</span>
+      </div>
+    </section>
+
+    <section class="hero-grid">
+      <div id="hero-benefits" class="card">
+        <h2>Why teams run ward before trusting agent sessions</h2>
+        <ul class="benefits">
+          <li><span class="dot-r">✗</span><span><strong>Secret-file hits:</strong> flags reads of <code>~/.ssh</code>, <code>.env</code>, cloud credentials, and keychain.</span></li>
+          <li><span class="dot-r">✗</span><span><strong>Live-looking secrets:</strong> catches API keys and private keys in tool input/output, always printed as <code>[masked]</code>.</span></li>
+          <li><span class="dot-a">!</span><span><strong>Destructive &amp; network calls:</strong> counts <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>curl</code>, <code>ssh</code>, and contacted hosts.</span></li>
+          <li><span class="dot-g">✓</span><span><strong>Read-only. Nothing left this Mac.</strong> Zero writes by default, zero network calls, zero telemetry.</span></li>
+        </ul>
+      </div>
+
+      <div id="hero-sample" class="terminal" aria-label="Sample ward audit output">
+        <div class="term-bar">
+          <span>$ ward audit</span>
+          <span>Claude Code &amp; Codex · last 30 days</span>
+        </div>
+        <pre><span class="c-dim">ward audit · last 30 days · 412 sessions · 18,204 agent actions · 2.1s</span>
+<span class="c-grn">Read-only. Nothing left this Mac.</span>
+
+  <span class="c-red">✗</span>     37  agent actions that named a secret file   (~/.ssh, .env, keychain)
+  <span class="c-red">✗</span>      4  live-looking secrets sent to the model   (API / private keys)
+  <span class="c-amb">!</span>     61  destructive commands                     (rm -rf, reset --hard)
+  <span class="c-amb">!</span>    904  commands that reached the network        (curl, ssh · 58 hosts)
+
+  <span class="c-dim">live-looking secrets sent to the model — latest 4:</span>
+    2026-12-17  Claude Code  AWS key appeared in tool output [masked]</pre>
+      </div>
+    </section>
+
+    <section class="below-fold">
+      <div>
+        <strong>Daily delta check</strong><br>
+        <code>ward audit --since-last</code><br>
+        Show only new risks since your previous local checkpoint.
+      </div>
+      <div>
+        <strong>Anonymous sharing</strong><br>
+        <code>ward audit --share --since-last | pbcopy</code><br>
+        5-line summary or <code>--markdown</code> table with zero paths or secrets.
+      </div>
+      <div>
+        <strong>Claude Code plugin</strong><br>
+        <code>/plugin install ward@ward</code><br>
+        Run <code>/ward:audit</code>, <code>/ward:daily</code>, and <code>/ward:share</code> in-session.
+      </div>
+    </section>
+
+    <footer>
+      <span>MIT License · Built for macOS AI coding workflows</span>
+      <a href="https://github.com/whereisdw/ward">View source on GitHub (https://github.com/whereisdw/ward)</a>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("copy-btn");
+      var cmd = document.getElementById("install-cmd");
+      if (!btn || !cmd || !navigator.clipboard) return;
+      btn.addEventListener("click", function () {
+        navigator.clipboard.writeText(cmd.textContent.trim()).then(function () {
+          btn.textContent = "Copied";
+          setTimeout(function () { btn.textContent = "Copy"; }, 1600);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
