@@ -17,6 +17,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LANDING_HTML = ROOT / "docs" / "index.html"
 OG_CARD_SVG = ROOT / "docs" / "og-card.svg"
 OG_CARD_PNG = ROOT / "docs" / "og-card.png"
+ROBOTS_TXT = ROOT / "docs" / "robots.txt"
+SITEMAP_XML = ROOT / "docs" / "sitemap.xml"
+FAVICON_SVG = ROOT / "docs" / "favicon.svg"
 WALK = ROOT / "scripts" / "walk"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
@@ -243,6 +246,28 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(data[12:16], b"IHDR", msg="og-card.png missing IHDR chunk")
         width, height = struct.unpack(">II", data[16:24])
         self.assertEqual((width, height), (1200, 630), msg=f"unexpected PNG size: {width}x{height}")
+
+
+    def test_seo_assets_robots_sitemap_and_favicon(self) -> None:
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        self.assertIn('<link rel="icon" type="image/svg+xml" href="favicon.svg">', html)
+
+        self.assertTrue(ROBOTS_TXT.is_file(), msg=f"missing robots.txt: {ROBOTS_TXT}")
+        robots = ROBOTS_TXT.read_text(encoding="utf-8")
+        self.assertIn("User-agent: *", robots)
+        self.assertIn("Allow: /", robots)
+        self.assertIn(f"Sitemap: {PAGES_URL}sitemap.xml", robots)
+
+        self.assertTrue(SITEMAP_XML.is_file(), msg=f"missing sitemap.xml: {SITEMAP_XML}")
+        sitemap_root = ET.fromstring(SITEMAP_XML.read_text(encoding="utf-8"))
+        self.assertTrue(sitemap_root.tag.endswith("urlset"), msg=f"unexpected sitemap root: {sitemap_root.tag}")
+        locs = [el.text.strip() for el in sitemap_root.iter() if el.tag.endswith("loc") and el.text]
+        self.assertIn(PAGES_URL, locs)
+
+        self.assertTrue(FAVICON_SVG.is_file(), msg=f"missing favicon.svg: {FAVICON_SVG}")
+        fav_root = ET.fromstring(FAVICON_SVG.read_text(encoding="utf-8"))
+        self.assertTrue(fav_root.tag.endswith("svg"), msg=f"unexpected favicon root: {fav_root.tag}")
+        self.assertTrue(fav_root.attrib.get("viewBox"), msg="favicon.svg missing viewBox")
 
 
 if __name__ == "__main__":

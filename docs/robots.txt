@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://whereisdw.github.io/ward/sitemap.xml
