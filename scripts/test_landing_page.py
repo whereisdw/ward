@@ -257,11 +257,13 @@ class LandingPageTests(unittest.TestCase):
                     html,
                     rf'<button\b[^>]*\bid="{btn_id}"[^>]*\bdata-copy-target="{code_id}"[^>]*>Copy</button>',
                 )
-        self.assertNotIn(
-            "cargo install ward-audit",
-            html,
-            msg="ward-0084: other platforms must be guided to cargo install --git, not cargo install ward-audit",
-        )
+        for doc_path in (LANDING_HTML, LLMS_TXT):
+            self.assertTrue(doc_path.is_file(), msg=f"missing public doc: {doc_path}")
+            self.assertNotIn(
+                "cargo install ward-audit",
+                doc_path.read_text(encoding="utf-8"),
+                msg=f"ward-0084: {doc_path.name} must guide other platforms to cargo install --git, not cargo install ward-audit",
+            )
         self.assertLess(
             html.index("/plugin marketplace add whereisdw/ward"),
             html.index("/plugin install ward@ward"),
@@ -365,7 +367,7 @@ class LandingPageTests(unittest.TestCase):
             "[masked]",
             ONE_LINE_INSTALL,
             BREW_INSTALL,
-            "cargo install ward-audit",
+            f"cargo install --git {REPO_URL}",
             "/plugin marketplace add whereisdw/ward",
             "/plugin install ward@ward",
             PAGES_URL,
@@ -373,7 +375,7 @@ class LandingPageTests(unittest.TestCase):
             RAYCAST_URL,
         ):
             self.assertIn(expected, text, msg=f"llms.txt missing {expected!r}")
-        for forbidden in ("sk-ant-", "AKIA", "ghp_"):
+        for forbidden in ("sk-ant-", "AKIA", "ghp_", "cargo install ward-audit"):
             self.assertNotIn(forbidden, text)
 
         sitemap_root = ET.fromstring(SITEMAP_XML.read_text(encoding="utf-8"))

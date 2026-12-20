@@ -34,8 +34,7 @@ brew install whereisdw/ward/ward
 Other platforms / Rust:
 
 ```sh
-cargo install ward-audit
-# or: cargo install --git https://github.com/whereisdw/ward
+cargo install --git https://github.com/whereisdw/ward
 ```
 
 Claude Code plugin:
