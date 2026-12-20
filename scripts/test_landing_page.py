@@ -20,6 +20,8 @@ OG_CARD_PNG = ROOT / "docs" / "og-card.png"
 WALK = ROOT / "scripts" / "walk"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
+PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
+OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -176,13 +178,13 @@ class LandingPageTests(unittest.TestCase):
         html = LANDING_HTML.read_text(encoding="utf-8")
 
         # OpenGraph & Twitter Card metadata for external channel link previews
-        self.assertIn(f'<link rel="canonical" href="{REPO_URL}">', html)
+        self.assertIn(f'<link rel="canonical" href="{PAGES_URL}">', html)
         self.assertIn('<meta property="og:type" content="website">', html)
         self.assertIn('<meta property="og:site_name" content="ward">', html)
         self.assertRegex(html, r'<meta property="og:title" content="[^"]*ward[^"]*">')
         self.assertRegex(html, r'<meta property="og:description" content="[^"]*Claude Code[^"]*">')
-        self.assertIn(f'<meta property="og:url" content="{REPO_URL}">', html)
-        self.assertIn('<meta property="og:image" content="og-card.png">', html)
+        self.assertIn(f'<meta property="og:url" content="{PAGES_URL}">', html)
+        self.assertIn(f'<meta property="og:image" content="{OG_IMAGE_URL}">', html)
         self.assertIn('<meta property="og:image:type" content="image/png">', html)
         self.assertIn('<meta property="og:image:width" content="1200">', html)
         self.assertIn('<meta property="og:image:height" content="630">', html)
@@ -190,7 +192,7 @@ class LandingPageTests(unittest.TestCase):
         self.assertIn('<meta name="twitter:card" content="summary_large_image">', html)
         self.assertRegex(html, r'<meta name="twitter:title" content="[^"]*ward[^"]*">')
         self.assertRegex(html, r'<meta name="twitter:description" content="[^"]*Claude Code[^"]*">')
-        self.assertIn('<meta name="twitter:image" content="og-card.png">', html)
+        self.assertIn(f'<meta name="twitter:image" content="{OG_IMAGE_URL}">', html)
         self.assertRegex(html, r'<meta name="twitter:image:alt" content="[^"]*ward[^"]*">')
 
         # One-click copy controls for install command and shareable one-liner
