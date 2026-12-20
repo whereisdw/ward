@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,20 @@ import urllib.request
 REPO_URL = "https://github.com/whereisdw/ward"
 INSTALL_URL = "https://github.com/whereisdw/ward/releases/latest/download/install.sh"
 UA = "ward-walk/1.0"
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+DEFAULT_SHOT_DIR = pathlib.Path.home() / ".local/state/ward/walk-shots"
+MACOS_BROWSERS = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+)
+PATH_BROWSERS = (
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+)
 GATE_RE = re.compile(
     r"(<title>\s*Just a moment\.\.\.\s*</title>|id=[\"']?challenge-form|class=[\"'][^\"']*(g-recaptcha|h-captcha|cf-turnstile)|verify you are human|please complete the security check)",
     re.I,
@@ -40,7 +55,8 @@ def fetch(url: str) -> tuple[int, str, str]:
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             body = resp.read().decode("utf-8", errors="replace")
-            return resp.status, resp.geturl(), body
+            status = resp.status if resp.status is not None else 200
+            return status, resp.geturl(), body
     except urllib.error.HTTPError as e:
         return e.code, url, e.read().decode("utf-8", errors="replace")
 
@@ -54,6 +70,54 @@ def check_gate(step: str, ms: int, touches: int, status: int, final_url: str, bo
         emit(step, ms, touches, f"stopped: login or human verification gate at {final_url}", ok=False)
 
 
+def find_browser() -> str | None:
+    override = os.environ.get("WARD_WALK_BROWSER")
+    if override:
+        if os.path.isfile(override) and os.access(override, os.X_OK):
+            return override
+        return shutil.which(override)
+    for path in MACOS_BROWSERS:
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    for name in PATH_BROWSERS:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def capture_landing_screenshot(url: str) -> pathlib.Path:
+    browser = find_browser()
+    if not browser:
+        raise RuntimeError("no headless Chrome/Chromium browser found (set WARD_WALK_BROWSER)")
+    shot_dir = pathlib.Path(os.environ.get("WARD_WALK_SHOT_DIR") or DEFAULT_SHOT_DIR)
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    shot_path = shot_dir / f"landing-{ts}.png"
+    cmd = [
+        browser,
+        "--headless=new",
+        "--disable-gpu",
+        "--hide-scrollbars",
+        "--window-size=1280,900",
+        "--virtual-time-budget=5000",
+        f"--screenshot={shot_path}",
+        url,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip()[:160]
+        raise RuntimeError(f"browser exited {proc.returncode}: {err}")
+    if not shot_path.is_file():
+        raise RuntimeError(f"screenshot file not created: {shot_path}")
+    data = shot_path.read_bytes()
+    if not data:
+        raise RuntimeError(f"screenshot file is empty: {shot_path}")
+    if not data.startswith(PNG_MAGIC):
+        raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}")
+    return shot_path
+
+
 def log_self_download() -> None:
     log = pathlib.Path.home() / ".local/state/ward/self.tsv"
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -65,8 +129,9 @@ def log_self_download() -> None:
 def main() -> None:
     # 1. Landing (GitHub public repo page)
     t0 = time.monotonic()
+    repo_url = os.environ.get("WARD_WALK_REPO_URL") or REPO_URL
     try:
-        status, final_url, html = fetch(REPO_URL)
+        status, final_url, html = fetch(repo_url)
     except Exception as e:
         emit("landing", int((time.monotonic() - t0) * 1000), 1, f"fetch error: {e}", ok=False)
     ms = int((time.monotonic() - t0) * 1000)
@@ -75,7 +140,14 @@ def main() -> None:
     has_install = "install.sh" in html or "brew install whereisdw/ward/ward" in html
     if not (has_prop and has_install):
         emit("landing", ms, 1, f"missing value prop or install command at {final_url}", ok=False)
-    emit("landing", ms, 1, f"{final_url} HTTP {status}, value prop + install command visible")
+    try:
+        shot_path = capture_landing_screenshot(final_url)
+    except Exception as e:
+        emit("landing", int((time.monotonic() - t0) * 1000), 1, f"screenshot failed: {e}", ok=False)
+    ms = int((time.monotonic() - t0) * 1000)
+    emit("landing", ms, 1, f"{final_url} HTTP {status}, value prop + install command visible, shot={shot_path}")
+    if os.environ.get("WARD_WALK_LANDING_ONLY") == "1":
+        return
 
     # 2. Value (real latest release install, or candidate binary via WARD_BIN, + audit on synthetic local session)
     t0 = time.monotonic()
