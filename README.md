@@ -82,7 +82,7 @@ As a Claude Code plugin:
 /plugin install ward@ward
 ```
 
-Then run `/ward:audit` (or `/ward:audit --days 7`) inside Claude Code.
+Then run `/ward:audit` (or `/ward:audit --days 7`) or `/ward:share` (5-line anonymous summary with counts and install link only, no paths or secrets) inside Claude Code.
 
 As a Raycast extension ([`whereisdw/raycast-ward`](https://github.com/whereisdw/raycast-ward)):
 
