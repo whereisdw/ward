@@ -9,8 +9,8 @@ ONE_LINE_INSTALL = "curl -fsSL https://github.com/whereisdw/ward/releases/latest
 
 
 class PluginCommandsTests(unittest.TestCase):
-    def test_audit_and_share_command_files_have_frontmatter(self) -> None:
-        for name in ("audit.md", "share.md"):
+    def test_audit_daily_and_share_command_files_have_frontmatter(self) -> None:
+        for name in ("audit.md", "daily.md", "share.md"):
             path = COMMANDS_DIR / name
             self.assertTrue(path.is_file(), msg=f"missing command file: {path}")
             text = path.read_text(encoding="utf-8")
@@ -32,6 +32,21 @@ class PluginCommandsTests(unittest.TestCase):
         self.assertIn(ONE_LINE_INSTALL, text)
         self.assertIn("no file paths", text.lower())
         self.assertIn("raw secret", text.lower())
+
+    def test_daily_command_documents_since_last_and_readme_mentions_it(self) -> None:
+        daily_path = COMMANDS_DIR / "daily.md"
+        text = daily_path.read_text(encoding="utf-8")
+        fm = text.split("---\n", 2)[1]
+
+        self.assertIn("--since-last", fm)
+        self.assertIn("ward audit --since-last $ARGUMENTS", text)
+        self.assertIn("last-audit.json", text)
+        self.assertIn(ONE_LINE_INSTALL, text)
+        self.assertIn("raw secret", text.lower())
+
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("/ward:daily", readme)
+        self.assertIn("/ward:share", readme)
 
 
 if __name__ == "__main__":
