@@ -213,6 +213,7 @@ class LandingPageTests(unittest.TestCase):
         expected = [
             ("brew-cmd", "copy-brew-btn", "brew install whereisdw/ward/ward"),
             ("cargo-cmd", "copy-cargo-btn", "cargo install ward-audit"),
+            ("plugin-marketplace-cmd", "copy-plugin-marketplace-btn", "/plugin marketplace add whereisdw/ward"),
             ("plugin-cmd", "copy-plugin-btn", "/plugin install ward@ward"),
         ]
         for code_id, btn_id, cmd in expected:
@@ -222,6 +223,11 @@ class LandingPageTests(unittest.TestCase):
                     html,
                     rf'<button\b[^>]*\bid="{btn_id}"[^>]*\bdata-copy-target="{code_id}"[^>]*>Copy</button>',
                 )
+        self.assertLess(
+            html.index("/plugin marketplace add whereisdw/ward"),
+            html.index("/plugin install ward@ward"),
+            msg="marketplace add command must appear before plugin install command",
+        )
 
     def test_og_card_svg_exists_valid_xml_1200x630_and_safe(self) -> None:
         self.assertTrue(OG_CARD_SVG.is_file(), msg=f"missing social card SVG: {OG_CARD_SVG}")
