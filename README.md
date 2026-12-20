@@ -61,6 +61,12 @@ As a Claude Code plugin:
 
 Then run `/ward:audit` (or `/ward:audit --days 7`) inside Claude Code.
 
+As a Raycast extension ([`whereisdw/raycast-ward`](https://github.com/whereisdw/raycast-ward)):
+
+```sh
+gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev
+```
+
 ## What it reads
 
 - `~/.claude/projects/**/*.jsonl` (Claude Code)
