@@ -36,6 +36,10 @@ Or as a Claude Code plugin:
 /plugin install ward@ward
 \`\`\`
 
+Other platforms (Intel Mac, Linux, or with Rust): \`cargo install --git https://github.com/whereisdw/ward\`
+
+Daily check & anonymous share: \`ward audit --since-last\` (new risks since your last check) · \`ward audit --share\` (5-line summary, no paths or secrets)
+
 Overview & live sample: https://whereisdw.github.io/ward/
 NOTES
 # The public API is CDN-cached (~1 min), so wait for the customer-side view to catch up.
