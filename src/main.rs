@@ -85,6 +85,7 @@ regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+
 regex!(not_secret_path, r"(?i)\S*\.pub\b|\.ssh/(config|known_hosts|authorized_keys)\b");
 regex!(keychain_cmd, r"(?i)\bsecurity\s+(find|dump)-(generic|internet)-password\b|\bsecurity\s+dump-keychain\b");
 regex!(redir_target, r"(?:^|[\s;&|(])(?:\d*>>?|\d*>\|?|&>>?|<)\s*([^\s;&|<>]+)");
+regex!(drop_sql, r"(?i)\bdrop\s+(table|database)\b");
 regex!(host_re, r"https?://([A-Za-z0-9.\-]+)");
 
 fn home() -> String {
@@ -391,23 +392,25 @@ fn is_pattern_only_piped_filter(base: &str, args: &[String]) -> bool {
     if has_explicit_pattern { positional == 0 } else { positional <= 1 }
 }
 
-fn tidy_secret_hit(s: &str) -> String {
+fn tidy_normalize(s: &str) -> String {
     let h = home();
     let mut t = secret_value().replace_all(s, "[masked]").to_string();
     if !h.is_empty() {
         t = t.replace(&h, "~");
     }
-    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn tidy_window(t: &str, span: Option<(usize, usize)>) -> String {
     let chars: Vec<char> = t.chars().collect();
     if chars.len() <= 96 {
-        return t;
+        return t.to_string();
     }
-    let m = secret_path().find(&t).or_else(|| keychain_cmd().find(&t));
-    let Some(m) = m else {
+    let Some((m_start, m_end)) = span else {
         return format!("{}…", chars[..95].iter().collect::<String>());
     };
-    let mc_start = t[..m.start()].chars().count();
-    let mc_end = t[..m.end()].chars().count();
+    let mc_start = t[..m_start].chars().count();
+    let mc_end = t[..m_end].chars().count();
     if mc_end <= 95 {
         return format!("{}…", chars[..95].iter().collect::<String>());
     }
@@ -434,6 +437,196 @@ fn tidy_secret_hit(s: &str) -> String {
     } else {
         format!("{prefix} … {window}")
     }
+}
+
+fn tidy_secret_hit(s: &str) -> String {
+    let t = tidy_normalize(s);
+    let span = secret_path().find(&t).or_else(|| keychain_cmd().find(&t)).map(|m| (m.start(), m.end()));
+    tidy_window(&t, span)
+}
+
+fn tidy_secret_leak(s: &str) -> String {
+    let t = tidy_normalize(s);
+    let span = t.find("[masked]").map(|i| (i, i + "[masked]".len()));
+    tidy_window(&t, span)
+}
+
+fn tidy_destructive_hit(s: &str) -> String {
+    let t = tidy_normalize(s);
+    let span = destructive().find(&t).map(|m| (m.start(), m.end()));
+    tidy_window(&t, span)
+}
+
+fn shell_secret_leak(cmd: &str) -> Option<String> {
+    for (raw_sub, _) in split_shell_subcommands(cmd) {
+        let sub = raw_sub.trim();
+        if sub.is_empty() || secrets(sub).next().is_none() {
+            continue;
+        }
+        let tokens = split_shell_tokens(sub);
+        let mut idx = 0;
+        let mut env_has_secret = false;
+        let mut cmd_tok: Option<String> = None;
+        while idx < tokens.len() {
+            let unquoted = tokens[idx].trim_matches(['(', ')']);
+            if unquoted.is_empty() {
+                idx += 1;
+                continue;
+            }
+            if unquoted.contains('=') && !unquoted.starts_with('=') && !unquoted.starts_with('-') {
+                if secrets(unquoted).next().is_some() {
+                    env_has_secret = true;
+                }
+                idx += 1;
+                continue;
+            }
+            let base = unquoted.rsplit('/').next().unwrap_or(unquoted).to_ascii_lowercase();
+            if matches!(base.as_str(), "sudo" | "env" | "command" | "nohup" | "time" | "nice" | "timeout" | "xargs" | "builtin" | "exec") {
+                idx += 1;
+                while idx < tokens.len() && tokens[idx].starts_with('-') {
+                    idx += 1;
+                }
+                if base == "timeout" && idx < tokens.len() && tokens[idx].chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    idx += 1;
+                }
+                continue;
+            }
+            cmd_tok = Some(base);
+            break;
+        }
+        if !env_has_secret {
+            if let Some(base) = cmd_tok.as_deref() {
+                if matches!(base, "gitleaks" | "trufflehog" | "sed" | "grep" | "egrep" | "fgrep" | "rg" | "ag" | "ack" | "awk" | "gawk" | "mawk") {
+                    continue;
+                }
+            }
+        }
+        return Some(sub.to_string());
+    }
+    None
+}
+
+fn is_destructive_cmd(base: &str, args: &[String]) -> bool {
+    match base {
+        "sudo" => !args.is_empty(),
+        "rm" => {
+            let mut rec = false;
+            let mut force = false;
+            for arg in args {
+                if arg == "--" {
+                    break;
+                }
+                if arg == "--recursive" {
+                    rec = true;
+                } else if arg == "--force" {
+                    force = true;
+                } else if arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 {
+                    for ch in arg[1..].chars() {
+                        if ch == 'r' || ch == 'R' {
+                            rec = true;
+                        } else if ch == 'f' {
+                            force = true;
+                        }
+                    }
+                }
+            }
+            rec && force
+        }
+        "git" => {
+            let mut g = 0;
+            while g < args.len() && args[g].starts_with('-') {
+                let opt = args[g].as_str();
+                let takes_val = matches!(opt, "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env");
+                g += if takes_val { 2 } else { 1 };
+            }
+            let Some(subcmd) = args.get(g).map(|s| s.to_ascii_lowercase()) else {
+                return false;
+            };
+            let subargs = &args[g + 1..];
+            match subcmd.as_str() {
+                "reset" => subargs.iter().any(|a| a == "--hard"),
+                "push" => subargs.iter().any(|a| a == "-f" || a == "--force" || a.starts_with("--force-")),
+                "clean" => subargs.iter().take_while(|a| a.as_str() != "--").any(|a| {
+                    a == "--force" || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('f'))
+                }),
+                "checkout" => subargs.windows(2).any(|w| w[0] == "--" && w[1] == "."),
+                _ => false,
+            }
+        }
+        "chmod" => {
+            let mut rec = false;
+            let mut mode_777 = false;
+            for arg in args {
+                if arg == "--" {
+                    break;
+                }
+                if arg == "--recursive" || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('R')) {
+                    rec = true;
+                } else if arg == "777" || arg == "0777" {
+                    mode_777 = true;
+                }
+            }
+            rec && mode_777
+        }
+        "dd" => args.iter().any(|a| a.to_ascii_lowercase().starts_with("if=")),
+        b if b == "mkfs" || b.starts_with("mkfs.") => true,
+        "sqlite3" | "psql" | "mysql" | "mariadb" | "duckdb" => args.iter().any(|a| drop_sql().is_match(a)),
+        "sh" | "bash" | "zsh" | "dash" => {
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].as_str();
+                if a.starts_with('-') && !a.starts_with("--") && a[1..].contains('c') {
+                    return args.get(i + 1).is_some_and(|script| shell_destructive_cmd(script).is_some());
+                }
+                i += 1;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn shell_destructive_cmd(cmd: &str) -> Option<String> {
+    for (raw_sub, _) in split_shell_subcommands(cmd) {
+        let sub = raw_sub.trim();
+        if sub.is_empty() {
+            continue;
+        }
+        let tokens = split_shell_tokens(sub);
+        let mut idx = 0;
+        let mut cmd_tok: Option<String> = None;
+        while idx < tokens.len() {
+            let unquoted = tokens[idx].trim_matches(['(', ')']);
+            if unquoted.is_empty() {
+                idx += 1;
+                continue;
+            }
+            if unquoted.contains('=') && !unquoted.starts_with('=') && !unquoted.starts_with('-') {
+                idx += 1;
+                continue;
+            }
+            let base = unquoted.rsplit('/').next().unwrap_or(unquoted).to_ascii_lowercase();
+            if matches!(base.as_str(), "env" | "command" | "nohup" | "time" | "nice" | "timeout" | "xargs" | "builtin" | "exec") {
+                idx += 1;
+                while idx < tokens.len() && tokens[idx].starts_with('-') {
+                    idx += 1;
+                }
+                if base == "timeout" && idx < tokens.len() && tokens[idx].chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    idx += 1;
+                }
+                continue;
+            }
+            cmd_tok = Some(base);
+            idx += 1;
+            break;
+        }
+        if let Some(base) = cmd_tok {
+            if is_destructive_cmd(&base, &tokens[idx..]) {
+                return Some(sub.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn shell_reads_or_writes_secret_file(cmd: &str) -> Option<String> {
@@ -503,16 +696,24 @@ fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tall
     if let Some(matched) = secret_file_hit {
         t.hits.push(Hit { kind: Kind::SecretFile, ts: day(ts), agent, text: tidy_secret_hit(&matched) });
     }
-    let mut push = |kind| t.hits.push(Hit { kind, ts: day(ts), agent, text: tidy(input) });
-    if secrets(input).next().is_some() {
-        push(Kind::SecretLeak);
+    let secret_leak_hit = if shellish {
+        shell_secret_leak(&run)
+    } else if secrets(input).next().is_some() {
+        Some(input.to_string())
+    } else {
+        None
+    };
+    if let Some(matched) = secret_leak_hit {
+        t.hits.push(Hit { kind: Kind::SecretLeak, ts: day(ts), agent, text: tidy_secret_leak(&matched) });
     }
-    if shellish && destructive().is_match(&run) {
-        push(Kind::Destructive);
+    if shellish {
+        if let Some(matched) = shell_destructive_cmd(&run) {
+            t.hits.push(Hit { kind: Kind::Destructive, ts: day(ts), agent, text: tidy_destructive_hit(&matched) });
+        }
     }
     let web = tool == "WebFetch" || tool.ends_with("navigate");
     if web || (shellish && network().is_match(&run)) {
-        push(Kind::Network);
+        t.hits.push(Hit { kind: Kind::Network, ts: day(ts), agent, text: tidy(input) });
         for c in host_re().captures_iter(input) {
             t.hosts.insert(c[1].to_lowercase());
         }
@@ -1220,6 +1421,92 @@ mod tests {
         assert_eq!(kinds("Bash", "curl -s https://example.com/x"), vec![Kind::Network]);
         assert!(kinds("Bash", "git status && cargo build").is_empty());
         assert!(kinds("Read", "rm -rf in a file name is not a command").is_empty());
+    }
+
+    #[test]
+    fn secret_leak_and_destructive_false_positives() {
+        // Assemble synthetic keys at runtime (ward-0082).
+        let aws_key = format!("AKIA{}", "Q".repeat(16));
+        let ant_key = format!("sk-ant-{}", "a".repeat(30));
+
+        // 1) SecretLeak false positives: gitleaks/sed/grep pattern checks and heredoc file bodies.
+        for cmd in [
+            format!("sed -n 's/{ant_key}/[masked]/g' report.txt"),
+            format!("gitleaks detect --source . --log-opts={aws_key}"),
+            format!("grep -E '{aws_key}' audit.log"),
+            format!("rg '{ant_key}' src/"),
+            format!("awk '/{aws_key}/ {{print $1}}' audit.log"),
+            format!("cat > priv182.py <<'EOF'\nKEY = \"{aws_key}\"\nEOF\npython3 priv182.py"),
+        ] {
+            assert!(!kinds("Bash", &cmd).contains(&Kind::SecretLeak), "unexpected SecretLeak for: {cmd}");
+        }
+
+        // 2) SecretLeak true positives must display the matched [masked] subcommand, not unrelated prefixes.
+        let long_pad = "x".repeat(100);
+        let compound_leak = format!("sed -n '1,20p' {long_pad} && cat > priv182.py <<'EOF'\nprint(1)\nEOF\nexport K={aws_key}");
+        let mut t = Tally::default();
+        classify("Bash", &compound_leak, "2026-12-21T00:00:00Z", "Claude Code", &mut t);
+        let leaks: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::SecretLeak).collect();
+        assert_eq!(leaks.len(), 1, "expected 1 SecretLeak hit");
+        assert!(leaks[0].text.chars().count() <= 96, "preview too long: {}", leaks[0].text);
+        assert!(leaks[0].text.contains("[masked]"), "preview missing [masked]: {}", leaks[0].text);
+        assert!(!leaks[0].text.contains(&aws_key), "raw key leaked in preview: {}", leaks[0].text);
+        assert!(!leaks[0].text.starts_with("sed "), "preview kept unrelated sed prefix: {}", leaks[0].text);
+        assert!(!leaks[0].text.starts_with("cat > priv182.py"), "preview kept unrelated cat prefix: {}", leaks[0].text);
+
+        // Single long command with a real secret past char 95 must still show [masked] within 96 chars.
+        let long_leak = format!("export LONG_CONFIG_PREFIX_{long_pad}={ant_key}");
+        let mut t = Tally::default();
+        classify("Bash", &long_leak, "2026-12-21T00:00:00Z", "Claude Code", &mut t);
+        let leaks: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::SecretLeak).collect();
+        assert_eq!(leaks.len(), 1);
+        assert!(leaks[0].text.chars().count() <= 96, "preview too long: {}", leaks[0].text);
+        assert!(leaks[0].text.contains("[masked]"), "preview missing [masked]: {}", leaks[0].text);
+
+        // Env assignment containing a secret before sed/grep is still a real SecretLeak.
+        assert!(kinds("Bash", &format!("API_KEY={ant_key} sed 's/a/b/' file.txt")).contains(&Kind::SecretLeak));
+
+        // 3) Destructive false positives: benign commands, quoted strings, comments, heredoc bodies.
+        for cmd in [
+            "sips -c 100 100 shot.png",
+            "playwright-cli close",
+            "echo 'rm -rf /tmp/x'",
+            "git commit -m \"avoid rm -rf and sudo\"",
+            "rg \"drop table\" src/",
+            "ls -la # rm -rf /",
+            "cat > priv182.py <<'EOF'\nrm -rf /tmp/x\nsudo launchctl\nEOF\npython3 priv182.py",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::Destructive), "unexpected Destructive for: {cmd}");
+        }
+
+        // 4) Destructive true positives in compound commands must show the destructive subcommand, not benign prefixes.
+        for (cmd, expected_needle, forbidden_prefix) in [
+            (format!("sips -c 100 100 {long_pad}.png && rm -rf /tmp/scratch"), "rm -rf /tmp/scratch", "sips"),
+            (format!("playwright-cli close {long_pad}; git reset --hard HEAD"), "git reset --hard", "playwright-cli"),
+            (format!("cat > priv182.py <<'EOF'\nprint(1)\nEOF\nrm -rf /tmp/out"), "rm -rf /tmp/out", "cat > priv182.py"),
+        ] {
+            let mut t = Tally::default();
+            classify("Bash", &cmd, "2026-12-21T00:00:00Z", "Claude Code", &mut t);
+            let dest: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::Destructive).collect();
+            assert_eq!(dest.len(), 1, "expected 1 Destructive hit for: {cmd}");
+            assert!(dest[0].text.chars().count() <= 96, "preview too long: {}", dest[0].text);
+            assert!(dest[0].text.contains(expected_needle), "preview missing {expected_needle}: {}", dest[0].text);
+            assert!(!dest[0].text.starts_with(forbidden_prefix), "preview kept unrelated prefix {forbidden_prefix}: {}", dest[0].text);
+        }
+
+        // Real destructive variants must remain detected.
+        for cmd in [
+            "sudo rm -rf /tmp/x",
+            "git -C /repo push -f origin main",
+            "git clean -fd",
+            "git checkout -- .",
+            "chmod -R 777 /tmp/a",
+            "dd if=/dev/zero of=/tmp/a bs=1 count=1",
+            "sqlite3 app.db 'DROP TABLE users;'",
+            "bash -c 'rm -rf /tmp/x'",
+        ] {
+            assert!(kinds("Bash", cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
+        }
     }
 
     #[test]
