@@ -261,5 +261,171 @@ for a in sys.argv[1:]:
             self.assertIn("wait browser crashed", lines["value"])
 
 
+class WalkInstallBudgetTests(unittest.TestCase):
+    def _run_install_walk(
+        self,
+        tmp: pathlib.Path,
+        *,
+        install_sleep: float = 0.0,
+        audit_sleep: float = 0.0,
+        with_real_session: bool = False,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        landing_page = tmp / "landing.html"
+        landing_page.write_text(LANDING_HTML, encoding="utf-8")
+        buy_dir = tmp / "buy"
+        buy_dir.mkdir()
+        buy_page = buy_dir / "index.html"
+        buy_page.write_text(BUY_HTML, encoding="utf-8")
+        shot_dir = tmp / "shots"
+        caller_home = tmp / "caller-home"
+        caller_home.mkdir()
+        session_home = tmp / "session-home"
+        session_home.mkdir()
+        if with_real_session:
+            real_dir = session_home / ".claude" / "projects" / "real"
+            real_dir.mkdir(parents=True, exist_ok=True)
+            (real_dir / "s.jsonl").write_text('{"type":"assistant"}\n', encoding="utf-8")
+
+        browser = _make_exec(
+            tmp / "mock-browser.py",
+            f"""#!{sys.executable}
+import pathlib, sys
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        pathlib.Path(a.split("=", 1)[1]).write_bytes({VALID_PNG!r})
+""",
+        )
+
+        audit_sleep_cmd = f"sleep {audit_sleep}\n" if audit_sleep > 0 else ""
+        installed_ward = _make_exec(
+            tmp / "payload-ward.sh",
+            f"""#!/bin/sh
+set -eu
+case "$*" in
+  *--version*)
+    echo "ward 0.1.13-test"
+    ;;
+  *not-a-command*)
+    echo "Usage: ward audit [--days N] [--since-last] [--share] [--json]"
+    ;;
+  *--since-last*--json*)
+    cp="$HOME/.local/state/ward/last-audit.json"
+    mkdir -p "$(dirname "$cp")"
+    if [ -f "$cp" ]; then
+      prev='"2026-12-20T01:00:00Z"'
+      iso="2026-12-20T01:00:05Z"
+    else
+      prev="null"
+      iso="2026-12-20T01:00:00Z"
+    fi
+    printf '{{"iso":"%s"}}\\n' "$iso" > "$cp"
+    printf '{{"sessions":1,"counts":{{"secret_files":1,"destructive":1}},"since_last":true,"previous_check":%s,"new_risks":2,"days_checked_7d":1}}\\n' "$prev"
+    ;;
+  *--json*)
+    printf '{{"sessions":1,"counts":{{"secret_files":1,"destructive":1}}}}\\n'
+    ;;
+  *--days*)
+    echo "ward audit · last 7 days · no Claude Code or Codex sessions found"
+    ;;
+  *)
+    if [ "$HOME" = "{session_home}" ]; then
+      {audit_sleep_cmd}echo "Scanning 1 session logs (0.0 GB)..." >&2
+    fi
+    echo "ward audit · last 30 days · 1 sessions · 2 agent actions"
+    echo "Read-only. Nothing left this Mac."
+    echo "  x 1 agent actions that named a secret file"
+    echo "  ! 1 destructive commands"
+    echo "Overnight MacBook runs? {buy_page.as_uri()}"
+    ;;
+esac
+""",
+        )
+
+        install_sleep_cmd = f"sleep {install_sleep}\n" if install_sleep > 0 else ""
+        fake_install_sh = tmp / "fake-install.sh"
+        fake_install_sh.write_text(
+            f"""#!/bin/sh
+set -eu
+mkdir -p "$HOME/.local/bin"
+cp "{installed_ward}" "$HOME/.local/bin/ward"
+chmod +x "$HOME/.local/bin/ward"
+echo "ward installed: $HOME/.local/bin/ward"
+"$HOME/.local/bin/ward" audit
+""",
+            encoding="utf-8",
+        )
+
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        _make_exec(
+            bin_dir / "curl",
+            f"""#!/bin/sh
+set -eu
+{install_sleep_cmd}cat "{fake_install_sh}"
+""",
+        )
+
+        env = dict(os.environ)
+        env["HOME"] = str(caller_home)
+        env["PATH"] = f"{bin_dir}:{env.get('PATH', '/usr/bin:/bin')}"
+        env["WARD_WALK_REPO_URL"] = landing_page.as_uri()
+        env["WARD_WALK_BROWSER"] = str(browser)
+        env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
+        env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+        env["WARD_WALK_SESSION_HOME"] = str(session_home)
+        env.pop("WARD_BIN", None)
+        env.pop("WARD_WALK_LANDING_ONLY", None)
+        env.pop("WARD_WALK_MAX_FIRST_OUTPUT_MS", None)
+        env.pop("WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS", None)
+        env.pop("WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS", None)
+        if extra_env:
+            env.update(extra_env)
+
+        return subprocess.run(
+            [sys.executable, str(WALK_SCRIPT)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+
+    def test_network_install_first_output_158ms_passes_default_2000ms_budget(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-inst-158-") as td:
+            res = self._run_install_walk(pathlib.Path(td), install_sleep=0.16)
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            val = lines["value"]
+            self.assertTrue(val.startswith("OK\tvalue\t"), msg=val)
+            m = re.search(r"install_first_output_ms=(\d+)ms", val)
+            self.assertIsNotNone(m, msg=f"missing install_first_output_ms in: {val!r}")
+            self.assertGreaterEqual(int(m.group(1)), 140)
+
+    def test_network_install_first_output_over_2000ms_fails(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-inst-slow-") as td:
+            res = self._run_install_walk(pathlib.Path(td), install_sleep=2.1)
+            self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
+            lines = _extract_step_lines(res.stdout)
+            self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
+            self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"), msg=lines["value"])
+            self.assertIn("install_first_output_ms", lines["value"])
+            self.assertIn("2000ms", lines["value"])
+
+    def test_local_ward_audit_first_output_over_100ms_fails_even_when_install_fast(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-audit-slow-") as td:
+            res = self._run_install_walk(
+                pathlib.Path(td),
+                install_sleep=0.0,
+                audit_sleep=0.18,
+                with_real_session=True,
+            )
+            self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
+            lines = _extract_step_lines(res.stdout)
+            self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
+            self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"), msg=lines["value"])
+            self.assertIn("first_output_ms", lines["value"])
+            self.assertIn("100ms", lines["value"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

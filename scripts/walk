@@ -26,6 +26,8 @@ REPO_URL = "https://github.com/whereisdw/ward"
 INSTALL_URL = "https://github.com/whereisdw/ward/releases/latest/download/install.sh"
 UA = "ward-walk/1.0"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS = 2000
+DEFAULT_MAX_AUDIT_FIRST_OUTPUT_MS = 100
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_SHOT_DIR = REPO_ROOT / ".walk-shots"
 MACOS_BROWSERS = (
@@ -339,13 +341,14 @@ def main() -> None:
 
         candidate = os.environ.get("WARD_BIN")
         progress_stderr = ""
-        first_output_ms = 0
+        install_first_output_ms: int | None = None
+        audit_first_output_ms: int | None = None
         if candidate:
             ward_bin = pathlib.Path(candidate).resolve()
             if not ward_bin.is_file():
                 ms = int((time.monotonic() - t0) * 1000)
                 emit("value", ms, 1, f"WARD_BIN not found: {ward_bin}", ok=False)
-            rc, out, err, first_output_ms = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
+            rc, out, err, audit_first_output_ms = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
             ms = int((time.monotonic() - t0) * 1000)
             if rc != 0:
                 emit("value", ms, 1, f"ward audit exited {rc}: {err.strip()[:120]}", ok=False)
@@ -354,7 +357,7 @@ def main() -> None:
             value_touches = 1
         else:
             log_self_download()
-            inst_rc, inst_out, inst_err, first_output_ms = run_with_first_output(
+            inst_rc, inst_out, inst_err, install_first_output_ms = run_with_first_output(
                 ["sh", "-c", f"curl -fsSL {INSTALL_URL} | sh"],
                 env,
                 60,
@@ -369,7 +372,7 @@ def main() -> None:
             out = inst_out
             progress_stderr = inst_err
             if use_real:
-                rc, run_out, run_err, _ = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
+                rc, run_out, run_err, audit_first_output_ms = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
                 ms = int((time.monotonic() - t0) * 1000)
                 if rc != 0:
                     emit("value", ms, 1, f"ward audit exited {rc}: {run_err.strip()[:120]}", ok=False)
@@ -378,7 +381,7 @@ def main() -> None:
                 screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst_out}\n$ ward audit\n{out}"
                 value_touches = 1 if "Read-only. Nothing left this Mac." in inst_out else 2
             elif "Read-only. Nothing left this Mac." not in out:
-                rc, run_out, run_err, _ = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
+                rc, run_out, run_err, audit_first_output_ms = run_with_first_output([str(ward_bin), "audit"], audit_env, 30)
                 ms = int((time.monotonic() - t0) * 1000)
                 if rc != 0:
                     emit("value", ms, 2, f"ward audit exited {rc}: {run_err.strip()[:120]}", ok=False)
@@ -390,16 +393,28 @@ def main() -> None:
                 screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{out}"
                 value_touches = 1
 
-        max_first_raw = os.environ.get("WARD_WALK_MAX_FIRST_OUTPUT_MS")
-        max_first_ms = int(max_first_raw) if max_first_raw else (None if candidate else 100)
-        if max_first_ms is not None and max_first_ms > 0 and first_output_ms > max_first_ms:
+        max_install_raw = os.environ.get("WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS")
+        max_install_ms = int(max_install_raw) if max_install_raw else DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS
+        if install_first_output_ms is not None and max_install_ms > 0 and install_first_output_ms > max_install_ms:
             emit(
                 "value",
                 ms,
                 value_touches,
-                f"first_output_ms={first_output_ms}ms exceeded budget {max_first_ms}ms",
+                f"install_first_output_ms={install_first_output_ms}ms exceeded budget {max_install_ms}ms",
                 ok=False,
             )
+
+        max_audit_raw = os.environ.get("WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS") or os.environ.get("WARD_WALK_MAX_FIRST_OUTPUT_MS")
+        max_audit_ms = int(max_audit_raw) if max_audit_raw else (None if candidate else DEFAULT_MAX_AUDIT_FIRST_OUTPUT_MS)
+        if audit_first_output_ms is not None and max_audit_ms is not None and max_audit_ms > 0 and audit_first_output_ms > max_audit_ms:
+            emit(
+                "value",
+                ms,
+                value_touches,
+                f"first_output_ms={audit_first_output_ms}ms exceeded budget {max_audit_ms}ms",
+                ok=False,
+            )
+        first_output_ms = audit_first_output_ms if audit_first_output_ms is not None else (install_first_output_ms or 0)
         progress_lines = [ln.strip() for ln in progress_stderr.splitlines() if ln.strip()]
         if os.environ.get("WARD_WALK_REQUIRE_PROGRESS") == "1" and not progress_lines:
             emit("value", ms, value_touches, "missing progress output on stderr while waiting", ok=False)
@@ -425,11 +440,12 @@ def main() -> None:
         except Exception as e:
             emit("value", int((time.monotonic() - t0) * 1000), value_touches, f"screenshot failed: {e}", ok=False)
         shot_ms = int((time.monotonic() - t_shot) * 1000)
+        install_part = f"install_first_output_ms={install_first_output_ms}ms, " if install_first_output_ms is not None else ""
         emit(
             "value",
             ms,
             value_touches,
-            f"{ver.stdout.strip()} installed & audited {session_mode} session (read-only, first_output_ms={first_output_ms}ms, progress={progress_summary}, link={pricing_url}, wait_shot={wait_shot}, shot_ms={shot_ms}ms, shot={v_shot})",
+            f"{ver.stdout.strip()} installed & audited {session_mode} session (read-only, {install_part}first_output_ms={first_output_ms}ms, progress={progress_summary}, link={pricing_url}, wait_shot={wait_shot}, shot_ms={shot_ms}ms, shot={v_shot})",
         )
 
         # 3 & 4. Pricing -> Pre-checkout (direct /buy/ URL skips extra pricing hop)
