@@ -332,20 +332,89 @@ def main() -> None:
             f"{final_url} HTTP {status}, prices={','.join(b_prices[:3])}, currency={','.join(b_currencies)}, payments={','.join(b_payments[:4])}, stopped before payment, shot={b_shot}",
         )
 
-        # 5. Return (next-day 1-command check + JSON contract)
+        # 5. Return (two-pass --since-last delta check + local checkpoint)
         t0 = time.monotonic()
-        ret = subprocess.run([str(ward_bin), "audit", "--days", "7", "--json"], env=env, capture_output=True, text=True, timeout=30)
+        ret_env = dict(env)
+        ret_env["XDG_STATE_HOME"] = ""
+        checkpoint = pathlib.Path(tmp) / ".local/state/ward/last-audit.json"
+
+        base_run = subprocess.run(
+            [str(ward_bin), "audit", "--since-last", "--json"],
+            env=ret_env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        ms = int((time.monotonic() - t0) * 1000)
+        if base_run.returncode != 0:
+            emit("return", ms, 1, f"baseline --since-last audit exited {base_run.returncode}", ok=False)
+        try:
+            base = json.loads(base_run.stdout)
+        except Exception as e:
+            emit("return", ms, 1, f"invalid JSON on baseline --since-last audit: {e}", ok=False)
+        if base.get("since_last") is not True or base.get("days_checked_7d", 0) < 1:
+            emit("return", ms, 1, f"baseline --since-last missing expected fields: {base}", ok=False)
+        if not checkpoint.is_file():
+            emit("return", ms, 1, f"checkpoint file not created at {checkpoint}", ok=False)
+
+        sess_file = sess_dir / "session.jsonl"
+        next_ts = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        delta_event = {
+            "type": "assistant",
+            "timestamp": next_ts,
+            "message": {
+                "content": [
+                    {"type": "tool_use", "name": "Bash", "input": {"command": "cat .env.production && curl -s https://example.com"}}
+                ]
+            },
+        }
+        with sess_file.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(delta_event, separators=(",", ":")) + "\n")
+        future_mtime = time.time() + 5
+        os.utime(sess_file, (future_mtime, future_mtime))
+
+        ret = subprocess.run(
+            [str(ward_bin), "audit", "--since-last", "--json"],
+            env=ret_env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         ms = int((time.monotonic() - t0) * 1000)
         if ret.returncode != 0:
-            emit("return", ms, 1, f"repeat audit exited {ret.returncode}", ok=False)
+            emit("return", ms, 1, f"delta --since-last audit exited {ret.returncode}", ok=False)
         try:
             data = json.loads(ret.stdout)
         except Exception as e:
-            emit("return", ms, 1, f"invalid JSON on repeat audit: {e}", ok=False)
-        counts = data.get("counts", {})
-        if data.get("sessions", 0) < 1 or counts.get("secret_files", 0) < 1 or counts.get("destructive", 0) < 1:
-            emit("return", ms, 1, f"unexpected counts on repeat audit: {counts}", ok=False)
-        emit("return", ms, 1, f"repeat `ward audit --days 7 --json` ok (sessions={data['sessions']}, secret_files={counts['secret_files']}, destructive={counts['destructive']})")
+            emit("return", ms, 1, f"invalid JSON on delta --since-last audit: {e}", ok=False)
+        prev = data.get("previous_check")
+        new_risks = data.get("new_risks")
+        days_7d = data.get("days_checked_7d")
+        if (
+            data.get("since_last") is not True
+            or not isinstance(prev, str)
+            or not prev
+            or not isinstance(new_risks, int)
+            or isinstance(new_risks, bool)
+            or new_risks < 1
+            or not isinstance(days_7d, int)
+            or isinstance(days_7d, bool)
+            or days_7d < 1
+            or not checkpoint.is_file()
+        ):
+            emit(
+                "return",
+                ms,
+                1,
+                f"delta --since-last check failed (previous_check={prev!r}, new_risks={new_risks!r}, days_checked_7d={days_7d!r}, checkpoint={checkpoint.is_file()})",
+                ok=False,
+            )
+        emit(
+            "return",
+            ms,
+            1,
+            f"repeat `ward audit --since-last --json` ok (previous_check={prev}, new_risks={new_risks}, days_checked_7d={days_7d}, checkpoint={checkpoint})",
+        )
 
 
 if __name__ == "__main__":
