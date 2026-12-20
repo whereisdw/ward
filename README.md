@@ -46,21 +46,23 @@ curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh
 Then run:
 
 ```sh
-ward audit               # last 30 days (read-only)
-ward audit --days 7      # shorter window
-ward audit --since-last  # only new risks since your last check (saves local checkpoint)
-ward audit --share       # 5-line shareable summary (counts + install link, no paths or secrets)
-ward audit --json        # counts only, for scripts
+ward audit                   # last 30 days (read-only)
+ward audit --days 7          # shorter window
+ward audit --since-last      # only new risks since your last check (saves local checkpoint)
+ward audit --share           # 5-line shareable summary (counts + install link, no paths or secrets)
+ward audit --share --markdown # masked Markdown table for GitHub, Reddit, or blogs
+ward audit --json            # counts only, for scripts
 ```
 
 `ward audit` is read-only by default. Only `--since-last` writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
 
 ### Share a 5-line anonymous summary
 
-Copy a safe 5-line summary straight to your clipboard on macOS:
+Copy a safe 5-line summary (or a Markdown table with `--markdown`) straight to your clipboard on macOS:
 
 ```sh
 ward audit --share | pbcopy
+ward audit --share --markdown | pbcopy
 ```
 
 Example output (counts and install link only — no file paths, hostnames, or raw secret values):

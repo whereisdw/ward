@@ -441,6 +441,21 @@ fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: u
     )
 }
 
+fn format_share_markdown(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize) -> String {
+    let n = thousands;
+    let scope = if since_last { "since last check".to_string() } else { format!("last {days} days") };
+    format!(
+        "### ward audit ({scope})\n\n| Metric | Count |\n| --- | ---: |\n| Sessions scanned | {} |\n| Agent actions | {} |\n| Secret-file hits | {} |\n| Live-looking secrets sent to model | {} |\n| Destructive commands | {} |\n| Network commands | {} ({} hosts) |\n\nRead-only local scan — no paths, hostnames, or raw secrets included. Install: [whereisdw/ward]({REPO})",
+        n(sessions),
+        n(actions),
+        n(counts[0]),
+        n(counts[1]),
+        n(counts[2]),
+        n(counts[3]),
+        n(hosts),
+    )
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
@@ -448,12 +463,13 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a != "audit" && !a.starts_with('-')) {
-        println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\nUsage: ward audit [--days N] [--since-last] [--share] [--json]\n\nRead-only by default. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets).\n{REPO}");
+        println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\nUsage: ward audit [--days N] [--since-last] [--share [--markdown]] [--json]\n\nRead-only by default. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets); add --markdown for a Markdown table.\n{REPO}");
         return;
     }
     let days: u64 = args.iter().position(|a| a == "--days").and_then(|i| args.get(i + 1)).and_then(|d| d.parse().ok()).unwrap_or(30);
     let json = args.iter().any(|a| a == "--json");
     let share = args.iter().any(|a| a == "--share");
+    let markdown = args.iter().any(|a| a == "--markdown");
     let since_last = args.iter().any(|a| a == "--since-last");
     let now = SystemTime::now();
     let now_secs = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -527,10 +543,12 @@ fn main() {
         return;
     }
     if share {
-        println!(
-            "{}",
+        let out = if markdown {
+            format_share_markdown(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len())
+        } else {
             format_share_summary(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len())
-        );
+        };
+        println!("{out}");
         return;
     }
     let n = thousands;
@@ -745,6 +763,41 @@ mod tests {
         assert_eq!(delta_out.lines().count(), 5);
         assert!(delta_out.contains("since last check"));
         assert!(delta_out.contains("1,234 agent actions"));
+        assert!(delta_out.contains(REPO));
+    }
+
+    #[test]
+    fn share_markdown_renders_masked_table_with_repo_link() {
+        let aws_key = format!("AKIA{}", "Z".repeat(16));
+        let ant_key = format!("sk-ant-{}", "a".repeat(30));
+        let line = format!(
+            "{{\"type\":\"assistant\",\"timestamp\":\"2026-12-20T09:00:00Z\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"cat /Users/alice/.ssh/id_ed25519 && cat .env && export K={aws_key} && export A={ant_key} && rm -rf /tmp/x && curl -s https://internal.secret.corp/v1\"}}}}]}}}}\n"
+        );
+        let p = std::env::temp_dir().join(format!("ward-share-md-{}.jsonl", std::process::id()));
+        std::fs::write(&p, &line).unwrap();
+        let t = scan_range(&p, "Claude Code", 0, line.len() as u64, None);
+        std::fs::remove_file(&p).ok();
+        let c = |k: Kind| t.hits.iter().filter(|h| h.kind == k).count();
+        let counts = [c(Kind::SecretFile), c(Kind::SecretLeak), c(Kind::Destructive), c(Kind::Network)];
+        let out = format_share_markdown(30, false, t.sessions, t.actions[0] + t.actions[1], counts, t.hosts.len());
+        assert!(out.starts_with("### ward audit (last 30 days)"));
+        assert!(out.contains("| Metric | Count |"));
+        assert!(out.contains("| --- | ---: |"));
+        assert!(out.contains("| Sessions scanned | 1 |"));
+        assert!(out.contains("| Agent actions | 1 |"));
+        assert!(out.contains("| Secret-file hits | 1 |"));
+        assert!(out.contains("| Live-looking secrets sent to model | 1 |"));
+        assert!(out.contains("| Destructive commands | 1 |"));
+        assert!(out.contains("| Network commands | 1 (1 hosts) |"));
+        assert!(out.contains(&format!("[whereisdw/ward]({REPO})")));
+        for forbidden in ["/Users/", "alice", "~", ".ssh", ".env", "id_ed25519", &aws_key, &ant_key, "internal.secret.corp"] {
+            assert!(!out.contains(forbidden), "markdown share output leaked {forbidden}: {out}");
+        }
+        assert!(!secret_value().is_match(&out));
+
+        let delta_out = format_share_markdown(30, true, 2, 1_234, [0, 0, 1, 2], 3);
+        assert!(delta_out.starts_with("### ward audit (since last check)"));
+        assert!(delta_out.contains("| Agent actions | 1,234 |"));
         assert!(delta_out.contains(REPO));
     }
 }
