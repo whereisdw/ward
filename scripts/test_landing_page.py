@@ -385,12 +385,71 @@ class LandingPageTests(unittest.TestCase):
             RAYCAST_URL,
         ):
             self.assertIn(expected, text, msg=f"llms.txt missing {expected!r}")
-        for forbidden in ("sk-ant-", "AKIA", "ghp_", "cargo install ward-audit"):
+        for forbidden in ("sk-ant-", "AKIA", "ghp_", "cargo install ward-audit", "whereisdw/homebrew-tap"):
             self.assertNotIn(forbidden, text)
 
         sitemap_root = ET.fromstring(SITEMAP_XML.read_text(encoding="utf-8"))
         locs = [el.text.strip() for el in sitemap_root.iter() if el.tag.endswith("loc") and el.text]
         self.assertIn(LLMS_URL, locs, msg=f"sitemap.xml missing {LLMS_URL}")
+
+    def test_llms_txt_synced_with_landing_faq_and_workflow_commands(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        self.assertTrue(LLMS_TXT.is_file(), msg=f"missing llms.txt: {LLMS_TXT}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        llms = LLMS_TXT.read_text(encoding="utf-8")
+
+        self.assertIn("## FAQ", llms, msg="llms.txt missing ## FAQ section")
+        faq_section = llms.split("## FAQ", 1)[1]
+
+        # Sync all 3 core FAQ questions from landing page FAQPage JSON-LD
+        blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        faq_blocks = [d for d in (json.loads(b) for b in blocks) if isinstance(d, dict) and d.get("@type") == "FAQPage"]
+        self.assertEqual(len(faq_blocks), 1, msg="expected exactly 1 FAQPage JSON-LD block in docs/index.html")
+        entities = faq_blocks[0].get("mainEntity", [])
+        self.assertEqual(len(entities), 3, msg="expected 3 FAQ questions in docs/index.html")
+
+        for entry in entities:
+            q_name = entry["name"]
+            self.assertIn(f"### {q_name}", faq_section, msg=f"llms.txt ## FAQ missing question: {q_name!r}")
+
+        # Core FAQ answer facts (privacy, supported agents, non-Apple Silicon cargo install --git)
+        for expected in (
+            "read-only",
+            "zero writes",
+            "zero network calls",
+            "zero telemetry",
+            "[masked]",
+            "~/.local/state/ward/last-audit.json",
+            "Claude Code",
+            "Codex",
+            "~/.claude/projects/**/*.jsonl",
+            "~/.codex/sessions/**/*.jsonl",
+            "Apple Silicon macOS",
+            "Intel Mac",
+            "Linux",
+            ONE_LINE_INSTALL,
+            BREW_INSTALL,
+            f"cargo install --git {REPO_URL}",
+        ):
+            self.assertIn(expected, faq_section, msg=f"llms.txt ## FAQ missing expected detail: {expected!r}")
+
+        # Sync daily check, anonymous sharing (--share --markdown), and Raycast install commands
+        for expected_cmd in (
+            "ward audit --since-last",
+            "ward audit --share --since-last | pbcopy",
+            "ward audit --share --markdown",
+            "ward audit --share --markdown | pbcopy",
+            "gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev",
+        ):
+            self.assertIn(expected_cmd, llms, msg=f"llms.txt missing synced command: {expected_cmd!r}")
+
+        # Guard against ward-0084, ward-0085, and ward-0082 regressions
+        for forbidden in ("cargo install ward-audit", "whereisdw/homebrew-tap", "sk-ant-", "AKIA", "ghp_"):
+            self.assertNotIn(forbidden, llms, msg=f"llms.txt contains forbidden string: {forbidden!r}")
 
     def test_landing_page_has_llms_discovery_links_and_daily_copy_button(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
