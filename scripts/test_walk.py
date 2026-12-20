@@ -211,5 +211,226 @@ for a in sys.argv[1:]:
                     os.environ["WARD_WALK_BROWSER"] = old
 
 
+BUY_HTML = (
+    "<!doctype html><html><head><title>Lidnight Buy</title></head><body>"
+    "<h1>Buy Lidnight</h1>"
+    "<p>One-time price: $9</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "<button>Checkout</button>"
+    "</body></html>"
+)
+
+
+def _make_exec(path: pathlib.Path, content: str) -> pathlib.Path:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+def _extract_step_lines(stdout: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in stdout.strip().splitlines():
+        parts = line.split("\t", 4)
+        if len(parts) >= 2:
+            out[parts[1]] = line
+    return out
+
+
+class WalkValueTests(unittest.TestCase):
+    def _run_walk(
+        self,
+        tmp: pathlib.Path,
+        session_home: pathlib.Path,
+        browser_body: str,
+    ) -> tuple[subprocess.CompletedProcess[str], pathlib.Path, pathlib.Path]:
+        landing_page = tmp / "landing.html"
+        landing_page.write_text(LANDING_HTML, encoding="utf-8")
+        buy_dir = tmp / "buy"
+        buy_dir.mkdir()
+        buy_page = buy_dir / "index.html"
+        buy_page.write_text(BUY_HTML, encoding="utf-8")
+        shot_dir = tmp / "shots"
+        audit_log = tmp / "audit-home.txt"
+
+        browser = _make_exec(tmp / "mock-browser.py", f"#!{sys.executable}\n{browser_body}\n")
+        fake_ward = _make_exec(
+            tmp / "fake-ward.py",
+            f"""#!{sys.executable}
+import json, os, pathlib, sys
+args = sys.argv[1:]
+if "--version" in args:
+    print("ward 0.1.9-test")
+elif "--json" in args:
+    cp = pathlib.Path(os.environ["HOME"]) / ".local/state/ward/last-audit.json"
+    prev = json.loads(cp.read_text(encoding="utf-8"))["iso"] if cp.is_file() else None
+    if "--since-last" in args:
+        cp.parent.mkdir(parents=True, exist_ok=True)
+        iso = "2026-12-20T01:00:00Z" if prev is None else "2026-12-20T01:00:05Z"
+        cp.write_text(json.dumps({{"iso": iso}}) + "\\n", encoding="utf-8")
+    print(json.dumps({{
+        "sessions": 1,
+        "counts": {{"secret_files": 1, "destructive": 1}},
+        "since_last": "--since-last" in args,
+        "previous_check": prev,
+        "new_risks": 2,
+        "days_checked_7d": 1,
+    }}))
+else:
+    home = pathlib.Path(os.environ["HOME"])
+    has_sample = (home / ".claude/projects/walk/session.jsonl").is_file()
+    pathlib.Path({str(audit_log)!r}).write_text(f"{{home.resolve()}}\\n{{has_sample}}\\n", encoding="utf-8")
+    print("ward audit · last 30 days · 1 sessions · 2 agent actions")
+    print("Read-only. Nothing left this Mac.")
+    print("  x 1 agent actions that named a secret file")
+    print("  ! 1 destructive commands")
+    print("Running long sessions? Keep your Mac awake while agents work: {buy_page.as_uri()}")
+""",
+        )
+
+        env = dict(os.environ)
+        env["WARD_WALK_REPO_URL"] = landing_page.as_uri()
+        env["WARD_WALK_BROWSER"] = str(browser)
+        env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
+        env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+        env["WARD_WALK_SESSION_HOME"] = str(session_home)
+        env["WARD_BIN"] = str(fake_ward)
+        env.pop("WARD_WALK_LANDING_ONLY", None)
+
+        res = subprocess.run(
+            [sys.executable, str(WALK_SCRIPT)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        return res, shot_dir, audit_log
+
+    def _assert_valid_value_shot(self, value_line: str, shot_dir: pathlib.Path) -> pathlib.Path:
+        self.assertRegex(value_line, r"^OK\tvalue\t\d+ms\ttouches=\d+\t")
+        m = re.search(r"shot=([^\s,)]+)", value_line)
+        self.assertIsNotNone(m, msg=f"missing shot=<path> in value line: {value_line!r}")
+        shot_path = pathlib.Path(m.group(1))
+        self.assertEqual(shot_path.parent.resolve(), shot_dir.resolve())
+        self.assertTrue(
+            shot_path.name.startswith("value-") and shot_path.name.endswith(".png"),
+            msg=f"unexpected value screenshot name: {shot_path.name}",
+        )
+        self.assertTrue(shot_path.is_file(), msg=f"value screenshot missing: {shot_path}")
+        self.assertTrue(shot_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+        return shot_path
+
+    def test_value_prefers_real_local_session_read_only_and_captures_png(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-val-real-") as td:
+            tmp = pathlib.Path(td)
+            real_home = tmp / "real-home"
+            real_sess = real_home / ".claude/projects/proj/session.jsonl"
+            real_sess.parent.mkdir(parents=True)
+            original_content = '{"type":"assistant","timestamp":"2026-12-20T00:00:00Z"}\n'
+            real_sess.write_text(original_content, encoding="utf-8")
+
+            browser_body = f"""
+import pathlib, sys
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        pathlib.Path(a.split("=", 1)[1]).write_bytes({VALID_PNG!r})
+"""
+            res, shot_dir, audit_log = self._run_walk(tmp, real_home, browser_body)
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            val = lines["value"]
+            self._assert_valid_value_shot(val, shot_dir)
+            self.assertIn("real", val.lower())
+
+            recorded_home, has_sample = audit_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(pathlib.Path(recorded_home), real_home.resolve())
+            self.assertEqual(has_sample, "False")
+            self.assertEqual(real_sess.read_text(encoding="utf-8"), original_content)
+            all_files = sorted(str(p.relative_to(real_home)) for p in real_home.rglob("*") if p.is_file())
+            self.assertEqual(all_files, [".claude/projects/proj/session.jsonl"])
+
+    def test_value_falls_back_to_sample_when_no_local_session(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-val-sample-") as td:
+            tmp = pathlib.Path(td)
+            empty_home = tmp / "empty-home"
+            empty_home.mkdir()
+
+            browser_body = f"""
+import pathlib, sys
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        pathlib.Path(a.split("=", 1)[1]).write_bytes({VALID_PNG!r})
+"""
+            res, shot_dir, audit_log = self._run_walk(tmp, empty_home, browser_body)
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            val = lines["value"]
+            self._assert_valid_value_shot(val, shot_dir)
+            self.assertIn("sample", val.lower())
+
+            recorded_home, has_sample = audit_log.read_text(encoding="utf-8").splitlines()
+            self.assertNotEqual(pathlib.Path(recorded_home), empty_home.resolve())
+            self.assertEqual(has_sample, "True")
+
+    def test_value_fails_when_screenshot_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-val-empty-") as td:
+            tmp = pathlib.Path(td)
+            empty_home = tmp / "empty-home"
+            empty_home.mkdir()
+            browser_body = f"""
+import pathlib, sys
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        p = pathlib.Path(a.split("=", 1)[1])
+        p.write_bytes(b"" if p.name.startswith("value-") else {VALID_PNG!r})
+"""
+            res, _, _ = self._run_walk(tmp, empty_home, browser_body)
+            self.assertNotEqual(res.returncode, 0)
+            lines = _extract_step_lines(res.stdout)
+            self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
+            self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"))
+            self.assertIn("empty", lines["value"].lower())
+
+    def test_value_fails_when_screenshot_is_not_png(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-val-nonpng-") as td:
+            tmp = pathlib.Path(td)
+            empty_home = tmp / "empty-home"
+            empty_home.mkdir()
+            browser_body = f"""
+import pathlib, sys
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        p = pathlib.Path(a.split("=", 1)[1])
+        p.write_bytes(b"not-a-png" if p.name.startswith("value-") else {VALID_PNG!r})
+"""
+            res, _, _ = self._run_walk(tmp, empty_home, browser_body)
+            self.assertNotEqual(res.returncode, 0)
+            lines = _extract_step_lines(res.stdout)
+            self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
+            self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"))
+            self.assertIn("png", lines["value"].lower())
+
+    def test_value_fails_when_browser_exits_nonzero(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-val-err-") as td:
+            tmp = pathlib.Path(td)
+            empty_home = tmp / "empty-home"
+            empty_home.mkdir()
+            browser_body = f"""
+import pathlib, sys
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        p = pathlib.Path(a.split("=", 1)[1])
+        if p.name.startswith("value-"):
+            sys.stderr.write("value browser crashed\\n")
+            sys.exit(1)
+        p.write_bytes({VALID_PNG!r})
+"""
+            res, _, _ = self._run_walk(tmp, empty_home, browser_body)
+            self.assertNotEqual(res.returncode, 0)
+            lines = _extract_step_lines(res.stdout)
+            self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
+            self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"))
+            self.assertIn("value browser crashed", lines["value"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
