@@ -469,7 +469,7 @@ fn shell_secret_leak(cmd: &str) -> Option<String> {
         let mut cmd_tok: Option<String> = None;
         while idx < tokens.len() {
             let unquoted = tokens[idx].trim_matches(['(', ')']);
-            if unquoted.is_empty() {
+            if unquoted.is_empty() || matches!(unquoted, "do" | "then" | "else" | "elif" | "while" | "until" | "if" | "!" | "{") {
                 idx += 1;
                 continue;
             }
@@ -597,7 +597,7 @@ fn shell_destructive_cmd(cmd: &str) -> Option<String> {
         let mut cmd_tok: Option<String> = None;
         while idx < tokens.len() {
             let unquoted = tokens[idx].trim_matches(['(', ')']);
-            if unquoted.is_empty() {
+            if unquoted.is_empty() || matches!(unquoted, "do" | "then" | "else" | "elif" | "while" | "until" | "if" | "!" | "{") {
                 idx += 1;
                 continue;
             }
@@ -1504,6 +1504,10 @@ mod tests {
             "dd if=/dev/zero of=/tmp/a bs=1 count=1",
             "sqlite3 app.db 'DROP TABLE users;'",
             "bash -c 'rm -rf /tmp/x'",
+            "for d in x; do rm -rf $d; done",
+            "if c; then git reset --hard; fi",
+            "if c; then echo ok; else rm -rf /tmp/x; fi",
+            "{ rm -rf /tmp/x; }",
         ] {
             assert!(kinds("Bash", cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
         }
