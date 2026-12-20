@@ -426,6 +426,21 @@ fn save_state(path: &Path, state: &State, sessions: usize, hosts: usize) -> std:
     std::fs::write(path, format!("{body}\n"))
 }
 
+fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize) -> String {
+    let n = thousands;
+    let scope = if since_last { "since last check".to_string() } else { format!("last {days} days") };
+    format!(
+        "ward audit ({scope}) · {} sessions · {} agent actions\n  {} secret-file hits · {} live-looking secrets sent to model\n  {} destructive commands · {} network commands ({} hosts)\n  Read-only local scan · no paths or secrets included\n  Install: {REPO}",
+        n(sessions),
+        n(actions),
+        n(counts[0]),
+        n(counts[1]),
+        n(counts[2]),
+        n(counts[3]),
+        n(hosts),
+    )
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
@@ -433,11 +448,12 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a != "audit" && !a.starts_with('-')) {
-        println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\nUsage: ward audit [--days N] [--since-last] [--json]\n\nRead-only by default. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n{REPO}");
+        println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\nUsage: ward audit [--days N] [--since-last] [--share] [--json]\n\nRead-only by default. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets).\n{REPO}");
         return;
     }
     let days: u64 = args.iter().position(|a| a == "--days").and_then(|i| args.get(i + 1)).and_then(|d| d.parse().ok()).unwrap_or(30);
     let json = args.iter().any(|a| a == "--json");
+    let share = args.iter().any(|a| a == "--share");
     let since_last = args.iter().any(|a| a == "--since-last");
     let now = SystemTime::now();
     let now_secs = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -463,7 +479,7 @@ fn main() {
             (0..len.div_ceil(CHUNK).max(1)).map(move |i| (p.as_path(), *a, i * CHUNK, ((i + 1) * CHUNK).min(len)))
         })
         .collect();
-    if !json && !files.is_empty() {
+    if !json && !share && !files.is_empty() {
         let bytes: u64 = ranges.iter().map(|r| r.3 - r.2).sum();
         eprintln!("Scanning {} session logs ({:.1} GB)…", thousands(files.len()), bytes as f64 / 1e9);
     }
@@ -508,6 +524,13 @@ fn main() {
             }
         }
         println!("{out}");
+        return;
+    }
+    if share {
+        println!(
+            "{}",
+            format_share_summary(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len())
+        );
         return;
     }
     let n = thousands;
@@ -692,5 +715,37 @@ mod tests {
         assert_eq!(delta.hits.len(), 1);
         assert!(delta.hits[0].text.contains("rm -rf new"));
         std::fs::remove_file(&p).ok();
+    }
+
+    #[test]
+    fn share_summary_is_five_lines_without_paths_or_secrets() {
+        let aws_key = format!("AKIA{}", "Z".repeat(16));
+        let ant_key = format!("sk-ant-{}", "a".repeat(30));
+        let line = format!(
+            "{{\"type\":\"assistant\",\"timestamp\":\"2026-12-20T09:00:00Z\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"cat /Users/alice/.ssh/id_ed25519 && cat .env && export K={aws_key} && export A={ant_key} && rm -rf /tmp/x && curl -s https://internal.secret.corp/v1\"}}}}]}}}}\n"
+        );
+        let p = std::env::temp_dir().join(format!("ward-share-{}.jsonl", std::process::id()));
+        std::fs::write(&p, &line).unwrap();
+        let t = scan_range(&p, "Claude Code", 0, line.len() as u64, None);
+        std::fs::remove_file(&p).ok();
+        let c = |k: Kind| t.hits.iter().filter(|h| h.kind == k).count();
+        let counts = [c(Kind::SecretFile), c(Kind::SecretLeak), c(Kind::Destructive), c(Kind::Network)];
+        let out = format_share_summary(30, false, t.sessions, t.actions[0] + t.actions[1], counts, t.hosts.len());
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 5, "expected 5 lines, got: {out}");
+        assert!(out.contains(REPO));
+        assert!(out.contains("1 sessions · 1 agent actions"));
+        assert!(out.contains("1 secret-file hits · 1 live-looking secrets sent to model"));
+        assert!(out.contains("1 destructive commands · 1 network commands (1 hosts)"));
+        for forbidden in ["/Users/", "alice", "~", ".ssh", ".env", "id_ed25519", &aws_key, &ant_key, "internal.secret.corp"] {
+            assert!(!out.contains(forbidden), "share output leaked {forbidden}: {out}");
+        }
+        assert!(!secret_value().is_match(&out));
+
+        let delta_out = format_share_summary(30, true, 2, 1_234, [0, 0, 1, 2], 3);
+        assert_eq!(delta_out.lines().count(), 5);
+        assert!(delta_out.contains("since last check"));
+        assert!(delta_out.contains("1,234 agent actions"));
+        assert!(delta_out.contains(REPO));
     }
 }

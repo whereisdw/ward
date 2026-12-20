@@ -45,6 +45,7 @@ Then run:
 ward audit               # last 30 days (read-only)
 ward audit --days 7      # shorter window
 ward audit --since-last  # only new risks since your last check (saves local checkpoint)
+ward audit --share       # 5-line shareable summary (counts + install link, no paths or secrets)
 ward audit --json        # counts only, for scripts
 ```
 
