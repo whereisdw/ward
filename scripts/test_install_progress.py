@@ -205,6 +205,40 @@ esac
                     self.assertEqual(check.returncode, 0, msg=f"stderr={check.stderr!r}")
                     self.assertEqual(check.stdout.strip(), str(home / ".local/bin/ward"))
 
+    def test_install_sh_prints_path_hint_and_next_steps_to_stderr(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-inst-next-") as td:
+            tmp = pathlib.Path(td)
+            env = self._prepare_mock_env(tmp)
+            home = pathlib.Path(env["HOME"])
+            env["SHELL"] = "/bin/zsh"
+            env["WARD_SKIP_AUDIT"] = "1"
+            path_parts = [p for p in env["PATH"].split(":") if p != str(home / ".local/bin")]
+            env["PATH"] = ":".join(path_parts)
+
+            rc, out, err, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+            self.assertEqual(rc, 0, msg=f"out={out!r} err={err!r}")
+            self.assertIn("PATH updated in ~/.zshrc", err)
+            self.assertIn("source ~/.zshrc", err)
+            self.assertIn("ward audit --since-last", err)
+            self.assertIn("ward audit --share | pbcopy", err)
+            self.assertNotIn("Add to PATH:", err)
+            self.assertNotIn("PATH updated", out)
+            self.assertNotIn("--since-last", out)
+            self.assertNotIn("--share", out)
+            self.assertLess(err.index("Installing"), err.index("ward audit --since-last"))
+            self.assertLess(err.index("ward audit --since-last"), err.index("ward audit --share | pbcopy"))
+
+            # When ~/.local/bin is already in PATH, skip PATH reload hint but keep next-step lines.
+            env_in_path = dict(env)
+            env_in_path["PATH"] = f"{home / '.local/bin'}:{env['PATH']}"
+            rc2, out2, err2, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env_in_path)
+            self.assertEqual(rc2, 0, msg=f"out={out2!r} err={err2!r}")
+            self.assertNotIn("PATH updated in", err2)
+            self.assertIn("ward audit --since-last", err2)
+            self.assertIn("ward audit --share | pbcopy", err2)
+            self.assertNotIn("--since-last", out2)
+            self.assertNotIn("--share", out2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

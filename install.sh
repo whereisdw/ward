@@ -18,6 +18,7 @@ mkdir -p "$HOME/.local/bin"
 tar -xzf "$tmp/$asset" -C "$tmp"
 install -m 0755 "$tmp/ward" "$HOME/.local/bin/ward"
 echo "ward installed: $HOME/.local/bin/ward"
+path_updated_rc=""
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) ;;
   *)
@@ -43,8 +44,15 @@ case ":$PATH:" in
       fi
       printf '%s\n' "$path_line" >> "$rc_file"
     fi
+    path_updated_rc="$rc_file"
     ;;
 esac
 if [ "${WARD_SKIP_AUDIT:-0}" != "1" ]; then
   "$HOME/.local/bin/ward" audit
 fi
+if [ -n "$path_updated_rc" ]; then
+  rc_display="~/${path_updated_rc#"$HOME/"}"
+  echo "PATH updated in $rc_display — open a new terminal or run: source $rc_display" >&2
+fi
+echo "Next — daily delta check: ward audit --since-last" >&2
+echo "Share — anonymous 5-line summary (no paths or secrets): ward audit --share | pbcopy" >&2
