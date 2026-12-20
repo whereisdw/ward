@@ -416,6 +416,54 @@ def main() -> None:
             f"repeat `ward audit --since-last --json` ok (previous_check={prev}, new_risks={new_risks}, days_checked_7d={days_7d}, checkpoint={checkpoint})",
         )
 
+        # 6. Empty-state (no local agent logs -> clean message, fast exit 0)
+        t0 = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix="ward-empty-") as empty_home:
+            empty_env = dict(env)
+            empty_env["HOME"] = empty_home
+            empty_run = subprocess.run(
+                [str(ward_bin), "audit", "--days", "7"],
+                env=empty_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            ms = int((time.monotonic() - t0) * 1000)
+            if empty_run.returncode != 0 or "no Claude Code or Codex sessions found" not in empty_run.stdout:
+                emit("empty-state", ms, 1, f"unexpected empty-state output (rc={empty_run.returncode})", ok=False)
+            emit("empty-state", ms, 1, "clean empty-state guidance shown for 0 sessions (rc=0)")
+
+        # 7. Error-state (malformed JSONL + unknown subcommand -> no panic, clear usage)
+        t0 = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix="ward-err-") as err_home:
+            err_env = dict(env)
+            err_env["HOME"] = err_home
+            bad_dir = pathlib.Path(err_home) / ".claude/projects/bad"
+            bad_dir.mkdir(parents=True, exist_ok=True)
+            (bad_dir / "broken.jsonl").write_text("{not-valid-json\n", encoding="utf-8")
+            bad_run = subprocess.run(
+                [str(ward_bin), "audit", "--days", "7", "--json"],
+                env=err_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            unk_run = subprocess.run(
+                [str(ward_bin), "not-a-command"],
+                env=err_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            ms = int((time.monotonic() - t0) * 1000)
+            if (
+                bad_run.returncode != 0
+                or "panicked at" in (bad_run.stderr + unk_run.stderr)
+                or "Usage: ward audit" not in unk_run.stdout
+            ):
+                emit("error-state", ms, 1, f"unexpected error-state behavior (bad_rc={bad_run.returncode}, unk_rc={unk_run.returncode})", ok=False)
+            emit("error-state", ms, 1, "malformed JSONL skipped cleanly & unknown subcommand prints usage without panic")
+
 
 if __name__ == "__main__":
     main()
