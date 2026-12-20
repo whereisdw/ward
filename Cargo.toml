@@ -1,6 +1,6 @@
 [package]
 name = "ward-audit"
-version = "0.1.24"
+version = "0.1.25"
 edition = "2024"
 description = "See what your AI coding agents (Claude Code, Codex) already did on your Mac: secret files, leaked keys, destructive and network commands."
 license = "MIT"
