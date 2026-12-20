@@ -104,7 +104,7 @@ Nothing else is read. Patterns are in [`src/main.rs`](src/main.rs); a false posi
 
 `audit` is read-only and shows what already happened. Planned future work includes a kernel sandbox around the agent,
 a secret-free environment, an allow-list for network hosts, and fast undo for file edits.
-Running overnight agent sessions on a MacBook? [Lidnight Pro](https://lidnight.app/en/buy/?from=ward) keeps it awake with the lid closed (one-time bundle with ward Pro).
+Running overnight agent sessions on a MacBook? [Lidnight Pro](https://lidnight.app/en/buy/?from=ward) keeps it awake with the lid closed (one-time purchase).
 
 ## License
 
