@@ -1,0 +1,37 @@
+#!/bin/sh
+# Fast, deterministic, offline lane gate for ward.
+# Usage: ./scripts/lane-gate
+set -eu
+
+cd "$(dirname "$0")/.."
+
+start_ts=$(date +%s)
+passed=""
+
+run_step() {
+  name="$1"
+  shift
+  tmp=$(mktemp "${TMPDIR:-/tmp}/ward-lane-gate.XXXXXX")
+  if "$@" >"$tmp" 2>&1; then
+    rm -f "$tmp"
+    if [ -z "$passed" ]; then
+      passed="$name"
+    else
+      passed="$passed, $name"
+    fi
+  else
+    rc=$?
+    cat "$tmp" >&2
+    rm -f "$tmp"
+    elapsed=$(( $(date +%s) - start_ts ))
+    echo "FAIL lane-gate: $name (rc=$rc; passed=[${passed:-none}]; ${elapsed}s)"
+    exit "$rc"
+  fi
+}
+
+run_step "shell-syntax" sh -n install.sh scripts/lane-gate scripts/release scripts/ship-fingerprint scripts/try-install scripts/number
+run_step "cargo-test" cargo test -q
+run_step "python-unittest" env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py'
+
+elapsed=$(( $(date +%s) - start_ts ))
+echo "PASS lane-gate: $passed (${elapsed}s)"
