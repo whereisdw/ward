@@ -7,6 +7,7 @@ Exits 0 if all steps succeed; prints the failing line and exits 1 if blocked,
 broken, or gated by login / human verification. Never executes payment.
 """
 import datetime as dt
+import html as html_lib
 import json
 import os
 import pathlib
@@ -161,6 +162,30 @@ def capture_landing_screenshot(url: str) -> pathlib.Path:
     return capture_screenshot("landing", url)
 
 
+def has_local_sessions(home_dir: pathlib.Path) -> bool:
+    for rel in (".claude/projects", ".codex/sessions"):
+        root = home_dir / rel
+        if root.is_dir() and any(root.rglob("*.jsonl")):
+            return True
+    return False
+
+
+def capture_value_screenshot(title: str, terminal_output: str, tmp_dir: pathlib.Path) -> pathlib.Path:
+    page = tmp_dir / "value-screen.html"
+    escaped_title = html_lib.escape(title)
+    escaped_body = html_lib.escape(terminal_output)
+    page.write_text(
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        f"<title>{escaped_title}</title>"
+        "<style>body{margin:0;padding:32px;background:#0d1117;color:#e6edf3;"
+        "font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;line-height:1.5}"
+        "h1{font-size:16px;color:#58a6ff;margin:0 0 16px}pre{white-space:pre-wrap;margin:0}</style>"
+        f"</head><body><h1>{escaped_title}</h1><pre>{escaped_body}</pre></body></html>",
+        encoding="utf-8",
+    )
+    return capture_screenshot("value", page.as_uri())
+
+
 def log_self_download() -> None:
     log = pathlib.Path.home() / ".local/state/ward/self.tsv"
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -192,7 +217,7 @@ def main() -> None:
     if os.environ.get("WARD_WALK_LANDING_ONLY") == "1":
         return
 
-    # 2. Value (real latest release install+audit in 1 touch, or candidate binary via WARD_BIN)
+    # 2. Value (prefer real local sessions read-only; fall back to sample; capture value-*.png)
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="ward-walk-") as tmp:
         env = dict(os.environ)
@@ -216,17 +241,26 @@ def main() -> None:
             encoding="utf-8",
         )
 
+        raw_session_home = os.environ.get("WARD_WALK_SESSION_HOME") or os.environ.get("HOME") or ""
+        session_home = pathlib.Path(raw_session_home).expanduser() if raw_session_home else None
+        use_real = bool(session_home and has_local_sessions(session_home))
+        session_mode = "real" if use_real else "sample"
+        audit_env = dict(os.environ)
+        audit_env["HOME"] = str(session_home) if use_real else tmp
+
         candidate = os.environ.get("WARD_BIN")
         if candidate:
             ward_bin = pathlib.Path(candidate).resolve()
             if not ward_bin.is_file():
                 ms = int((time.monotonic() - t0) * 1000)
                 emit("value", ms, 1, f"WARD_BIN not found: {ward_bin}", ok=False)
-            run = subprocess.run([str(ward_bin), "audit"], env=env, capture_output=True, text=True, timeout=30)
+            run = subprocess.run([str(ward_bin), "audit"], env=audit_env, capture_output=True, text=True, timeout=30)
             ms = int((time.monotonic() - t0) * 1000)
             if run.returncode != 0:
                 emit("value", ms, 1, f"ward audit exited {run.returncode}: {run.stderr.strip()[:120]}", ok=False)
             out = run.stdout
+            screen_text = f"$ {ward_bin.name} audit\n{out}"
+            value_touches = 1
         else:
             log_self_download()
             inst = subprocess.run(
@@ -244,17 +278,25 @@ def main() -> None:
             if not ward_bin.is_file():
                 emit("value", ms, 1, "ward binary not found after install", ok=False)
             out = inst.stdout
-            if "Read-only. Nothing left this Mac." not in out:
-                run = subprocess.run([str(ward_bin), "audit"], env=env, capture_output=True, text=True, timeout=30)
+            if use_real:
+                run = subprocess.run([str(ward_bin), "audit"], env=audit_env, capture_output=True, text=True, timeout=30)
+                ms = int((time.monotonic() - t0) * 1000)
+                if run.returncode != 0:
+                    emit("value", ms, 1, f"ward audit exited {run.returncode}: {run.stderr.strip()[:120]}", ok=False)
+                out = run.stdout
+                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst.stdout}\n$ ward audit\n{out}"
+                value_touches = 1 if "Read-only. Nothing left this Mac." in inst.stdout else 2
+            elif "Read-only. Nothing left this Mac." not in out:
+                run = subprocess.run([str(ward_bin), "audit"], env=audit_env, capture_output=True, text=True, timeout=30)
                 ms = int((time.monotonic() - t0) * 1000)
                 if run.returncode != 0:
                     emit("value", ms, 2, f"ward audit exited {run.returncode}: {run.stderr.strip()[:120]}", ok=False)
                 out = run.stdout
+                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst.stdout}\n$ ward audit\n{out}"
                 value_touches = 2
             else:
+                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{out}"
                 value_touches = 1
-        if candidate:
-            value_touches = 1
 
         ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
         if "Read-only. Nothing left this Mac." not in out or "secret file" not in out or "destructive" not in out:
@@ -264,7 +306,12 @@ def main() -> None:
         if not m_url:
             emit("value", ms, value_touches, "ward audit output missing shared-wallet (Lidnight) URL", ok=False)
         pricing_url = m_url.group(0)
-        emit("value", ms, value_touches, f"{ver.stdout.strip()} installed & audited sample session (read-only, link={pricing_url})")
+        try:
+            v_shot = capture_value_screenshot(f"ward audit ({session_mode} session)", screen_text, pathlib.Path(tmp))
+        except Exception as e:
+            emit("value", int((time.monotonic() - t0) * 1000), value_touches, f"screenshot failed: {e}", ok=False)
+        ms = int((time.monotonic() - t0) * 1000)
+        emit("value", ms, value_touches, f"{ver.stdout.strip()} installed & audited {session_mode} session (read-only, link={pricing_url}, shot={v_shot})")
 
         # 3 & 4. Pricing -> Pre-checkout (direct /buy/ URL skips extra pricing hop)
         pricing_prices: list[str] | None = None
