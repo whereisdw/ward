@@ -50,6 +50,38 @@
     }
   }
   </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Does ward send my session logs or secrets anywhere?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. ward audit is strictly read-only with zero writes, zero network calls, and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as [masked]. Only --since-last writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to ~/.local/state/ward/last-audit.json."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which AI coding agents and log files does ward audit?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward scans local Claude Code (~/.claude/projects/**/*.jsonl) and Codex (~/.codex/sessions/**/*.jsonl) session logs on your machine. Nothing else is read."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Prebuilt binaries are provided for Apple Silicon macOS via curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh (checksum verified, no sudo) or brew install whereisdw/ward/ward. On Intel Mac, Linux, or any platform with Rust, build from source with cargo install --git https://github.com/whereisdw/ward."
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f14;
@@ -284,6 +316,49 @@
       color: var(--text);
       font-size: 12.5px;
     }
+    .faq {
+      margin-top: 24px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+    }
+    .faq h2 {
+      margin: 0 0 12px;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .faq-list {
+      margin: 0;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+    .faq-item {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      min-width: 0;
+    }
+    .faq-item dt {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+    .faq-item dd {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .faq-item code {
+      font-family: var(--mono);
+      color: var(--text);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     footer {
       margin-top: 24px;
       font-size: 13px;
@@ -309,12 +384,12 @@
         overflow-x: visible;
       }
       .copy-actions { flex-wrap: wrap; }
-      .install-alt code, .below-fold code, footer a {
+      .install-alt code, .below-fold code, .faq-item code, footer a {
         overflow-wrap: anywhere;
         word-break: break-word;
       }
-      .hero-grid, .below-fold { grid-template-columns: 1fr; }
-      .hero-grid > *, .below-fold > * { min-width: 0; }
+      .hero-grid, .below-fold, .faq-list { grid-template-columns: 1fr; }
+      .hero-grid > *, .below-fold > *, .faq-list > * { min-width: 0; }
       .terminal pre {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
@@ -409,6 +484,24 @@
         <code id="raycast-cmd">gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-raycast-btn" data-copy-target="raycast-cmd" aria-label="Copy Raycast extension install command">Copy</button><br>
         <a href="https://github.com/whereisdw/raycast-ward">github.com/whereisdw/raycast-ward</a> — run read-only audits and check daily deltas right from Raycast on macOS.
       </div>
+    </section>
+
+    <section id="faq" class="faq" aria-labelledby="faq-heading">
+      <h2 id="faq-heading">Frequently asked questions</h2>
+      <dl class="faq-list">
+        <div class="faq-item">
+          <dt>Does ward send my session logs or secrets anywhere?</dt>
+          <dd>No. <code>ward audit</code> is strictly read-only with zero writes, zero network calls, and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as <code>[masked]</code>. Only <code>--since-last</code> writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to <code>~/.local/state/ward/last-audit.json</code>.</dd>
+        </div>
+        <div class="faq-item">
+          <dt>Which AI coding agents and log files does ward audit?</dt>
+          <dd><code>ward</code> scans local <strong>Claude Code</strong> (<code>~/.claude/projects/**/*.jsonl</code>) and <strong>Codex</strong> (<code>~/.codex/sessions/**/*.jsonl</code>) session logs on your machine. Nothing else is read.</dd>
+        </div>
+        <div class="faq-item">
+          <dt>How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?</dt>
+          <dd>Prebuilt binaries are provided for Apple Silicon macOS via <code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (checksum verified, no sudo) or <code>brew install whereisdw/ward/ward</code>. On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</dd>
+        </div>
+      </dl>
     </section>
 
     <footer>

@@ -555,6 +555,86 @@ class LandingPageTests(unittest.TestCase):
                 msg=f"#copy-btn should stack below #install-cmd on mobile: {metrics}",
             )
 
+    def test_landing_page_has_below_fold_faq_and_faqpage_json_ld(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+
+        below_fold_match = re.search(r'<section\b[^>]*class="below-fold"[^>]*>.*?</section>', html, flags=re.DOTALL)
+        self.assertIsNotNone(below_fold_match, msg="missing .below-fold section")
+        faq_match = re.search(r'<section\b[^>]*\bid="faq"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
+        self.assertIsNotNone(faq_match, msg="missing #faq section")
+        footer_match = re.search(r"<footer>", html)
+        self.assertIsNotNone(footer_match, msg="missing footer element")
+        assert below_fold_match is not None and faq_match is not None and footer_match is not None
+
+        self.assertLess(below_fold_match.end(), faq_match.start(), msg="#faq must appear below .below-fold")
+        self.assertLess(faq_match.end(), footer_match.start(), msg="#faq must appear before <footer>")
+
+        faq_html = faq_match.group(1)
+        items = re.findall(r'<div\s+class="faq-item">(.*?)</div>', faq_html, flags=re.DOTALL)
+        self.assertEqual(len(items), 3, msg=f"expected 3 core FAQ items, found {len(items)}")
+
+        for expected in (
+            "read-only",
+            "zero telemetry",
+            "[masked]",
+            "last-audit.json",
+            "Claude Code",
+            "Codex",
+            "~/.claude/projects/**/*.jsonl",
+            "~/.codex/sessions/**/*.jsonl",
+            "Apple Silicon macOS",
+            ONE_LINE_INSTALL,
+            BREW_INSTALL,
+            f"cargo install --git {REPO_URL}",
+        ):
+            self.assertIn(expected, faq_html, msg=f"#faq missing expected detail: {expected!r}")
+
+        for forbidden in ("cargo install ward-audit", "whereisdw/homebrew-tap", "sk-ant-", "AKIA", "ghp_"):
+            self.assertNotIn(forbidden, faq_html, msg=f"#faq contains forbidden string: {forbidden!r}")
+
+        blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        parsed = [json.loads(b) for b in blocks]
+        faq_blocks = [d for d in parsed if isinstance(d, dict) and d.get("@type") == "FAQPage"]
+        self.assertEqual(len(faq_blocks), 1, msg=f"expected exactly 1 FAQPage JSON-LD block, found {len(faq_blocks)}")
+        faq_ld = faq_blocks[0]
+        self.assertEqual(faq_ld.get("@context"), f"{SCHEME}schema.org")
+
+        entities = faq_ld.get("mainEntity")
+        self.assertIsInstance(entities, list, msg=f"FAQPage mainEntity must be a list: {faq_ld}")
+        self.assertEqual(len(entities), 3, msg=f"expected 3 FAQPage Question entries, found {len(entities)}")
+
+        joined_answers = []
+        for entry in entities:
+            self.assertEqual(entry.get("@type"), "Question")
+            q_name = entry.get("name", "")
+            self.assertTrue(q_name, msg=f"empty FAQ Question name: {entry}")
+            self.assertIn(f"<dt>{q_name}</dt>", faq_html, msg=f"FAQPage question not matched in visible HTML: {q_name!r}")
+            ans = entry.get("acceptedAnswer")
+            self.assertIsInstance(ans, dict, msg=f"missing acceptedAnswer: {entry}")
+            self.assertEqual(ans.get("@type"), "Answer")
+            ans_text = ans.get("text", "")
+            self.assertTrue(ans_text, msg=f"empty FAQ Answer text: {entry}")
+            joined_answers.append(ans_text)
+
+        all_ld_answers = " ".join(joined_answers)
+        for expected in (
+            "read-only",
+            "zero telemetry",
+            "[masked]",
+            "Claude Code",
+            "Codex",
+            "Apple Silicon macOS",
+            f"cargo install --git {REPO_URL}",
+        ):
+            self.assertIn(expected, all_ld_answers, msg=f"FAQPage JSON-LD answers missing {expected!r}")
+        self.assertNotIn("cargo install ward-audit", all_ld_answers, msg="ward-0084: FAQPage must use cargo install --git")
+        self.assertNotIn("whereisdw/homebrew-tap", all_ld_answers, msg="ward-0085: FAQPage must not reference Lidnight tap")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
