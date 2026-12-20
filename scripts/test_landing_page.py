@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Offline tests validating the static GitHub Pages landing page docs/index.html."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+LANDING_HTML = ROOT / "docs" / "index.html"
+WALK = ROOT / "scripts" / "walk"
+SCHEME = "https" + "://"
+REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
+ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
+BREW_INSTALL = "brew install whereisdw/ward/ward"
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _load_walk_module():
+    loader = importlib.machinery.SourceFileLoader("ward_walk_landing_test", str(WALK))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class LandingPageTests(unittest.TestCase):
+    def test_landing_page_exists_and_has_no_external_blocking_assets(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        self.assertTrue(html.lstrip().lower().startswith("<!doctype html>"))
+        self.assertNotRegex(html, r'<script[^>]+src=["\']https?://', msg="external script not allowed")
+        self.assertNotRegex(
+            html,
+            r'<link[^>]+rel=["\']stylesheet["\'][^>]+href=["\']https?://',
+            msg="external stylesheet not allowed",
+        )
+
+    def test_landing_page_contains_value_prop_install_and_sample_output(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+
+        # Must satisfy scripts/walk landing checks verbatim
+        self.assertIn("See what your AI coding agents already did", html)
+        self.assertIn(ONE_LINE_INSTALL, html)
+        self.assertIn(BREW_INSTALL, html)
+        self.assertIn(REPO_URL, html)
+
+        # Core product identity, why it's good, and sample output
+        self.assertRegex(html, r'<h1[^>]*id=["\']hero-title["\'][^>]*>.*ward.*</h1>')
+        self.assertIn("Claude Code", html)
+        self.assertIn("Codex", html)
+        self.assertIn("Read-only", html)
+        self.assertIn("Nothing left this Mac", html)
+        self.assertIn("[masked]", html)
+        self.assertIn("ward audit", html)
+        self.assertIn("secret file", html)
+        self.assertIn("destructive", html)
+
+    def test_hero_key_elements_fit_above_1280x900_fold(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        required_ids = ("hero-title", "hero-value", "hero-install", "hero-benefits", "hero-sample")
+        for elem_id in required_ids:
+            self.assertIn(f'id="{elem_id}"', html, msg=f"missing required hero element id={elem_id}")
+
+        walk_mod = _load_walk_module()
+        browser = walk_mod.find_browser()
+        if not browser:
+            self.skipTest("no headless Chrome/Chromium available for viewport geometry check")
+
+        probe_script = (
+            "<script>"
+            "(function () {"
+            "const ids = ['hero-title','hero-value','hero-install','hero-benefits','hero-sample'];"
+            "const out = {};"
+            "for (const id of ids) {"
+            "  const el = document.getElementById(id);"
+            "  const r = el ? el.getBoundingClientRect() : null;"
+            "  out[id] = r ? {top: Math.round(r.top), bottom: Math.round(r.bottom), right: Math.round(r.right), width: Math.round(r.width), height: Math.round(r.height)} : null;"
+            "}"
+            "out._overflowX = document.documentElement.scrollWidth > window.innerWidth;"
+            "const pre = document.createElement('pre');"
+            "pre.id = 'ward-layout-probe';"
+            "pre.textContent = JSON.stringify(out);"
+            "document.body.appendChild(pre);"
+            "})();"
+            "</script>"
+        )
+        with tempfile.TemporaryDirectory(prefix="ward-landing-geom-") as tmp:
+            tmp_path = pathlib.Path(tmp)
+            probe_page = tmp_path / "index.html"
+            profile_dir = tmp_path / "chrome-profile"
+            injected = html.replace("</body>", f"{probe_script}</body>")
+            self.assertIn("ward-layout-probe", injected)
+            probe_page.write_text(injected, encoding="utf-8")
+
+            proc = subprocess.run(
+                [
+                    browser,
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--hide-scrollbars",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={profile_dir}",
+                    "--window-size=1280,900",
+                    "--dump-dom",
+                    probe_page.as_uri(),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            m = re.search(r'<pre id="ward-layout-probe">([^<]+)</pre>', proc.stdout)
+            if m is None:
+                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIsNotNone(m, msg="layout probe output missing from rendered DOM")
+            assert m is not None
+            metrics = json.loads(m.group(1))
+            self.assertFalse(metrics.get("_overflowX"), msg=f"horizontal overflow at 1280x900: {metrics}")
+            for elem_id in required_ids:
+                box = metrics.get(elem_id)
+                self.assertIsNotNone(box, msg=f"element {elem_id} not found in DOM")
+                self.assertGreater(box["width"], 0, msg=f"{elem_id} has zero width: {box}")
+                self.assertGreater(box["height"], 0, msg=f"{elem_id} has zero height: {box}")
+                self.assertGreaterEqual(box["top"], 0, msg=f"{elem_id} starts above viewport: {box}")
+                self.assertLessEqual(box["bottom"], 900, msg=f"{elem_id} pushed below 900px fold: {box}")
+                self.assertLessEqual(box["right"], 1280, msg=f"{elem_id} overflows 1280px width: {box}")
+
+    def test_walk_landing_step_passes_on_docs_index_html(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        with tempfile.TemporaryDirectory(prefix="ward-landing-walk-") as tmp:
+            tmp_path = pathlib.Path(tmp)
+            shot_dir = tmp_path / "shots"
+            fake_browser = tmp_path / "fake-chrome"
+            fake_browser.write_text(
+                "#!/usr/bin/env python3\n"
+                "import pathlib, sys\n"
+                "for arg in sys.argv[1:]:\n"
+                "    if arg.startswith('--screenshot='):\n"
+                "        pathlib.Path(arg.split('=', 1)[1]).write_bytes("
+                f"{PNG_MAGIC!r} + b'\\x00\\x00\\x00\\rIHDR')\n",
+                encoding="utf-8",
+            )
+            fake_browser.chmod(0o755)
+
+            env = dict(os.environ)
+            env["WARD_WALK_REPO_URL"] = LANDING_HTML.as_uri()
+            env["WARD_WALK_LANDING_ONLY"] = "1"
+            env["WARD_WALK_BROWSER"] = str(fake_browser)
+            env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
+
+            res = subprocess.run(
+                [sys.executable, str(WALK)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t.*value prop \+ install command visible")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
