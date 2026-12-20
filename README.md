@@ -2,6 +2,8 @@
 
 **See what your AI coding agents already did on your Mac.**
 
+[Landing page](https://whereisdw.github.io/ward/) · [Install](#install-apple-silicon-macos) · [Claude Code plugin](#claude-code-plugin) · [Raycast extension](https://github.com/whereisdw/raycast-ward)
+
 ```sh
 curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
 ```
@@ -78,7 +80,7 @@ ward audit (last 30 days) · 412 sessions · 18,204 agent actions
 
 Other platforms (or with Rust): `cargo install ward-audit` — the command is still `ward`.
 
-As a Claude Code plugin:
+### Claude Code plugin
 
 ```sh
 /plugin marketplace add whereisdw/ward
@@ -87,7 +89,9 @@ As a Claude Code plugin:
 
 Then run `/ward:audit` (or `/ward:audit --days 7`), `/ward:daily` (`--since-last` daily check for new risks since your last checkpoint), or `/ward:share` (5-line anonymous summary or `--markdown` table, no paths or secrets) inside Claude Code.
 
-As a Raycast extension ([`whereisdw/raycast-ward`](https://github.com/whereisdw/raycast-ward)):
+### Raycast extension
+
+Install from [`whereisdw/raycast-ward`](https://github.com/whereisdw/raycast-ward):
 
 ```sh
 gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev
