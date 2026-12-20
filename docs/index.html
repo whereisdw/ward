@@ -161,7 +161,8 @@
       margin-top: 8px;
       display: flex;
       flex-wrap: wrap;
-      gap: 14px;
+      align-items: center;
+      gap: 8px 14px;
       font-size: 13px;
       color: var(--muted);
     }
@@ -297,8 +298,8 @@
         </div>
       </div>
       <div class="install-alt">
-        <span>Homebrew: <code>brew install whereisdw/ward/ward</code></span>
-        <span>Rust: <code>cargo install ward-audit</code></span>
+        <span>Homebrew: <code id="brew-cmd">brew install whereisdw/ward/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-brew-btn" data-copy-target="brew-cmd" aria-label="Copy Homebrew install command">Copy</button></span>
+        <span>Rust: <code id="cargo-cmd">cargo install ward-audit</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-cargo-btn" data-copy-target="cargo-cmd" aria-label="Copy Cargo install command">Copy</button></span>
         <span>Apple Silicon macOS · no sudo · checksum verified</span>
       </div>
     </section>
@@ -345,7 +346,7 @@
       </div>
       <div>
         <strong>Claude Code plugin</strong><br>
-        <code>/plugin install ward@ward</code><br>
+        <code id="plugin-cmd">/plugin install ward@ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-plugin-btn" data-copy-target="plugin-cmd" aria-label="Copy Claude Code plugin install command">Copy</button><br>
         Run <code>/ward:audit</code>, <code>/ward:daily</code>, and <code>/ward:share</code> in-session.
       </div>
     </section>

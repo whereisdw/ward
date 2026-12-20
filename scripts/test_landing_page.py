@@ -204,6 +204,22 @@ class LandingPageTests(unittest.TestCase):
         self.assertIn('data-copy-target="share-cmd"', html)
         self.assertIn("navigator.clipboard", html)
 
+    def test_alt_install_commands_have_one_click_copy_buttons(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        expected = [
+            ("brew-cmd", "copy-brew-btn", "brew install whereisdw/ward/ward"),
+            ("cargo-cmd", "copy-cargo-btn", "cargo install ward-audit"),
+            ("plugin-cmd", "copy-plugin-btn", "/plugin install ward@ward"),
+        ]
+        for code_id, btn_id, cmd in expected:
+            with self.subTest(code_id=code_id):
+                self.assertIn(f'<code id="{code_id}">{cmd}</code>', html)
+                self.assertRegex(
+                    html,
+                    rf'<button\b[^>]*\bid="{btn_id}"[^>]*\bdata-copy-target="{code_id}"[^>]*>Copy</button>',
+                )
+
     def test_og_card_svg_exists_valid_xml_1200x630_and_safe(self) -> None:
         self.assertTrue(OG_CARD_SVG.is_file(), msg=f"missing social card SVG: {OG_CARD_SVG}")
         svg_text = OG_CARD_SVG.read_text(encoding="utf-8")
