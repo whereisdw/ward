@@ -167,6 +167,30 @@ class LandingPageTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout}\nstderr={res.stderr}")
             self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t.*value prop \+ install command visible")
 
+    def test_landing_page_has_opengraph_twitter_meta_and_share_copy_controls(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+
+        # OpenGraph & Twitter Card metadata for external channel link previews
+        self.assertIn(f'<link rel="canonical" href="{REPO_URL}">', html)
+        self.assertIn('<meta property="og:type" content="website">', html)
+        self.assertIn('<meta property="og:site_name" content="ward">', html)
+        self.assertRegex(html, r'<meta property="og:title" content="[^"]*ward[^"]*">')
+        self.assertRegex(html, r'<meta property="og:description" content="[^"]*Claude Code[^"]*">')
+        self.assertIn(f'<meta property="og:url" content="{REPO_URL}">', html)
+        self.assertIn('<meta name="twitter:card" content="summary">', html)
+        self.assertRegex(html, r'<meta name="twitter:title" content="[^"]*ward[^"]*">')
+        self.assertRegex(html, r'<meta name="twitter:description" content="[^"]*Claude Code[^"]*">')
+
+        # One-click copy controls for install command and shareable one-liner
+        self.assertIn('id="copy-btn"', html)
+        self.assertIn('data-copy-target="install-cmd"', html)
+        self.assertIn('id="copy-share-btn"', html)
+        self.assertIn('data-copy-text="', html)
+        self.assertIn('id="copy-share-cmd-btn"', html)
+        self.assertIn('data-copy-target="share-cmd"', html)
+        self.assertIn("navigator.clipboard", html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ward — See what your AI coding agents already did on your Mac</title>
   <meta name="description" content="Read-only local audit for Claude Code and Codex session logs on macOS. Find secret-file hits, masked secrets, destructive commands, and network calls in seconds.">
+  <link rel="canonical" href="https://github.com/whereisdw/ward">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ward">
+  <meta property="og:title" content="ward — See what your AI coding agents already did on your Mac">
+  <meta property="og:description" content="Read-only local audit for Claude Code and Codex session logs on macOS. Find secret-file hits, masked secrets, destructive commands, and network calls in seconds.">
+  <meta property="og:url" content="https://github.com/whereisdw/ward">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="ward — See what your AI coding agents already did on your Mac">
+  <meta name="twitter:description" content="Read-only local audit for Claude Code and Codex session logs on macOS. Find secret-file hits, masked secrets, destructive commands, and network calls in seconds.">
   <style>
     :root {
       --bg: #0b0f14;
@@ -124,6 +133,23 @@
       cursor: pointer;
     }
     .copy-btn:hover { opacity: 0.92; }
+    .copy-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+    .copy-btn-secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .copy-btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+    .copy-btn-sm {
+      padding: 3px 8px;
+      font-size: 12px;
+      margin-left: 6px;
+    }
     .install-alt {
       margin-top: 8px;
       display: flex;
@@ -258,7 +284,10 @@
     <section id="hero-install" class="install-card" aria-label="Install ward">
       <div class="install-row">
         <code id="install-cmd" class="install-cmd">curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code>
-        <button type="button" class="copy-btn" id="copy-btn">Copy</button>
+        <div class="copy-actions">
+          <button type="button" class="copy-btn" id="copy-btn" data-copy-target="install-cmd">Copy</button>
+          <button type="button" class="copy-btn copy-btn-secondary" id="copy-share-btn" data-copy-text="ward — read-only local audit for Claude Code &amp; Codex on macOS (secret files, masked keys, destructive &amp; network calls): https://github.com/whereisdw/ward">Copy share line</button>
+        </div>
       </div>
       <div class="install-alt">
         <span>Homebrew: <code>brew install whereisdw/ward/ward</code></span>
@@ -304,7 +333,7 @@
       </div>
       <div>
         <strong>Anonymous sharing</strong><br>
-        <code>ward audit --share --since-last | pbcopy</code><br>
+        <code id="share-cmd">ward audit --share --since-last | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-cmd-btn" data-copy-target="share-cmd">Copy</button><br>
         5-line summary or <code>--markdown</code> table with zero paths or secrets.
       </div>
       <div>
@@ -322,13 +351,42 @@
 
   <script>
     (function () {
-      var btn = document.getElementById("copy-btn");
-      var cmd = document.getElementById("install-cmd");
-      if (!btn || !cmd || !navigator.clipboard) return;
-      btn.addEventListener("click", function () {
-        navigator.clipboard.writeText(cmd.textContent.trim()).then(function () {
-          btn.textContent = "Copied";
-          setTimeout(function () { btn.textContent = "Copy"; }, 1600);
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text);
+        }
+        return new Promise(function (resolve, reject) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+            resolve();
+          } catch (err) {
+            document.body.removeChild(ta);
+            reject(err);
+          }
+        });
+      }
+      var buttons = document.querySelectorAll("[data-copy-target], [data-copy-text]");
+      buttons.forEach(function (btn) {
+        var defaultLabel = btn.textContent;
+        btn.addEventListener("click", function () {
+          var text = btn.getAttribute("data-copy-text");
+          if (!text) {
+            var target = document.getElementById(btn.getAttribute("data-copy-target"));
+            text = target ? target.textContent.trim() : "";
+          }
+          if (!text) return;
+          copyText(text).then(function () {
+            btn.textContent = "Copied";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          });
         });
       });
     })();
