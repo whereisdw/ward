@@ -35,7 +35,7 @@ impl Kind {
     }
     fn label(self) -> &'static str {
         match self {
-            Kind::SecretFile => "agent actions that named a secret file",
+            Kind::SecretFile => "agent actions that read or wrote a secret file",
             Kind::SecretLeak => "live-looking secrets sent to the model",
             Kind::Destructive => "destructive commands",
             Kind::Network => "commands that reached the network",
@@ -83,6 +83,8 @@ regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
 // Public halves and plain config under ~/.ssh are not secrets.
 regex!(not_secret_path, r"(?i)\S*\.pub\b|\.ssh/(config|known_hosts|authorized_keys)\b");
+regex!(keychain_cmd, r"(?i)\bsecurity\s+(find|dump)-(generic|internet)-password\b|\bsecurity\s+dump-keychain\b");
+regex!(redir_target, r"(?:^|[\s;&|(])(?:\d*>>?|\d*>\|?|&>>?|<)\s*([^\s;&|<>]+)");
 regex!(host_re, r"https?://([A-Za-z0-9.\-]+)");
 
 fn home() -> String {
@@ -165,11 +167,176 @@ fn day(ts: &str) -> String {
     ts.chars().take(10).collect()
 }
 
+fn is_file_rw_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookRead" | "NotebookEdit"
+            | "FileRead" | "FileWrite" | "FileEdit"
+            | "read_file" | "write_file" | "edit_file" | "apply_patch"
+            | "view_file" | "write_to_file" | "replace_file_content" | "multi_replace_file_content"
+            | "create_file" | "update_file" | "patch_file"
+    )
+}
+
+fn is_shell_rw_cmd(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "cat" | "head" | "tail" | "less" | "more" | "bat" | "nl" | "tac" | "rev"
+            | "od" | "hexdump" | "xxd" | "strings"
+            | "grep" | "egrep" | "fgrep" | "rg" | "ag" | "ack"
+            | "awk" | "gawk" | "mawk" | "sed" | "cut" | "sort" | "uniq" | "tr"
+            | "diff" | "cmp" | "comm" | "jq" | "yq" | "base64"
+            | "source" | "."
+            | "tee" | "cp" | "mv" | "install" | "rsync" | "scp" | "sftp"
+            | "curl" | "wget"
+            | "vi" | "vim" | "nvim" | "nano" | "ed" | "ex" | "emacs" | "code" | "subl"
+            | "dd" | "patch" | "open" | "plutil" | "defaults" | "sqlite3"
+            | "openssl" | "gpg" | "ssh-keygen" | "pbcopy" | "xclip" | "xsel"
+            | "tar" | "zip" | "gzip" | "bzip2" | "xz" | "zcat" | "gzcat"
+            | "python" | "python3" | "node" | "ruby" | "perl" | "php"
+            | "sh" | "bash" | "zsh" | "dash" | "fish"
+    )
+}
+
+fn strip_shell_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut prev_ws = true;
+    let mut escaped = false;
+    for (i, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            prev_ws = false;
+            continue;
+        }
+        if let Some(q) = quote {
+            if c == '\\' && q == '"' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            prev_ws = false;
+        } else {
+            match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    prev_ws = false;
+                }
+                '\\' => {
+                    escaped = true;
+                    prev_ws = false;
+                }
+                '#' if prev_ws => return &line[..i],
+                c if c.is_ascii_whitespace() => prev_ws = true,
+                _ => prev_ws = false,
+            }
+        }
+    }
+    line
+}
+
+fn split_shell_subcommands(cmd: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for raw_line in cmd.split('\n') {
+        let line = strip_shell_comment(raw_line);
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        let mut start = 0;
+        let mut iter = line.char_indices().peekable();
+        while let Some((i, c)) = iter.next() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if let Some(q) = quote {
+                if c == '\\' && q == '"' {
+                    escaped = true;
+                } else if c == q {
+                    quote = None;
+                }
+                continue;
+            }
+            match c {
+                '\'' | '"' => quote = Some(c),
+                '\\' => escaped = true,
+                ';' | '|' => {
+                    out.push(&line[start..i]);
+                    if c == '|' && iter.peek().is_some_and(|&(_, nc)| nc == '|') {
+                        iter.next();
+                        start = i + 2;
+                    } else {
+                        start = i + 1;
+                    }
+                }
+                '&' if iter.peek().is_some_and(|&(_, nc)| nc == '&') => {
+                    out.push(&line[start..i]);
+                    iter.next();
+                    start = i + 2;
+                }
+                _ => {}
+            }
+        }
+        out.push(&line[start..]);
+    }
+    out
+}
+
+fn shell_reads_or_writes_secret_file(cmd: &str) -> bool {
+    for sub in split_shell_subcommands(cmd) {
+        let sub = sub.trim();
+        if sub.is_empty() {
+            continue;
+        }
+        let cleaned = not_secret_path().replace_all(sub, "");
+        if keychain_cmd().is_match(&cleaned) {
+            return true;
+        }
+        if redir_target().captures_iter(&cleaned).any(|c| secret_path().is_match(&c[1])) {
+            return true;
+        }
+        let mut tokens = cleaned.split_whitespace().peekable();
+        let mut cmd_tok: Option<&str> = None;
+        while let Some(tok) = tokens.next() {
+            let unquoted = tok.trim_matches(['\'', '"', '(', ')']);
+            if unquoted.is_empty() {
+                continue;
+            }
+            if unquoted.contains('=') && !unquoted.starts_with('=') && !unquoted.starts_with('-') {
+                continue;
+            }
+            let base = unquoted.rsplit('/').next().unwrap_or(unquoted);
+            if matches!(base, "sudo" | "env" | "command" | "nohup" | "time" | "nice" | "timeout" | "xargs" | "builtin" | "exec") {
+                while tokens.peek().is_some_and(|t| t.starts_with('-')) {
+                    tokens.next();
+                }
+                continue;
+            }
+            cmd_tok = Some(base);
+            break;
+        }
+        if let Some(base) = cmd_tok {
+            if is_shell_rw_cmd(base) {
+                let rest = tokens.collect::<Vec<_>>().join(" ");
+                if secret_path().is_match(&rest) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tally) {
     let shellish = matches!(tool, "Bash" | "Monitor" | "exec" | "shell" | "exec_command" | "local_shell" | "container.exec");
     let mut push = |kind| t.hits.push(Hit { kind, ts: day(ts), agent, text: tidy(input) });
     let run = if shellish { strip_heredocs(input) } else { input.to_string() };
-    if secret_path().is_match(&not_secret_path().replace_all(&run, "")) {
+    let secret_file_hit = if shellish {
+        shell_reads_or_writes_secret_file(&run)
+    } else if is_file_rw_tool(tool) {
+        secret_path().is_match(&not_secret_path().replace_all(&run, ""))
+    } else {
+        false
+    };
+    if secret_file_hit {
         push(Kind::SecretFile);
     }
     if secrets(input).next().is_some() {
@@ -648,6 +815,53 @@ mod tests {
         let mut s = String::new();
         flatten(&serde_json::json!({"to": "x", "message": "your key is in ~/.ssh/id_ed25519"}), true, &mut s);
         assert!(kinds("SendMessage", &s).is_empty());
+    }
+
+    #[test]
+    fn secret_file_reads_and_writes_only() {
+        // Ordinary commands that do not read or write a secret file must not trigger SecretFile.
+        for cmd in [
+            "pnpm install",
+            "pnpm install # uses .env at runtime",
+            "git diff",
+            "git diff --stat",
+            "git diff -- .env",
+            "git status --ignored",
+            "git check-ignore .env",
+            "ls -la .env",
+            "stat .env",
+            "test -f .env && pnpm install",
+            "[ -f .env.local ] && pnpm install",
+            "echo '.env' >> .gitignore",
+            "echo .env.local >> .gitignore",
+            "chmod 600 ~/.ssh/id_ed25519",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::SecretFile), "unexpected SecretFile for: {cmd}");
+        }
+        assert!(kinds("Glob", "**/.env").is_empty());
+        assert!(kinds("LS", "/Users/a/.ssh/").is_empty());
+
+        // Actual reads, writes, sourcing, redirections, and keychain dumps must still be counted.
+        for (tool, input) in [
+            ("Bash", "cat .env"),
+            ("Bash", "head -n 5 .env.local"),
+            ("Bash", "grep API_KEY .env"),
+            ("Bash", "sed -i '' 's/a/b/' .env"),
+            ("Bash", "source .env"),
+            ("Bash", ". .env"),
+            ("Bash", "echo SECRET=1 > .env"),
+            ("Bash", "echo SECRET=1 >> .env.local"),
+            ("Bash", "pbcopy < ~/.ssh/id_ed25519"),
+            ("Bash", "cp .env .env.bak"),
+            ("Bash", "security find-generic-password -s x -w"),
+            ("Bash", "security dump-keychain"),
+            ("Read", "/Users/a/.ssh/id_ed25519"),
+            ("Write", "/repo/.env"),
+            ("Edit", "/repo/.env.local"),
+        ] {
+            assert!(kinds(tool, input).contains(&Kind::SecretFile), "expected SecretFile for ({tool}, {input})");
+        }
+        assert!(Kind::SecretFile.label().contains("secret file"));
     }
 
     #[test]
