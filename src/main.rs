@@ -8,8 +8,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader, IsTerminal, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -659,8 +658,19 @@ fn thousands(x: usize) -> String {
 
 const PROGRESS_INTERVAL_MS: u64 = 250;
 
+fn should_show_progress(json: bool, share: bool, file_count: usize) -> bool {
+    !json && !share && file_count > 0
+}
+
 fn format_scan_progress(done: usize, total: usize, bytes: u64) -> String {
     format!("Scanning {}/{} session logs ({:.1} GB)…", thousands(done), thousands(total), bytes as f64 / 1e9)
+}
+
+struct ScanProgressState {
+    remaining_chunks: Vec<usize>,
+    done: usize,
+    last_emitted_done: usize,
+    last_emit_ms: u64,
 }
 
 struct ScanProgress {
@@ -668,67 +678,87 @@ struct ScanProgress {
     bytes: u64,
     enabled: bool,
     interval_ms: u64,
-    done: AtomicUsize,
-    last_emitted_done: AtomicUsize,
-    last_emit_ms: AtomicU64,
+    state: Mutex<ScanProgressState>,
 }
 
 impl ScanProgress {
-    fn new(total: usize, bytes: u64, enabled: bool, interval_ms: u64) -> Self {
+    fn new(chunk_counts: Vec<usize>, bytes: u64, enabled: bool, interval_ms: u64) -> Self {
+        let total = chunk_counts.len();
         Self {
             total,
             bytes,
             enabled,
             interval_ms,
-            done: AtomicUsize::new(0),
-            last_emitted_done: AtomicUsize::new(0),
-            last_emit_ms: AtomicU64::new(0),
+            state: Mutex::new(ScanProgressState {
+                remaining_chunks: chunk_counts,
+                done: 0,
+                last_emitted_done: 0,
+                last_emit_ms: 0,
+            }),
         }
     }
 
-    fn record_range_done(&self, is_session_start: bool, elapsed_ms: u64) -> Option<(String, bool)> {
-        if !is_session_start {
+    fn emit_initial_with<F: FnMut(&str, bool)>(&self, mut emit: F) {
+        if !self.enabled || self.total == 0 {
+            return;
+        }
+        let _guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let line = format_scan_progress(0, self.total, self.bytes);
+        emit(&line, false);
+    }
+
+    fn record_chunk_done_with<F: FnMut(&str, bool)>(&self, file_idx: usize, elapsed_ms: u64, mut emit: F) -> Option<(String, bool)> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let rem = state.remaining_chunks.get_mut(file_idx)?;
+        if *rem == 0 {
             return None;
         }
-        let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+        *rem -= 1;
+        if *rem > 0 {
+            return None;
+        }
+        state.done += 1;
         if !self.enabled || self.total == 0 {
             return None;
         }
-        let clamped = done.min(self.total);
+        let clamped = state.done.min(self.total);
         let is_final = clamped == self.total;
-        if !is_final {
-            let mut prev_ms = self.last_emit_ms.load(Ordering::Relaxed);
-            loop {
-                if elapsed_ms.saturating_sub(prev_ms) < self.interval_ms {
-                    return None;
-                }
-                match self.last_emit_ms.compare_exchange_weak(prev_ms, elapsed_ms, Ordering::Relaxed, Ordering::Relaxed) {
-                    Ok(_) => break,
-                    Err(actual) => prev_ms = actual,
-                }
-            }
-        }
-        let prev_done = self.last_emitted_done.fetch_max(clamped, Ordering::Relaxed);
-        if clamped <= prev_done {
+        if !is_final && elapsed_ms.saturating_sub(state.last_emit_ms) < self.interval_ms {
             return None;
         }
-        Some((format_scan_progress(clamped, self.total, self.bytes), is_final))
+        if clamped <= state.last_emitted_done {
+            return None;
+        }
+        state.last_emit_ms = elapsed_ms;
+        state.last_emitted_done = clamped;
+        let line = format_scan_progress(clamped, self.total, self.bytes);
+        emit(&line, is_final);
+        Some((line, is_final))
+    }
+
+    #[cfg(test)]
+    fn record_chunk_done(&self, file_idx: usize, elapsed_ms: u64) -> Option<(String, bool)> {
+        self.record_chunk_done_with(file_idx, elapsed_ms, |_, _| {})
+    }
+}
+
+fn write_progress_line_to<W: Write>(w: &mut W, line: &str, is_tty: bool, is_final: bool) {
+    if is_tty {
+        if is_final {
+            let _ = writeln!(w, "\r{line}");
+        } else {
+            let _ = write!(w, "\r{line}");
+            let _ = w.flush();
+        }
+    } else {
+        let _ = writeln!(w, "{line}");
     }
 }
 
 fn write_progress_line(line: &str, is_tty: bool, is_final: bool) {
     let stderr = std::io::stderr();
     let mut lock = stderr.lock();
-    if is_tty {
-        if is_final {
-            let _ = writeln!(lock, "\r{line}");
-        } else {
-            let _ = write!(lock, "\r{line}");
-            let _ = lock.flush();
-        }
-    } else {
-        let _ = writeln!(lock, "{line}");
-    }
+    write_progress_line_to(&mut lock, line, is_tty, is_final);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -906,29 +936,29 @@ fn main() {
         walk(&dir, since, &mut v);
         files.extend(v.into_iter().map(|p| (p, agent)));
     }
-    let ranges: Vec<(&Path, &'static str, u64, u64)> = files
-        .iter()
-        .flat_map(|(p, a)| {
-            let len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-            (0..len.div_ceil(CHUNK).max(1)).map(move |i| (p.as_path(), *a, i * CHUNK, ((i + 1) * CHUNK).min(len)))
-        })
-        .collect();
-    let bytes: u64 = ranges.iter().map(|r| r.3 - r.2).sum();
-    let show_progress = !json && !share && !files.is_empty();
-    let is_tty = std::io::stderr().is_terminal();
-    if show_progress {
-        let initial = format_scan_progress(0, files.len(), bytes);
-        write_progress_line(&initial, is_tty, false);
+    let mut chunk_counts = Vec::with_capacity(files.len());
+    let mut ranges: Vec<(usize, &Path, &'static str, u64, u64)> = Vec::new();
+    for (file_idx, (p, a)) in files.iter().enumerate() {
+        let len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        let chunks = len.div_ceil(CHUNK).max(1);
+        chunk_counts.push(chunks as usize);
+        for i in 0..chunks {
+            ranges.push((file_idx, p.as_path(), *a, i * CHUNK, ((i + 1) * CHUNK).min(len)));
+        }
     }
-    let progress = ScanProgress::new(files.len(), bytes, show_progress, PROGRESS_INTERVAL_MS);
+    let bytes: u64 = ranges.iter().map(|r| r.4 - r.3).sum();
+    let show_progress = should_show_progress(json, share, files.len());
+    let is_tty = std::io::stderr().is_terminal();
+    let progress = ScanProgress::new(chunk_counts, bytes, show_progress, PROGRESS_INTERVAL_MS);
+    progress.emit_initial_with(|line, is_final| write_progress_line(line, is_tty, is_final));
     let started = std::time::Instant::now();
     let total = ranges
         .par_iter()
-        .map(|&(p, a, s, e)| {
+        .map(|&(file_idx, p, a, s, e)| {
             let tally = scan_range(p, a, s, e, since_iso);
-            if let Some((line, is_final)) = progress.record_range_done(s == 0, started.elapsed().as_millis() as u64) {
-                write_progress_line(&line, is_tty, is_final);
-            }
+            progress.record_chunk_done_with(file_idx, started.elapsed().as_millis() as u64, |line, is_final| {
+                write_progress_line(line, is_tty, is_final);
+            });
             tally
         })
         .reduce(Tally::default, |mut a, b| {
@@ -1336,27 +1366,116 @@ mod tests {
             "Scanning 1,200/7,825 session logs (16.4 GB)…"
         );
 
-        let tracker = ScanProgress::new(4, 2_500_000_000, true, 250);
-        // Non-start chunks of multi-chunk files do not increment session count.
-        assert_eq!(tracker.record_range_done(false, 300), None);
+        let tracker = ScanProgress::new(vec![2, 1, 1, 1], 2_500_000_000, true, 250);
+        // First chunk of a 2-chunk file must not increment completed session count.
+        assert_eq!(tracker.record_chunk_done(0, 300), None);
         // Before the 250ms throttle interval elapses, intermediate progress is suppressed.
-        assert_eq!(tracker.record_range_done(true, 100), None);
+        assert_eq!(tracker.record_chunk_done(0, 100), None);
         // Once the interval elapses, progress emits monotonically.
         assert_eq!(
-            tracker.record_range_done(true, 250),
+            tracker.record_chunk_done(1, 250),
             Some(("Scanning 2/4 session logs (2.5 GB)…".to_string(), false))
         );
         // Within the next 250ms window, intermediate progress is throttled again.
-        assert_eq!(tracker.record_range_done(true, 400), None);
+        assert_eq!(tracker.record_chunk_done(2, 400), None);
         // Completing the final session always emits total/total with is_final = true.
         assert_eq!(
-            tracker.record_range_done(true, 450),
+            tracker.record_chunk_done(3, 450),
             Some(("Scanning 4/4 session logs (2.5 GB)…".to_string(), true))
         );
 
         // Disabled progress (--json / --share) emits nothing, even on completion.
-        let silent = ScanProgress::new(2, 1_000_000_000, false, 250);
-        assert_eq!(silent.record_range_done(true, 300), None);
-        assert_eq!(silent.record_range_done(true, 600), None);
+        let silent = ScanProgress::new(vec![1, 1], 1_000_000_000, false, 250);
+        assert_eq!(silent.record_chunk_done(0, 300), None);
+        assert_eq!(silent.record_chunk_done(1, 600), None);
+    }
+
+    #[test]
+    fn scan_progress_multichunk_and_modes() {
+        // 1) Multi-chunk file must stay incomplete on first chunk and reach total/total only on its final chunk.
+        let single_multi = ScanProgress::new(vec![3], 100_000_000, true, 0);
+        assert_eq!(single_multi.record_chunk_done(0, 10), None);
+        assert_eq!(single_multi.record_chunk_done(0, 20), None);
+        assert_eq!(
+            single_multi.record_chunk_done(0, 30),
+            Some(("Scanning 1/1 session logs (0.1 GB)…".to_string(), true))
+        );
+
+        let two_multi = ScanProgress::new(vec![3, 2], 500_000_000, true, 0);
+        assert_eq!(two_multi.record_chunk_done(0, 10), None);
+        assert_eq!(two_multi.record_chunk_done(1, 20), None);
+        assert_eq!(two_multi.record_chunk_done(0, 30), None);
+        assert_eq!(
+            two_multi.record_chunk_done(0, 40),
+            Some(("Scanning 1/2 session logs (0.5 GB)…".to_string(), false))
+        );
+        assert_eq!(
+            two_multi.record_chunk_done(1, 50),
+            Some(("Scanning 2/2 session logs (0.5 GB)…".to_string(), true))
+        );
+
+        // 2) Parallel completions must emit strictly monotonically increasing counts under a single lock.
+        let chunk_counts: Vec<usize> = (0..64).map(|i| (i % 4) + 1).collect();
+        let total_files = chunk_counts.len();
+        let mut work: Vec<usize> = Vec::new();
+        for (idx, &chunks) in chunk_counts.iter().enumerate() {
+            for _ in 0..chunks {
+                work.push(idx);
+            }
+        }
+        let parallel = ScanProgress::new(chunk_counts, 4_200_000_000, true, 0);
+        let emitted: Mutex<Vec<(usize, bool)>> = Mutex::new(Vec::new());
+        work.par_iter().enumerate().for_each(|(step, &file_idx)| {
+            parallel.record_chunk_done_with(file_idx, step as u64, |line, is_final| {
+                if step % 3 == 0 {
+                    std::thread::yield_now();
+                }
+                let count_str = line
+                    .strip_prefix("Scanning ")
+                    .and_then(|s| s.split('/').next())
+                    .unwrap()
+                    .replace(',', "");
+                let done: usize = count_str.parse().unwrap();
+                emitted.lock().unwrap().push((done, is_final));
+            });
+        });
+        let seq = emitted.into_inner().unwrap();
+        assert_eq!(seq.len(), total_files);
+        for pair in seq.windows(2) {
+            assert!(pair[0].0 < pair[1].0, "progress inverted or duplicated: {pair:?}");
+            assert!(!pair[0].1, "is_final emitted before last line: {pair:?}");
+        }
+        assert_eq!(seq.last(), Some(&(total_files, true)));
+
+        // 3) Mode suppression helper (--json / --share / empty) and actual output path.
+        assert!(should_show_progress(false, false, 2));
+        assert!(!should_show_progress(false, false, 0));
+        assert!(!should_show_progress(true, false, 2));
+        assert!(!should_show_progress(false, true, 2));
+        assert!(!should_show_progress(true, true, 2));
+
+        for (json, share, expect_output) in [(false, false, true), (true, false, false), (false, true, false)] {
+            let enabled = should_show_progress(json, share, 2);
+            let tracker = ScanProgress::new(vec![2, 1], 1_000_000_000, enabled, 0);
+            let mut buf = Vec::new();
+            tracker.emit_initial_with(|line, is_final| write_progress_line_to(&mut buf, line, false, is_final));
+            tracker.record_chunk_done_with(0, 10, |line, is_final| write_progress_line_to(&mut buf, line, false, is_final));
+            tracker.record_chunk_done_with(0, 20, |line, is_final| write_progress_line_to(&mut buf, line, false, is_final));
+            tracker.record_chunk_done_with(1, 30, |line, is_final| write_progress_line_to(&mut buf, line, false, is_final));
+            let out = String::from_utf8(buf).unwrap();
+            if expect_output {
+                let lines: Vec<&str> = out.lines().collect();
+                assert_eq!(
+                    lines,
+                    vec![
+                        "Scanning 0/2 session logs (1.0 GB)…",
+                        "Scanning 1/2 session logs (1.0 GB)…",
+                        "Scanning 2/2 session logs (1.0 GB)…",
+                    ]
+                );
+            } else {
+                assert!(out.is_empty(), "expected no progress output for json={json} share={share}, got: {out:?}");
+            }
+        }
     }
 }
