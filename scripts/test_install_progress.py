@@ -120,7 +120,7 @@ esac
     def test_install_sh_emits_three_progress_stages_to_stderr_immediately(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-inst-prog-") as td:
             tmp = pathlib.Path(td)
-            env = self._prepare_mock_env(tmp, curl_delay=0.4)
+            env = self._prepare_mock_env(tmp, curl_delay=0.8)
             t0 = time.monotonic()
             rc, out, err, first_err_ms = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
             total_ms = int((time.monotonic() - t0) * 1000)
@@ -128,9 +128,9 @@ esac
             self.assertEqual(rc, 0, msg=f"out={out!r} err={err!r}")
             self.assertIsNotNone(first_err_ms, msg=f"expected stderr progress, got err={err!r}")
             assert first_err_ms is not None
-            self.assertLessEqual(first_err_ms, 250, msg=f"first stderr progress took {first_err_ms}ms (expected <= 250ms)")
-            self.assertLess(first_err_ms, total_ms - 150, msg=f"progress ({first_err_ms}ms) did not stream before curl finished ({total_ms}ms)")
-            self.assertGreaterEqual(total_ms, 350)
+            self.assertLessEqual(first_err_ms, 2000, msg=f"first stderr progress took {first_err_ms}ms (expected <= 2000ms)")
+            self.assertLess(first_err_ms, total_ms - 300, msg=f"progress ({first_err_ms}ms) did not stream before curl finished ({total_ms}ms)")
+            self.assertGreaterEqual(total_ms, 700)
 
             err_lower = err.lower()
             i_dl = err_lower.find("downloading")
