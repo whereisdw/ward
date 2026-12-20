@@ -78,7 +78,7 @@ ward audit (last 30 days) · 412 sessions · 18,204 agent actions
   Install: https://github.com/whereisdw/ward
 ```
 
-Other platforms (or with Rust): `cargo install ward-audit` — the command is still `ward`.
+Other platforms (Intel Mac, Linux, or with Rust): `cargo install --git https://github.com/whereisdw/ward` — the command is still `ward`.
 
 ### Claude Code plugin
 

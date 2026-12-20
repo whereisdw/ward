@@ -223,7 +223,7 @@ class LandingPageTests(unittest.TestCase):
         html = LANDING_HTML.read_text(encoding="utf-8")
         expected = [
             ("brew-cmd", "copy-brew-btn", "brew install whereisdw/ward/ward"),
-            ("cargo-cmd", "copy-cargo-btn", "cargo install ward-audit"),
+            ("cargo-cmd", "copy-cargo-btn", f"cargo install --git {REPO_URL}"),
             ("plugin-marketplace-cmd", "copy-plugin-marketplace-btn", "/plugin marketplace add whereisdw/ward"),
             ("plugin-cmd", "copy-plugin-btn", "/plugin install ward@ward"),
         ]
