@@ -42,10 +42,13 @@ curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh
 Then run:
 
 ```sh
-ward audit            # last 30 days
-ward audit --days 7   # shorter window
-ward audit --json     # counts only, for scripts
+ward audit               # last 30 days (read-only)
+ward audit --days 7      # shorter window
+ward audit --since-last  # only new risks since your last check (saves local checkpoint)
+ward audit --json        # counts only, for scripts
 ```
+
+`ward audit` is read-only by default. Only `--since-last` writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
 
 Other platforms (or with Rust): `cargo install ward-audit` — the command is still `ward`.
 

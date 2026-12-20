@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "https://github.com/whereisdw/ward";
@@ -211,7 +211,7 @@ fn scan_result(text: &str, ts: &str, agent: &'static str, t: &mut Tally) {
 const CHUNK: u64 = 32 << 20;
 
 /// Scans the lines that start inside [start, end) of one session file.
-fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64) -> Tally {
+fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64, since_iso: Option<&str>) -> Tally {
     let mut t = Tally { sessions: usize::from(start == 0), ..Default::default() };
     let Ok(mut f) = File::open(path) else { return t };
     let mut pos = start.saturating_sub(1);
@@ -230,13 +230,13 @@ fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64) -> Tally {
             Ok(n) => pos += n as u64,
         }
         if let Ok(line) = std::str::from_utf8(&buf) {
-            scan_line(line, agent, &mut t);
+            scan_line(line, agent, since_iso, &mut t);
         }
     }
     t
 }
 
-fn scan_line(line: &str, agent: &'static str, t: &mut Tally) {
+fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut Tally) {
     {
         // api-request-blob lines repeat the whole conversation; they are most of the bytes.
         if line.starts_with("{\"type\":\"api-request-blob\"") {
@@ -252,6 +252,11 @@ fn scan_line(line: &str, agent: &'static str, t: &mut Tally) {
         }
         let Ok(o) = serde_json::from_str::<Value>(line) else { return };
         let ts = o["timestamp"].as_str().unwrap_or("");
+        if let Some(cutoff) = since_iso {
+            if !ts.is_empty() && ts < cutoff {
+                return;
+            }
+        }
         if agent == "Claude Code" {
             let ty = o["type"].as_str().unwrap_or("");
             if ty != "assistant" && ty != "user" {
@@ -319,6 +324,108 @@ fn thousands(x: usize) -> String {
     o
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct State {
+    ts: u64,
+    iso: String,
+    counts: [usize; 4],
+    check_days: Vec<String>,
+}
+
+fn format_utc_iso(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (h, m, s) = (rem / 3_600, (rem % 3_600) / 60, rem % 60);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if mo <= 2 { y + 1 } else { y };
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
+}
+
+fn format_ago(delta_secs: u64) -> String {
+    if delta_secs < 60 {
+        format!("{delta_secs}s ago")
+    } else if delta_secs < 3_600 {
+        format!("{}m ago", delta_secs / 60)
+    } else if delta_secs < 86_400 {
+        format!("{}h ago", delta_secs / 3_600)
+    } else {
+        format!("{}d ago", delta_secs / 86_400)
+    }
+}
+
+fn state_path_with(home_dir: &str, xdg_state: Option<&str>) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_state.filter(|s| !s.is_empty()) {
+        Some(PathBuf::from(xdg).join("ward").join("last-audit.json"))
+    } else if !home_dir.is_empty() {
+        Some(PathBuf::from(home_dir).join(".local/state/ward/last-audit.json"))
+    } else {
+        None
+    }
+}
+
+fn state_path() -> Option<PathBuf> {
+    let xdg = std::env::var("XDG_STATE_HOME").ok();
+    state_path_with(&home(), xdg.as_deref())
+}
+
+fn display_path(p: &Path) -> String {
+    let h = home();
+    let s = p.display().to_string();
+    if !h.is_empty() { s.replace(&h, "~") } else { s }
+}
+
+fn merge_check_days(prev: &[String], now_secs: u64) -> Vec<String> {
+    let cutoff_day = day(&format_utc_iso(now_secs.saturating_sub(6 * 86_400)));
+    let today = day(&format_utc_iso(now_secs));
+    let mut days: BTreeSet<String> = prev.iter().filter(|d| d.as_str() >= cutoff_day.as_str()).cloned().collect();
+    days.insert(today);
+    days.into_iter().collect()
+}
+
+fn load_state(path: &Path) -> Option<State> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    let ts = v["ts"].as_u64()?;
+    let iso = v["iso"].as_str().map(String::from).unwrap_or_else(|| format_utc_iso(ts));
+    let mut counts = [0usize; 4];
+    for (i, k) in Kind::ALL.iter().enumerate() {
+        counts[i] = v["counts"][k.key()].as_u64().unwrap_or(0) as usize;
+    }
+    let check_days = v["check_days"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    Some(State { ts, iso, counts, check_days })
+}
+
+fn save_state(path: &Path, state: &State, sessions: usize, hosts: usize) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut counts = serde_json::Map::new();
+    for (i, k) in Kind::ALL.iter().enumerate() {
+        counts.insert(k.key().into(), state.counts[i].into());
+    }
+    let body = serde_json::json!({
+        "version": VERSION,
+        "ts": state.ts,
+        "iso": state.iso,
+        "sessions": sessions,
+        "counts": counts,
+        "hosts": hosts,
+        "check_days": state.check_days,
+    });
+    std::fs::write(path, format!("{body}\n"))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
@@ -326,12 +433,22 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a != "audit" && !a.starts_with('-')) {
-        println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\nUsage: ward audit [--days N] [--json]\n\nRead-only. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n{REPO}");
+        println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\nUsage: ward audit [--days N] [--since-last] [--json]\n\nRead-only by default. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n{REPO}");
         return;
     }
     let days: u64 = args.iter().position(|a| a == "--days").and_then(|i| args.get(i + 1)).and_then(|d| d.parse().ok()).unwrap_or(30);
     let json = args.iter().any(|a| a == "--json");
-    let since = SystemTime::now() - Duration::from_secs(days * 86_400);
+    let since_last = args.iter().any(|a| a == "--since-last");
+    let now = SystemTime::now();
+    let now_secs = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let now_iso = format_utc_iso(now_secs);
+    let spath = if since_last { state_path() } else { None };
+    let prev = spath.as_deref().and_then(load_state);
+    let since = match &prev {
+        Some(p) => UNIX_EPOCH + Duration::from_secs(p.ts),
+        None => now.checked_sub(Duration::from_secs(days * 86_400)).unwrap_or(UNIX_EPOCH),
+    };
+    let since_iso = prev.as_ref().map(|p| p.iso.as_str());
     let h = PathBuf::from(home());
     let mut files: Vec<(PathBuf, &'static str)> = Vec::new();
     for (dir, agent) in [(h.join(".claude/projects"), "Claude Code"), (h.join(".codex/sessions"), "Codex")] {
@@ -351,7 +468,7 @@ fn main() {
         eprintln!("Scanning {} session logs ({:.1} GB)…", thousands(files.len()), bytes as f64 / 1e9);
     }
     let started = std::time::Instant::now();
-    let total = ranges.par_iter().map(|&(p, a, s, e)| scan_range(p, a, s, e)).reduce(Tally::default, |mut a, b| {
+    let total = ranges.par_iter().map(|&(p, a, s, e)| scan_range(p, a, s, e, since_iso)).reduce(Tally::default, |mut a, b| {
         a.sessions += b.sessions;
         a.actions[0] += b.actions[0];
         a.actions[1] += b.actions[1];
@@ -362,32 +479,80 @@ fn main() {
     let mut hits = total.hits;
     hits.sort_by(|a, b| b.ts.cmp(&a.ts));
     let count = |k: Kind| hits.iter().filter(|h| h.kind == k).count();
+    let count_arr = [count(Kind::SecretFile), count(Kind::SecretLeak), count(Kind::Destructive), count(Kind::Network)];
+    let new_risks: usize = count_arr.iter().sum();
+    let check_days = if since_last {
+        let merged = merge_check_days(prev.as_ref().map(|p| p.check_days.as_slice()).unwrap_or(&[]), now_secs);
+        let next_state = State { ts: now_secs, iso: now_iso.clone(), counts: count_arr, check_days: merged.clone() };
+        if let Some(p) = &spath {
+            let _ = save_state(p, &next_state, total.sessions, total.hosts.len());
+        }
+        merged
+    } else {
+        Vec::new()
+    };
     if json {
         let mut counts = serde_json::Map::new();
         for k in Kind::ALL {
             counts.insert(k.key().into(), count(k).into());
         }
-        let out = serde_json::json!({"version": VERSION, "days": days, "sessions": total.sessions,
+        let mut out = serde_json::json!({"version": VERSION, "days": days, "sessions": total.sessions,
             "actions": {"claude_code": total.actions[0], "codex": total.actions[1]}, "counts": counts, "hosts": total.hosts.len()});
+        if since_last {
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("since_last".into(), true.into());
+                obj.insert("previous_check".into(), prev.as_ref().map(|p| Value::String(p.iso.clone())).unwrap_or(Value::Null));
+                obj.insert("checked_at".into(), now_iso.into());
+                obj.insert("new_risks".into(), new_risks.into());
+                obj.insert("days_checked_7d".into(), check_days.len().into());
+            }
+        }
         println!("{out}");
         return;
     }
     let n = thousands;
-    if total.sessions == 0 {
-        println!("\nward audit · last {days} days · no Claude Code or Codex sessions found");
-        println!("Looked in ~/.claude/projects and ~/.codex/sessions. Nothing to report yet — not the same as safe.");
-        println!("Older history? Try: ward audit --days 365\n");
-        return;
+    if let Some(p) = &prev {
+        let ago = format_ago(now_secs.saturating_sub(p.ts));
+        let prev_short = p.iso.replace('T', " ").trim_end_matches('Z').to_string();
+        println!(
+            "\nward audit --since-last · since {prev_short} UTC ({ago}) · {} sessions · {} agent actions (Claude Code {} · Codex {}) · {:.1}s",
+            n(total.sessions),
+            n(total.actions[0] + total.actions[1]),
+            n(total.actions[0]),
+            n(total.actions[1]),
+            started.elapsed().as_secs_f32()
+        );
+        if let Some(sp) = &spath {
+            println!("Local-only. Updated checkpoint in {} (checked {}/7 days).\n", display_path(sp), check_days.len());
+        }
+        if new_risks == 0 {
+            println!("  ✓  No new risks since your last check ({prev_short} UTC).\n");
+            return;
+        }
+    } else {
+        if total.sessions == 0 {
+            println!("\nward audit · last {days} days · no Claude Code or Codex sessions found");
+            println!("Looked in ~/.claude/projects and ~/.codex/sessions. Nothing to report yet — not the same as safe.");
+            if let Some(sp) = &spath {
+                println!("Saved baseline checkpoint in {}.", display_path(sp));
+            }
+            println!("Older history? Try: ward audit --days 365\n");
+            return;
+        }
+        println!(
+            "\nward audit · last {days} days · {} sessions · {} agent actions (Claude Code {} · Codex {}) · {:.1}s",
+            n(total.sessions),
+            n(total.actions[0] + total.actions[1]),
+            n(total.actions[0]),
+            n(total.actions[1]),
+            started.elapsed().as_secs_f32()
+        );
+        if let Some(sp) = &spath {
+            println!("Local-only. First --since-last run — baseline saved to {}.\n", display_path(sp));
+        } else {
+            println!("Read-only. Nothing left this Mac.\n");
+        }
     }
-    println!(
-        "\nward audit · last {days} days · {} sessions · {} agent actions (Claude Code {} · Codex {}) · {:.1}s",
-        n(total.sessions),
-        n(total.actions[0] + total.actions[1]),
-        n(total.actions[0]),
-        n(total.actions[1]),
-        started.elapsed().as_secs_f32()
-    );
-    println!("Read-only. Nothing left this Mac.\n");
     for k in Kind::ALL {
         let c = count(k);
         let mark = if c == 0 { "✓" } else if matches!(k, Kind::SecretFile | Kind::SecretLeak) { "✗" } else { "!" };
@@ -469,9 +634,9 @@ mod tests {
         let p = std::env::temp_dir().join(format!("ward-split-{}.jsonl", std::process::id()));
         std::fs::write(&p, &body).unwrap();
         let len = body.len() as u64;
-        let whole = scan_range(&p, "Claude Code", 0, len);
+        let whole = scan_range(&p, "Claude Code", 0, len, None);
         for step in [1u64, 7, 64, 333, 4096] {
-            let parts: Vec<Tally> = (0..len.div_ceil(step)).map(|i| scan_range(&p, "Claude Code", i * step, ((i + 1) * step).min(len))).collect();
+            let parts: Vec<Tally> = (0..len.div_ceil(step)).map(|i| scan_range(&p, "Claude Code", i * step, ((i + 1) * step).min(len), None)).collect();
             assert_eq!(parts.iter().map(|t| t.actions[0]).sum::<usize>(), whole.actions[0], "step {step}");
             assert_eq!(parts.iter().map(|t| t.hits.len()).sum::<usize>(), whole.hits.len(), "step {step}");
             assert_eq!(parts.iter().map(|t| t.sessions).sum::<usize>(), 1);
@@ -487,5 +652,45 @@ mod tests {
         scan_result(&format!("a AKIA{} b -----BEGIN RSA PRIVATE KEY-----\n{} c -----BEGIN PRIVATE KEY----- d", "Z".repeat(16), "M".repeat(64)), "2026-12-19", "Codex", &mut t);
         assert_eq!(t.hits.len(), 2);
         assert!(t.hits.iter().all(|h| h.text.ends_with("[masked]")));
+    }
+
+    #[test]
+    fn utc_iso_and_ago_formatting() {
+        assert_eq!(format_utc_iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_utc_iso(1_709_164_800), "2024-02-29T00:00:00Z");
+        assert_eq!(format_ago(42), "42s ago");
+        assert_eq!(format_ago(180), "3m ago");
+        assert_eq!(format_ago(7_200), "2h ago");
+        assert_eq!(format_ago(172_800), "2d ago");
+    }
+
+    #[test]
+    fn since_last_state_roundtrip_and_7d_window() {
+        assert_eq!(state_path_with("/Users/a", None), Some(PathBuf::from("/Users/a/.local/state/ward/last-audit.json")));
+        assert_eq!(state_path_with("/Users/a", Some("/tmp/xdg")), Some(PathBuf::from("/tmp/xdg/ward/last-audit.json")));
+        let dir = std::env::temp_dir().join(format!("ward-state-test-{}", std::process::id()));
+        let p = dir.join("ward").join("last-audit.json");
+        let days = merge_check_days(&["2024-02-20".into(), "2024-02-28".into()], 1_709_164_800);
+        assert_eq!(days, vec!["2024-02-28".to_string(), "2024-02-29".to_string()]);
+        let st = State { ts: 1_709_164_800, iso: format_utc_iso(1_709_164_800), counts: [1, 2, 3, 4], check_days: days };
+        save_state(&p, &st, 10, 5).unwrap();
+        assert_eq!(load_state(&p), Some(st));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn scan_range_filters_by_since_iso() {
+        let old = "{\"type\":\"assistant\",\"timestamp\":\"2026-12-19T08:00:00Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"rm -rf old\"}}]}}\n";
+        let new = "{\"type\":\"assistant\",\"timestamp\":\"2026-12-20T09:00:00Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"rm -rf new\"}}]}}\n";
+        let body = format!("{old}{new}");
+        let p = std::env::temp_dir().join(format!("ward-since-{}.jsonl", std::process::id()));
+        std::fs::write(&p, &body).unwrap();
+        let len = body.len() as u64;
+        let all = scan_range(&p, "Claude Code", 0, len, None);
+        let delta = scan_range(&p, "Claude Code", 0, len, Some("2026-12-20T00:00:00Z"));
+        assert_eq!(all.hits.len(), 2);
+        assert_eq!(delta.hits.len(), 1);
+        assert!(delta.hits[0].text.contains("rm -rf new"));
+        std::fs::remove_file(&p).ok();
     }
 }
