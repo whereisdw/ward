@@ -35,6 +35,14 @@
     "codeRepository": "https://github.com/whereisdw/ward",
     "downloadUrl": "https://github.com/whereisdw/ward/releases/latest",
     "image": "https://whereisdw.github.io/ward/og-card.png",
+    "license": "https://github.com/whereisdw/ward/blob/main/LICENSE",
+    "featureList": [
+      "Read-only local scan of Claude Code and Codex session logs (zero writes, zero network, zero telemetry)",
+      "Counts secret-file reads and writes (~/.ssh, .env, cloud credentials, keychain)",
+      "Detects live-looking API keys and private keys in tool input/output, always printed as [masked]",
+      "Counts destructive shell commands and network calls with contacted host counts",
+      "Daily delta checks (--since-last) and anonymous 5-line or Markdown table sharing (--share --markdown)"
+    ],
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -362,7 +370,8 @@
       </div>
       <div>
         <strong>Anonymous sharing</strong><br>
-        <code id="share-cmd">ward audit --share --since-last | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-cmd-btn" data-copy-target="share-cmd">Copy</button><br>
+        <code id="share-cmd">ward audit --share --since-last | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-cmd-btn" data-copy-target="share-cmd" aria-label="Copy 5-line share command">Copy</button><br>
+        <code id="share-markdown-cmd">ward audit --share --markdown | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-markdown-btn" data-copy-target="share-markdown-cmd" aria-label="Copy Markdown table share command">Copy</button><br>
         5-line summary or <code>--markdown</code> table with zero paths or secrets.
       </div>
       <div>

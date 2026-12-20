@@ -303,6 +303,13 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(data.get("url"), PAGES_URL)
         self.assertEqual(data.get("codeRepository"), REPO_URL)
         self.assertEqual(data.get("image"), OG_IMAGE_URL)
+        self.assertEqual(data.get("license"), f"{REPO_URL}/blob/main/LICENSE")
+        features = data.get("featureList")
+        self.assertIsInstance(features, list, msg=f"missing featureList array: {data}")
+        self.assertGreaterEqual(len(features), 4)
+        joined_features = " ".join(features)
+        for expected in ("Read-only", "[masked]", "--since-last", "--share --markdown"):
+            self.assertIn(expected, joined_features, msg=f"featureList missing {expected!r}")
         self.assertIn("Claude Code", data.get("description", ""))
         offers = data.get("offers")
         self.assertIsInstance(offers, dict, msg=f"missing offers object: {data}")
@@ -360,6 +367,15 @@ class LandingPageTests(unittest.TestCase):
         self.assertRegex(
             html,
             r'<button\b[^>]*\bid="copy-daily-btn"[^>]*\bdata-copy-target="daily-cmd"[^>]*>Copy</button>',
+        )
+
+    def test_anonymous_sharing_has_markdown_copy_button(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        self.assertIn('<code id="share-markdown-cmd">ward audit --share --markdown | pbcopy</code>', html)
+        self.assertRegex(
+            html,
+            r'<button\b[^>]*\bid="copy-share-markdown-btn"[^>]*\bdata-copy-target="share-markdown-cmd"[^>]*>Copy</button>',
         )
 
 
