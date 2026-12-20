@@ -77,7 +77,7 @@ Nothing else is read. Patterns are in [`src/main.rs`](src/main.rs); a false posi
 a kernel sandbox around the agent, a secret-free environment, an allow-list for network hosts,
 and 10 ms undo for every file the agent touches.
 If you want that, ⭐ the repo or open an issue saying which agent you use — that decides what ships first.
-Running long agent sessions on a MacBook? [Lidnight](https://lidnight.app/en/?from=ward) keeps it awake with the lid closed while agents work.
+Running long agent sessions on a MacBook? [Lidnight](https://lidnight.app/en/buy/?from=ward) keeps it awake with the lid closed while agents work.
 
 ## License
 

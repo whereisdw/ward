@@ -16,4 +16,6 @@ tar -xzf "$tmp/$asset" -C "$tmp"
 install -m 0755 "$tmp/ward" "$HOME/.local/bin/ward"
 echo "ward installed: $HOME/.local/bin/ward"
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "Add to PATH: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;; esac
-echo "Try: ward audit"
+if [ "${WARD_SKIP_AUDIT:-0}" != "1" ]; then
+  "$HOME/.local/bin/ward" audit
+fi

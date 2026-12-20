@@ -570,7 +570,7 @@ fn main() {
         }
     }
     println!("\nNext: ward stops these before they happen (kernel sandbox, secret-free env, 10 ms undo).");
-    println!("Running long sessions? Keep your Mac awake while agents work: https://lidnight.app/en/?from=ward");
+    println!("Running long sessions? Keep your Mac awake while agents work: https://lidnight.app/en/buy/?from=ward");
     println!("Want it sooner? Star or open an issue: {REPO}\n");
 }
 
