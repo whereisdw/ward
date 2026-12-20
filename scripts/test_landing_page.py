@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ import xml.etree.ElementTree as ET
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LANDING_HTML = ROOT / "docs" / "index.html"
 OG_CARD_SVG = ROOT / "docs" / "og-card.svg"
+OG_CARD_PNG = ROOT / "docs" / "og-card.png"
 WALK = ROOT / "scripts" / "walk"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
@@ -180,14 +182,15 @@ class LandingPageTests(unittest.TestCase):
         self.assertRegex(html, r'<meta property="og:title" content="[^"]*ward[^"]*">')
         self.assertRegex(html, r'<meta property="og:description" content="[^"]*Claude Code[^"]*">')
         self.assertIn(f'<meta property="og:url" content="{REPO_URL}">', html)
-        self.assertIn('<meta property="og:image" content="og-card.svg">', html)
+        self.assertIn('<meta property="og:image" content="og-card.png">', html)
+        self.assertIn('<meta property="og:image:type" content="image/png">', html)
         self.assertIn('<meta property="og:image:width" content="1200">', html)
         self.assertIn('<meta property="og:image:height" content="630">', html)
         self.assertRegex(html, r'<meta property="og:image:alt" content="[^"]*ward[^"]*">')
         self.assertIn('<meta name="twitter:card" content="summary_large_image">', html)
         self.assertRegex(html, r'<meta name="twitter:title" content="[^"]*ward[^"]*">')
         self.assertRegex(html, r'<meta name="twitter:description" content="[^"]*Claude Code[^"]*">')
-        self.assertIn('<meta name="twitter:image" content="og-card.svg">', html)
+        self.assertIn('<meta name="twitter:image" content="og-card.png">', html)
         self.assertRegex(html, r'<meta name="twitter:image:alt" content="[^"]*ward[^"]*">')
 
         # One-click copy controls for install command and shareable one-liner
@@ -213,6 +216,15 @@ class LandingPageTests(unittest.TestCase):
         self.assertNotIn("@import", svg_text.lower())
         for forbidden in ("sk-ant-", "AKIA", "ghp_"):
             self.assertNotIn(forbidden, svg_text)
+
+    def test_og_card_png_exists_valid_png_1200x630(self) -> None:
+        self.assertTrue(OG_CARD_PNG.is_file(), msg=f"missing social card PNG: {OG_CARD_PNG}")
+        data = OG_CARD_PNG.read_bytes()
+        self.assertTrue(data.startswith(PNG_MAGIC), msg="og-card.png does not have PNG signature")
+        self.assertGreaterEqual(len(data), 5000, msg=f"og-card.png unexpectedly small: {len(data)} bytes")
+        self.assertEqual(data[12:16], b"IHDR", msg="og-card.png missing IHDR chunk")
+        width, height = struct.unpack(">II", data[16:24])
+        self.assertEqual((width, height), (1200, 630), msg=f"unexpected PNG size: {width}x{height}")
 
 
 if __name__ == "__main__":
