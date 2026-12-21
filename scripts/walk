@@ -87,6 +87,13 @@ def extract_prices_and_currencies(body: str) -> tuple[list[str], list[str]]:
     return sorted(prices, key=_price_sort_key), currencies
 
 
+UPCOMING_WARD_PRO_RE = re.compile(
+    r"(?:\bward\s+pro\b(?:\s*[:\-–—(]\s*|\s+is\s+|\s+[^.!?\n]{0,40}\b)(?:upcoming|coming\s+soon)\b"
+    r"|\b(?:upcoming|coming\s+soon)\b[^.!?\n]{0,40}\bward\s+pro\b)",
+    re.I,
+)
+
+
 def extract_payment_methods(body: str) -> list[str]:
     cleaned = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body, flags=re.I | re.S)
     methods: list[str] = []
@@ -94,6 +101,14 @@ def extract_payment_methods(body: str) -> list[str]:
         if pat.search(cleaned):
             methods.append(label)
     return methods
+
+
+def find_upcoming_ward_pro_pitch(body: str) -> str | None:
+    cleaned = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body, flags=re.I | re.S)
+    text = html_lib.unescape(re.sub(r"<[^>]+>", " ", cleaned))
+    text = " ".join(text.split())
+    m = UPCOMING_WARD_PRO_RE.search(text)
+    return m.group(0) if m else None
 
 
 def emit(step: str, ms: int, touches: int, detail: str, ok: bool = True) -> None:
@@ -594,6 +609,15 @@ def main() -> None:
         b_payments = extract_payment_methods(b_html)
         if not b_payments:
             emit("pre-checkout", ms, 1, f"no payment methods visible on checkout page {final_url}", ok=False)
+        upcoming_ward_pro = find_upcoming_ward_pro_pitch(b_html)
+        if upcoming_ward_pro:
+            emit(
+                "pre-checkout",
+                ms,
+                1,
+                f"unreleased ward Pro pitch on checkout page {final_url}: {upcoming_ward_pro!r}",
+                ok=False,
+            )
         t_shot = time.monotonic()
         try:
             b_shot = capture_screenshot("pre-checkout", final_url)
