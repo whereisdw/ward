@@ -10,6 +10,7 @@ cargo build --release -q
 out=dist; rm -rf "$out"; mkdir -p "$out"
 tar -czf "$out/ward-darwin-arm64.tar.gz" -C target/release ward
 (cd "$out" && shasum -a 256 ward-darwin-arm64.tar.gz > ward-darwin-arm64.tar.gz.sha256)
+sha256=$(awk '{print $1}' "$out/ward-darwin-arm64.tar.gz.sha256")
 cp install.sh "$out/install.sh"
 "$out/../target/release/ward" --version | grep -q "$v"
 before=$(scripts/ship-fingerprint 2>/dev/null || echo none)
@@ -42,6 +43,38 @@ Daily check & anonymous share: \`ward audit --since-last\` (new risks since your
 
 Overview & live sample: https://whereisdw.github.io/ward/
 NOTES
+repo_url="https://github.com/whereisdw/ward"
+formula_sha=$(gh api repos/whereisdw/homebrew-ward/contents/Formula/ward.rb --jq '.sha')
+formula_b64=$(cat <<FORMULA | base64 | tr -d '\n'
+class Ward < Formula
+  desc "See what your AI coding agents (Claude Code, Codex) already did on your Mac"
+  homepage "$repo_url"
+  url "$repo_url/releases/download/v$v/ward-darwin-arm64.tar.gz"
+  version "$v"
+  sha256 "$sha256"
+  license "MIT"
+
+  depends_on arch: :arm64
+  depends_on :macos
+
+  def install
+    bin.install "ward"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/ward --version")
+  end
+end
+FORMULA
+)
+gh api -X PUT repos/whereisdw/homebrew-ward/contents/Formula/ward.rb \
+  -f message="chore: bump ward formula to v$v" \
+  -f content="$formula_b64" \
+  -f sha="$formula_sha" \
+  -f branch="main" >/dev/null
+formula_live=$(gh api repos/whereisdw/homebrew-ward/contents/Formula/ward.rb --jq '.content' | base64 -d)
+printf '%s\n' "$formula_live" | grep -q "version \"$v\"" || { echo "release: homebrew formula version mismatch" >&2; exit 1; }
+printf '%s\n' "$formula_live" | grep -q "sha256 \"$sha256\"" || { echo "release: homebrew formula sha256 mismatch" >&2; exit 1; }
 # The public API is CDN-cached (~1 min), so wait for the customer-side view to catch up.
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   after=$(scripts/ship-fingerprint 2>/dev/null || echo none)
