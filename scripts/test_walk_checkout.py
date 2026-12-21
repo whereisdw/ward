@@ -228,6 +228,34 @@ for a in sys.argv[1:]:
             self.assertIn("prices=$9.99,$14.99,$16.49", pre)
             self.assertNotIn("$999.00", pre)
 
+    def test_pre_checkout_rejects_upcoming_ward_pro_pitch(self) -> None:
+        cases = (
+            ("upcoming-before", "<p>Includes Lidnight Pro + upcoming <strong>ward Pro</strong>.</p>"),
+            ("upcoming-after", "<p>Includes Lidnight Pro and ward Pro (upcoming).</p>"),
+            ("coming-soon-after", "<p>Bundle includes ward Pro — coming soon.</p>"),
+            ("coming-soon-before", "<p>Coming soon: ward Pro included in family wallet.</p>"),
+        )
+        for label, pitch_html in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix="ward-test-upcoming-") as td:
+                    tmp = pathlib.Path(td)
+                    buy_dir = tmp / "buy"
+                    buy_dir.mkdir()
+                    buy_page = buy_dir / "index.html"
+                    buy_page.write_text(
+                        "<!doctype html><html><body><h1>Buy Lidnight Pro</h1>"
+                        f"{pitch_html}"
+                        "<p>One-time $14.99 · Pay with Card or Apple Pay</p>"
+                        "</body></html>",
+                        encoding="utf-8",
+                    )
+                    res = self._run_walk(tmp, buy_page.as_uri())
+                    self.assertNotEqual(res.returncode, 0, msg=f"expected failure for {label}: stdout={res.stdout!r}")
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertIn("pre-checkout", lines, msg=f"stdout={res.stdout!r}")
+                    self.assertTrue(lines["pre-checkout"].startswith("FAIL\tpre-checkout\t"))
+                    self.assertIn("ward pro", lines["pre-checkout"].lower())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
