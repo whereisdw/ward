@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Check If Your AI Coding Agent Leaked Secrets or .env Files — ward</title>
+  <meta name="description" content="Read-only local secret-leak check for Claude Code (~/.claude/projects) and OpenAI Codex CLI (~/.codex/sessions): detects ~/.ssh, .env, cloud credentials, [masked] live-looking keys, chained shell redirections, and supports --since-last daily checks.">
+  <link rel="canonical" href="https://whereisdw.github.io/ward/ai-agent-secret-leak-check/">
+  <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ward">
+  <meta property="og:title" content="Check If Your AI Coding Agent Leaked Secrets or .env Files — ward">
+  <meta property="og:description" content="Audit local Claude Code and Codex session logs for ~/.ssh keys, .env reads/writes, cloud credentials, and [masked] API keys without sending a single byte over the network.">
+  <meta property="og:url" content="https://whereisdw.github.io/ward/ai-agent-secret-leak-check/">
+  <meta property="og:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ward — Read-only local secret-leak audit for Claude Code and Codex session logs">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Check If Your AI Coding Agent Leaked Secrets or .env Files — ward">
+  <meta name="twitter:description" content="Audit local Claude Code and Codex session logs for ~/.ssh keys, .env files, cloud credentials, and [masked] secrets with zero network calls.">
+  <meta name="twitter:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta name="twitter:image:alt" content="ward — Read-only local secret-leak audit for Claude Code and Codex session logs">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Check If Your AI Coding Agent Leaked Secrets or .env Files",
+    "description": "Read-only local secret-leak check guide for Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) using ward: ~/.ssh, .env, cloud credentials, [masked] output, chained shell parsing, static scope, and --since-last daily checks.",
+    "url": "https://whereisdw.github.io/ward/ai-agent-secret-leak-check/",
+    "mainEntityOfPage": "https://whereisdw.github.io/ward/ai-agent-secret-leak-check/",
+    "image": "https://whereisdw.github.io/ward/og-card.png",
+    "inLanguage": "en",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "ward",
+      "url": "https://whereisdw.github.io/ward/"
+    },
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "ward",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS, Linux",
+      "url": "https://whereisdw.github.io/ward/",
+      "codeRepository": "https://github.com/whereisdw/ward"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "ward",
+        "item": "https://whereisdw.github.io/ward/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "AI Agent Secret & .env Leak Check",
+        "item": "https://whereisdw.github.io/ward/ai-agent-secret-leak-check/"
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111822;
+      --panel-2: #0d131b;
+      --border: #233042;
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+      --red: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand a {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .badge {
+      font-size: 12px;
+      color: var(--green);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.1);
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    nav {
+      display: flex;
+      gap: 16px;
+      font-size: 14px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: var(--muted);
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      color: var(--text);
+    }
+    p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    p:last-child { margin-bottom: 0; }
+    ul {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    li { margin-bottom: 8px; }
+    li:last-child { margin-bottom: 0; }
+    strong { color: var(--text); }
+    code {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    pre {
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+    }
+    .note {
+      border-left: 3px solid var(--green);
+      padding-left: 12px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    @media (max-width: 700px) {
+      .wrap { padding: 16px 16px 36px; }
+      h1 { font-size: 25px; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="brand">
+        <a href="../">ward</a>
+        <span class="badge">Read-only audit · Local-only · MIT</span>
+      </div>
+      <nav>
+        <a href="../">Overview</a>
+        <a href="../claude-code-audit/">Claude Code guide</a>
+        <a href="../codex-audit/">Codex guide</a>
+        <a href="https://github.com/whereisdw/ward">GitHub</a>
+      </nav>
+    </header>
+
+    <article>
+      <h1>Check If Your AI Coding Agent Leaked Secrets or .env Files</h1>
+      <p class="lead">
+        AI coding agents can read <code>.env</code> files, inspect <code>~/.ssh</code> keys or cloud credentials, and pass live-looking API keys into tool outputs without you noticing. <code>ward audit</code> scans your local Claude Code and OpenAI Codex CLI session logs in seconds with zero network calls and zero telemetry, and prints every detected secret value as <code>[masked]</code>.
+      </p>
+
+      <section id="log-paths">
+        <h2>Which local session logs ward audits</h2>
+        <p>
+          <code>ward</code> scans both major local AI coding agent transcripts directly from disk without altering them:
+        </p>
+        <ul>
+          <li><strong>Claude Code:</strong> <code>~/.claude/projects/**/*.jsonl</code> — see the <a href="../claude-code-audit/">Claude Code session log audit guide</a>.</li>
+          <li><strong>OpenAI Codex CLI:</strong> <code>~/.codex/sessions/**/*.jsonl</code> — see the <a href="../codex-audit/">OpenAI Codex CLI session log audit guide</a>.</li>
+        </ul>
+        <p class="note">
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
+        </p>
+      </section>
+
+      <section id="secret-leaks-and-risks">
+        <h2>What secret leaks and risky actions ward flags</h2>
+        <ul>
+          <li><strong>Secret-file reads &amp; writes:</strong> tool calls and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Azure, Docker, npm, PyPI), or macOS Keychain dumps (ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>).</li>
+          <li><strong>Live-looking secrets sent to the model:</strong> API keys, tokens, and private keys found in tool input or tool output — every matched value is always printed as <code>[masked]</code> so auditing never exposes raw secrets in terminal scrollback or shared reports.</li>
+          <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
+          <li><strong>Network calls &amp; contacted hosts:</strong> outbound commands such as <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count so you can spot unexpected exfiltration targets.</li>
+        </ul>
+      </section>
+
+      <section id="shell-scope">
+        <h2>Chained shell command parsing &amp; static analysis scope</h2>
+        <p>
+          Secret reads often hide inside compound shell lines. <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>) for secret-file reads/writes and destructive flags, and skips heredoc bodies (<code>&lt;&lt;'EOF' … EOF</code>) so written file content is not miscounted as executed commands.
+        </p>
+        <p>
+          <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
+        </p>
+      </section>
+
+      <section id="install-and-daily">
+        <h2>Install ward (Apple Silicon, Intel Mac, Linux) and run daily --since-last checks</h2>
+        <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified):</p>
+        <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
+        <p>Or install via Homebrew on Apple Silicon macOS:</p>
+        <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
+        <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
+        <p><strong>Run a secret-leak check and track new findings daily:</strong></p>
+        <pre><code>ward audit                    # scan the last 30 days (read-only)
+ward audit --days 7           # scan the last 7 days
+ward audit --since-last       # show only new risks since your previous local checkpoint
+ward audit --share --markdown # copy-safe Markdown summary (no paths or secrets)
+ward audit --json             # machine-readable counts for scripts</code></pre>
+      </section>
+    </article>
+
+    <footer>
+      <span>MIT License · Free, open-source local audit tool</span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+    </footer>
+  </main>
+</body>
+</html>

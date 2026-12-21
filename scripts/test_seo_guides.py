@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CLAUDE_GUIDE_HTML = ROOT / "docs" / "claude-code-audit" / "index.html"
 CODEX_GUIDE_HTML = ROOT / "docs" / "codex-audit" / "index.html"
+SECRET_LEAK_GUIDE_HTML = ROOT / "docs" / "ai-agent-secret-leak-check" / "index.html"
 SITEMAP_XML = ROOT / "docs" / "sitemap.xml"
 LLMS_TXT = ROOT / "docs" / "llms.txt"
 SCHEME = "https" + "://"
@@ -16,6 +17,7 @@ REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
 CLAUDE_GUIDE_URL = f"{PAGES_URL}claude-code-audit/"
 CODEX_GUIDE_URL = f"{PAGES_URL}codex-audit/"
+SECRET_LEAK_GUIDE_URL = f"{PAGES_URL}ai-agent-secret-leak-check/"
 OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
@@ -121,11 +123,27 @@ class SeoGuideTests(unittest.TestCase):
         self.assertIn("Intel Mac", html)
         self.assertIn("Linux", html)
 
+    def test_secret_leak_check_guide_meta_content_and_rules(self) -> None:
+        html = self._assert_guide_meta_and_json_ld(SECRET_LEAK_GUIDE_HTML, SECRET_LEAK_GUIDE_URL, "Secret")
+        self._assert_guide_content_and_rules(SECRET_LEAK_GUIDE_HTML, html)
+        self.assertIn("cloud credentials", html)
+        self.assertIn("Apple Silicon", html)
+        self.assertIn("Intel Mac", html)
+        self.assertIn("Linux", html)
+
     def test_guides_cross_link_each_other(self) -> None:
         claude_html = CLAUDE_GUIDE_HTML.read_text(encoding="utf-8")
         codex_html = CODEX_GUIDE_HTML.read_text(encoding="utf-8")
-        self.assertIn('href="../codex-audit/"', claude_html, msg="claude-code-audit guide missing link to codex-audit")
-        self.assertIn('href="../claude-code-audit/"', codex_html, msg="codex-audit guide missing link to claude-code-audit")
+        secret_html = SECRET_LEAK_GUIDE_HTML.read_text(encoding="utf-8")
+
+        self.assertIn('href="../codex-audit/"', claude_html)
+        self.assertIn('href="../ai-agent-secret-leak-check/"', claude_html)
+
+        self.assertIn('href="../claude-code-audit/"', codex_html)
+        self.assertIn('href="../ai-agent-secret-leak-check/"', codex_html)
+
+        self.assertIn('href="../claude-code-audit/"', secret_html)
+        self.assertIn('href="../codex-audit/"', secret_html)
 
     def test_guides_registered_in_sitemap_and_llms_txt(self) -> None:
         self.assertTrue(SITEMAP_XML.is_file(), msg=f"missing sitemap: {SITEMAP_XML}")
@@ -137,13 +155,15 @@ class SeoGuideTests(unittest.TestCase):
         self.assertIn(f"{PAGES_URL}llms.txt", locs)
         self.assertIn(CLAUDE_GUIDE_URL, locs, msg=f"sitemap.xml missing {CLAUDE_GUIDE_URL}")
         self.assertIn(CODEX_GUIDE_URL, locs, msg=f"sitemap.xml missing {CODEX_GUIDE_URL}")
-        self.assertGreaterEqual(len(locs), 4, msg=f"expected >= 4 sitemap URLs, got {locs}")
+        self.assertIn(SECRET_LEAK_GUIDE_URL, locs, msg=f"sitemap.xml missing {SECRET_LEAK_GUIDE_URL}")
+        self.assertGreaterEqual(len(locs), 5, msg=f"expected >= 5 sitemap URLs, got {locs}")
 
         llms = LLMS_TXT.read_text(encoding="utf-8")
         self.assertIn("## Links", llms)
         links_section = llms.split("## Links", 1)[1]
         self.assertIn(CLAUDE_GUIDE_URL, links_section, msg=f"llms.txt ## Links missing {CLAUDE_GUIDE_URL}")
         self.assertIn(CODEX_GUIDE_URL, links_section, msg=f"llms.txt ## Links missing {CODEX_GUIDE_URL}")
+        self.assertIn(SECRET_LEAK_GUIDE_URL, links_section, msg=f"llms.txt ## Links missing {SECRET_LEAK_GUIDE_URL}")
 
 
 if __name__ == "__main__":
