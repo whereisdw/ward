@@ -107,6 +107,20 @@ public keys (`*.pub`, `~/.ssh/config`), key-shaped strings inside base64 or URL 
 
 Nothing else is read. Patterns are in [`src/main.rs`](src/main.rs); a false positive or a miss is a bug — please open an issue.
 
+## FAQ
+
+### Does ward send my session logs or secrets anywhere?
+
+No. `ward audit` is strictly read-only with zero writes, zero network calls, and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as `[masked]`. Only `--since-last` writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
+
+### Which AI coding agents and log files does ward audit?
+
+`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs on your machine. Nothing else is read.
+
+### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
+
+Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (checksum verified, no sudo) or `brew install whereisdw/ward/ward`. On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git https://github.com/whereisdw/ward`.
+
 ## What's next (planned)
 
 `audit` is read-only and shows what already happened. Planned future work includes a kernel sandbox around the agent,
