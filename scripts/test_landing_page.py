@@ -392,9 +392,14 @@ class LandingPageTests(unittest.TestCase):
             "/plugin install ward@ward",
             PAGES_URL,
             REPO_URL,
+            CRATES_URL,
             RAYCAST_URL,
         ):
             self.assertIn(expected, text, msg=f"llms.txt missing {expected!r}")
+        self.assertIn("## Links", text, msg="llms.txt missing ## Links section")
+        links_section = text.split("## Links", 1)[1]
+        for expected_link in (PAGES_URL, REPO_URL, f"{REPO_URL}/releases/latest", CRATES_URL, RAYCAST_URL):
+            self.assertIn(expected_link, links_section, msg=f"llms.txt ## Links missing {expected_link!r}")
         for forbidden in ("sk-ant-", "AKIA", "ghp_", "cargo install ward-audit", "whereisdw/homebrew-tap"):
             self.assertNotIn(forbidden, text)
 
