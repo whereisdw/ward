@@ -444,12 +444,12 @@
 
     <section class="hero-grid">
       <div id="hero-benefits" class="card">
-        <h2>Why teams run ward before trusting agent sessions</h2>
+        <h2>What one local run checks</h2>
         <ul class="benefits">
-          <li><span class="dot-r">✗</span><span><strong>Secret-file hits:</strong> flags reads of <code>~/.ssh</code>, <code>.env</code>, cloud credentials, and keychain.</span></li>
-          <li><span class="dot-r">✗</span><span><strong>Live-looking secrets:</strong> catches API keys and private keys in tool input/output, always printed as <code>[masked]</code>.</span></li>
-          <li><span class="dot-a">!</span><span><strong>Destructive &amp; network calls:</strong> counts <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>curl</code>, <code>ssh</code>, and contacted hosts.</span></li>
-          <li><span class="dot-g">✓</span><span><strong>Read-only. Nothing left this Mac.</strong> Zero writes by default, zero network calls, zero telemetry.</span></li>
+          <li><span class="dot-r">✗</span><span>Reads or edits that touched <code>~/.ssh</code>, <code>.env</code>, cloud credentials, or keychain.</span></li>
+          <li><span class="dot-r">✗</span><span>API keys and private keys in tool input or output, always printed as <code>[masked]</code>.</span></li>
+          <li><span class="dot-a">!</span><span>Destructive commands (<code>rm -rf</code>, <code>git reset --hard</code>, force push) and network calls with host counts.</span></li>
+          <li><span class="dot-g">✓</span><span>Read-only by default — zero writes, zero network calls, zero telemetry.</span></li>
         </ul>
       </div>
 
