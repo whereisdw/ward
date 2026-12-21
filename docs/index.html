@@ -47,7 +47,7 @@
     "image": "https://whereisdw.github.io/ward/og-card.png",
     "license": "https://github.com/whereisdw/ward/blob/main/LICENSE",
     "featureList": [
-      "Read-only local scan of Claude Code and Codex session logs (zero writes, zero network, zero telemetry)",
+      "Read-only ward audit of Claude Code and Codex session logs (no writes during audit, zero network, zero telemetry; install adds PATH to ~/.zshrc and --since-last writes a local checkpoint)",
       "Counts secret-file reads and writes (~/.ssh, .env, cloud credentials, keychain)",
       "Detects live-looking API keys and private keys in tool input/output, always printed as [masked]",
       "Counts destructive shell commands and network calls with contacted host counts",
@@ -412,7 +412,7 @@
     <header>
       <div class="brand">
         <h1 id="hero-title">ward</h1>
-        <span class="badge">Read-only · Local-only · ~2.5 MB Rust binary</span>
+        <span class="badge">Read-only audit · Local-only · ~2.5 MB Rust binary</span>
       </div>
       <nav>
         <a href="https://github.com/whereisdw/ward">GitHub</a>
@@ -449,7 +449,7 @@
           <li><span class="dot-r">✗</span><span>Reads or edits that touched <code>~/.ssh</code>, <code>.env</code>, cloud credentials, or keychain.</span></li>
           <li><span class="dot-r">✗</span><span>API keys and private keys in tool input or output, always printed as <code>[masked]</code>.</span></li>
           <li><span class="dot-a">!</span><span>Destructive commands (<code>rm -rf</code>, <code>git reset --hard</code>, force push) and network calls with host counts.</span></li>
-          <li><span class="dot-g">✓</span><span>Read-only by default — zero writes, zero network calls, zero telemetry.</span></li>
+          <li><span class="dot-g">✓</span><span><code>ward audit</code> is read-only with no network or telemetry; install adds one <code>PATH</code> line to <code>~/.zshrc</code> and <code>--since-last</code> writes <code>last-audit.json</code>.</span></li>
         </ul>
       </div>
 
