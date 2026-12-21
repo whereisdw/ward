@@ -85,6 +85,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - OpenAI Codex CLI session log audit guide: https://whereisdw.github.io/ward/codex-audit/
 - AI agent secret & .env leak check guide: https://whereisdw.github.io/ward/ai-agent-secret-leak-check/
 - Claude Code plugin guide: https://whereisdw.github.io/ward/claude-code-plugin/
+- Daily AI agent audit guide: https://whereisdw.github.io/ward/daily-ai-agent-audit/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit
