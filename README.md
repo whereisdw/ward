@@ -107,6 +107,8 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 Not counted, because it is not an action: text inside here-docs (`cat > f <<EOF`), messages and prompts the agent wrote,
 public keys (`*.pub`, `~/.ssh/config`), key-shaped strings inside base64 or URL slugs, and AWS key ids in presigned URLs.
 
+**Chained shell commands & static scope:** `ward` splits compound shell commands on `&&`, `||`, `;`, and `|`, inspects `bash -c` subshells and file redirections (`>`, `>>`, `<`) for secret-file reads/writes and destructive flags, and skips heredoc bodies. Static log analysis only: `ward` inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (`eval`) are outside its scope.
+
 Nothing else is read. Patterns are in [`src/main.rs`](src/main.rs); a false positive or a miss is a bug — please open an issue.
 
 ## FAQ

@@ -128,6 +128,50 @@ class ReadmeSyncTests(unittest.TestCase):
             msg="ward-0084: README.md must keep cargo install --git, not cargo install ward-audit",
         )
 
+    def test_chained_shell_parsing_and_static_scope_synced_across_docs(self) -> None:
+        for path in (README_MD, LLMS_TXT, LANDING_HTML):
+            self.assertTrue(path.is_file(), msg=f"missing file: {path}")
+
+        readme = README_MD.read_text(encoding="utf-8")
+        llms = LLMS_TXT.read_text(encoding="utf-8")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+
+        md_expected = (
+            "&&",
+            "||",
+            ";",
+            "|",
+            "bash -c",
+            "redirections",
+            "`>`",
+            "`>>`",
+            "`<`",
+            "Static log analysis",
+            "without executing",
+            "external scripts",
+            "eval",
+        )
+        for label, content in (("README.md", readme), ("docs/llms.txt", llms)):
+            for token in md_expected:
+                self.assertIn(token, content, msg=f"{label} missing chained-command / static-scope detail: {token!r}")
+
+        for token in (
+            "&amp;&amp;",
+            "||",
+            ";",
+            "|",
+            "bash -c",
+            "redirections",
+            "&gt;",
+            "&gt;&gt;",
+            "&lt;",
+            "Static log analysis",
+            "without executing",
+            "external scripts",
+            "eval",
+        ):
+            self.assertIn(token, html, msg=f"docs/index.html missing chained-command / static-scope detail: {token!r}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
