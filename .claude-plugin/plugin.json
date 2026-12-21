@@ -1,7 +1,7 @@
 {
   "name": "ward",
   "displayName": "ward: audit what your AI coding agents did on your Mac",
-  "version": "0.1.54",
+  "version": "0.1.55",
   "description": "Read-only audit of local Claude Code and Codex session logs: secret files, live-looking secrets, destructive commands, and network calls. Nothing leaves this Mac.",
   "author": {
     "name": "Dawon Labs",
