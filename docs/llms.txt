@@ -13,9 +13,9 @@
 
 ## Read-only guarantee
 
-- Read-only by default: zero writes, zero network calls, zero telemetry. Nothing leaves the Mac.
+- `ward audit` itself is read-only during a scan with zero network calls and zero telemetry. Nothing leaves the Mac.
 - Secrets are never printed raw; every matched secret value is shown as `[masked]`.
-- Only `ward audit --since-last` writes a small local checkpoint (`~/.local/state/ward/last-audit.json`) containing timestamp, counts, and recent check dates (no file paths or secrets).
+- The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (`~/.local/state/ward/last-audit.json`) containing timestamp, counts, and recent check dates (no file paths or secrets) when running `ward audit --since-last`.
 
 ## Install
 
@@ -63,7 +63,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ### Does ward send my session logs or secrets anywhere?
 
-No. `ward audit` is strictly read-only with zero writes, zero network calls, and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as `[masked]`. Only `--since-last` writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
+No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
 
 ### Which AI coding agents and log files does ward audit?
 

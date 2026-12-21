@@ -85,7 +85,7 @@ class ReadmeSyncTests(unittest.TestCase):
 
         for expected in (
             "read-only",
-            "zero writes",
+            "~/.zshrc",
             "zero network calls",
             "zero telemetry",
             "[masked]",

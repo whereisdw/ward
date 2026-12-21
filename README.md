@@ -30,7 +30,7 @@ Read-only. Nothing left this Mac.
     ...
 ```
 
-It is **read-only**: no writes, no network, no telemetry. Secrets are always printed as `[masked]`.
+`ward audit` is **read-only** during a scan: no network, no telemetry, and secrets are always printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and `~/.local/state/ward/last-audit.json` when you run `--since-last`.
 Single Rust binary, ~2.5 MB.
 
 ## Install (Apple Silicon macOS)
@@ -56,7 +56,7 @@ ward audit --share --markdown # masked Markdown table for GitHub, Reddit, or blo
 ward audit --json            # counts only, for scripts
 ```
 
-`ward audit` is read-only by default. Only `--since-last` writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
+`ward audit` itself is read-only during a scan. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
 
 ### Share a 5-line anonymous summary
 
@@ -111,7 +111,7 @@ Nothing else is read. Patterns are in [`src/main.rs`](src/main.rs); a false posi
 
 ### Does ward send my session logs or secrets anywhere?
 
-No. `ward audit` is strictly read-only with zero writes, zero network calls, and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as `[masked]`. Only `--since-last` writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
+No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
 
 ### Which AI coding agents and log files does ward audit?
 

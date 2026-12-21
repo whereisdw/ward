@@ -434,7 +434,7 @@ class LandingPageTests(unittest.TestCase):
         # Core FAQ answer facts (privacy, supported agents, non-Apple Silicon cargo install --git)
         for expected in (
             "read-only",
-            "zero writes",
+            "~/.zshrc",
             "zero network calls",
             "zero telemetry",
             "[masked]",

@@ -70,7 +70,7 @@
         "name": "Does ward send my session logs or secrets anywhere?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. ward audit is strictly read-only with zero writes, zero network calls, and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as [masked]. Only --since-last writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to ~/.local/state/ward/last-audit.json."
+          "text": "No. ward audit itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as [masked]. The only local writes are one PATH line added to ~/.zshrc (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to ~/.local/state/ward/last-audit.json when you run --since-last."
         }
       },
       {
@@ -501,7 +501,7 @@
       <dl class="faq-list">
         <div class="faq-item">
           <dt>Does ward send my session logs or secrets anywhere?</dt>
-          <dd>No. <code>ward audit</code> is strictly read-only with zero writes, zero network calls, and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as <code>[masked]</code>. Only <code>--since-last</code> writes a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to <code>~/.local/state/ward/last-audit.json</code>.</dd>
+          <dd>No. <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</dd>
         </div>
         <div class="faq-item">
           <dt>Which AI coding agents and log files does ward audit?</dt>
