@@ -90,6 +90,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - Raycast extension AI agent audit guide: https://whereisdw.github.io/ward/raycast-ai-agent-audit/
 - Homebrew & CLI JSON/Markdown audit automation guide: https://whereisdw.github.io/ward/homebrew-cli-json-audit/
 - Local-only & read-only privacy AI agent audit guide: https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/
+- Linux & Intel Mac (Rust Cargo) AI agent audit guide: https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install &amp; Run ward on Linux &amp; Intel Mac via Rust Cargo — ward</title>
+  <meta name="description" content="Build and run ward from source on Linux and Intel Mac with cargo install --git https://github.com/whereisdw/ward: read-only local audits of Claude Code and OpenAI Codex CLI session logs with zero network calls, zero telemetry, and [masked] secrets.">
+  <link rel="canonical" href="https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/">
+  <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ward">
+  <meta property="og:title" content="Install &amp; Run ward on Linux &amp; Intel Mac via Rust Cargo — ward">
+  <meta property="og:description" content="Audit local Claude Code and Codex session logs on Linux or Intel Mac by building the MIT-licensed Rust binary via cargo install --git with zero network calls and [masked] secrets.">
+  <meta property="og:url" content="https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/">
+  <meta property="og:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ward — Linux and Intel Mac Rust Cargo guide for read-only AI coding agent audits">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Install &amp; Run ward on Linux &amp; Intel Mac via Rust Cargo — ward">
+  <meta name="twitter:description" content="Build ward from source on Linux and Intel Mac with cargo install --git to audit Claude Code and Codex logs offline.">
+  <meta name="twitter:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta name="twitter:image:alt" content="ward — Linux and Intel Mac Rust Cargo guide for read-only AI coding agent audits">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Install and Run ward on Linux and Intel Mac via Rust Cargo",
+    "description": "How to build and run the MIT-licensed ward Rust CLI from source on Linux and Intel Mac using cargo install --git https://github.com/whereisdw/ward to audit local Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) session logs.",
+    "url": "https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/",
+    "mainEntityOfPage": "https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/",
+    "image": "https://whereisdw.github.io/ward/og-card.png",
+    "inLanguage": "en",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "ward",
+      "url": "https://whereisdw.github.io/ward/"
+    },
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "ward",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Linux, macOS",
+      "url": "https://whereisdw.github.io/ward/",
+      "codeRepository": "https://github.com/whereisdw/ward"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "ward",
+        "item": "https://whereisdw.github.io/ward/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Linux & Intel Mac (Cargo) Guide",
+        "item": "https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/"
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111822;
+      --panel-2: #0d131b;
+      --border: #233042;
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+      --red: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand a {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .badge {
+      font-size: 12px;
+      color: var(--green);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.1);
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    nav {
+      display: flex;
+      gap: 16px;
+      font-size: 14px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: var(--muted);
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      color: var(--text);
+    }
+    p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    p:last-child { margin-bottom: 0; }
+    ul {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    li { margin-bottom: 8px; }
+    li:last-child { margin-bottom: 0; }
+    strong { color: var(--text); }
+    code {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    pre {
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+    }
+    .note {
+      border-left: 3px solid var(--green);
+      padding-left: 12px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    @media (max-width: 700px) {
+      .wrap { padding: 16px 16px 36px; }
+      h1 { font-size: 25px; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="brand">
+        <a href="../">ward</a>
+        <span class="badge">Read-only audit · Local-only · MIT</span>
+      </div>
+      <nav>
+        <a href="../">Overview</a>
+        <a href="../claude-code-audit/">Claude Code guide</a>
+        <a href="../codex-audit/">Codex guide</a>
+        <a href="../ai-agent-secret-leak-check/">Secret leak check</a>
+        <a href="../claude-code-plugin/">Plugin guide</a>
+        <a href="../daily-ai-agent-audit/">Daily audit</a>
+        <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a>
+        <a href="../raycast-ai-agent-audit/">Raycast guide</a>
+        <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a>
+        <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a>
+        <a href="https://github.com/whereisdw/ward">GitHub</a>
+      </nav>
+    </header>
+
+    <article>
+      <h1>Install &amp; Run ward on Linux &amp; Intel Mac via Rust Cargo</h1>
+      <p class="lead">
+        Prebuilt release binaries target Apple Silicon macOS only. On Linux, Intel Mac, or any platform with a Rust toolchain, build the MIT-licensed <code>ward</code> binary directly from source with <code>cargo install --git</code> to audit local Claude Code and OpenAI Codex CLI session logs offline with zero network calls, zero telemetry, and <code>[masked]</code> secrets.
+      </p>
+
+      <section id="cargo-install">
+        <h2>Build from source on Linux &amp; Intel Mac (Rust Cargo)</h2>
+        <p><strong>Linux, Intel Mac, or any platform with Rust</strong> (compiles the standalone ~2.5 MB binary directly from the public MIT repository; see also the <a href="https://crates.io/crates/ward-audit">crates.io package page</a>):</p>
+        <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
+        <p><strong>Apple Silicon macOS</strong> (prebuilt binary, no sudo, SHA-256 checksum verified):</p>
+        <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
+        <p>Or install via Homebrew on Apple Silicon macOS (see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>):</p>
+        <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p class="note">
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only audit guide</a> for full details.
+        </p>
+      </section>
+
+      <section id="linux-intel-commands">
+        <h2>Run local audits, daily deltas, and JSON exports</h2>
+        <p>After Cargo places <code>ward</code> in <code>~/.cargo/bin</code>, run read-only scans or wire structured counts into local shell scripts:</p>
+        <pre><code>ward audit                    # scan the last 30 days (read-only)
+ward audit --days 7           # scan the last 7 days
+ward audit --since-last       # show only new risks since your previous local checkpoint
+ward audit --share --markdown # anonymous Markdown summary (no paths or secrets)
+ward audit --json             # machine-readable JSON counts for scripts</code></pre>
+        <p>
+          You can also run daily delta checks after overnight runs (see the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>), invoke <code>/ward:audit</code> inside Claude Code via the <a href="../claude-code-plugin/">Claude Code plugin</a>, or launch audits from macOS via the <a href="../raycast-ai-agent-audit/">Raycast extension guide</a>.
+        </p>
+      </section>
+
+      <section id="what-ward-inspects">
+        <h2>Session log paths, risk categories &amp; static analysis scope</h2>
+        <p>
+          On both Linux and macOS, <code>ward</code> scans local <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code>) transcripts and reports four categories:
+        </p>
+        <ul>
+          <li><strong>Secret-file reads &amp; writes:</strong> touches to <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials, or Keychain dumps (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
+          <li><strong>Live-looking secrets sent to the model:</strong> API keys and private keys in tool input or output — every matched value is always printed as <code>[masked]</code>.</li>
+          <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> (see the <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>).</li>
+          <li><strong>Outbound network calls &amp; contacted hosts:</strong> <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count.</li>
+        </ul>
+        <p>
+          <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
+        </p>
+      </section>
+    </article>
+
+    <footer>
+      <span>MIT License · Free, open-source local audit tool</span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+    </footer>
+  </main>
+</body>
+</html>

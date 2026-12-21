@@ -16,6 +16,7 @@ COMMAND_NETWORK_GUIDE_HTML = ROOT / "docs" / "ai-agent-command-network-audit" / 
 RAYCAST_GUIDE_HTML = ROOT / "docs" / "raycast-ai-agent-audit" / "index.html"
 HOMEBREW_CLI_GUIDE_HTML = ROOT / "docs" / "homebrew-cli-json-audit" / "index.html"
 PRIVACY_READ_ONLY_GUIDE_HTML = ROOT / "docs" / "ai-agent-privacy-read-only-audit" / "index.html"
+LINUX_INTEL_CARGO_GUIDE_HTML = ROOT / "docs" / "linux-intel-mac-cargo-audit" / "index.html"
 SITEMAP_XML = ROOT / "docs" / "sitemap.xml"
 LLMS_TXT = ROOT / "docs" / "llms.txt"
 SCHEME = "https" + "://"
@@ -31,6 +32,7 @@ COMMAND_NETWORK_GUIDE_URL = f"{PAGES_URL}ai-agent-command-network-audit/"
 RAYCAST_GUIDE_URL = f"{PAGES_URL}raycast-ai-agent-audit/"
 HOMEBREW_CLI_GUIDE_URL = f"{PAGES_URL}homebrew-cli-json-audit/"
 PRIVACY_READ_ONLY_GUIDE_URL = f"{PAGES_URL}ai-agent-privacy-read-only-audit/"
+LINUX_INTEL_CARGO_GUIDE_URL = f"{PAGES_URL}linux-intel-mac-cargo-audit/"
 OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
@@ -259,6 +261,27 @@ class SeoGuideTests(unittest.TestCase):
                 msg=f"{PRIVACY_READ_ONLY_GUIDE_HTML} missing privacy/read-only detail: {expected!r}",
             )
 
+    def test_linux_intel_mac_cargo_audit_guide_meta_content_and_rules(self) -> None:
+        html = self._assert_guide_meta_and_json_ld(
+            LINUX_INTEL_CARGO_GUIDE_HTML, LINUX_INTEL_CARGO_GUIDE_URL, "Linux"
+        )
+        self._assert_guide_content_and_rules(LINUX_INTEL_CARGO_GUIDE_HTML, html)
+        for expected in (
+            CARGO_GIT_INSTALL,
+            "Intel Mac",
+            "Linux",
+            "Apple Silicon",
+            "Rust",
+            "crates.io",
+            "ward audit --json",
+            "ward audit --days 7",
+        ):
+            self.assertIn(
+                expected,
+                html,
+                msg=f"{LINUX_INTEL_CARGO_GUIDE_HTML} missing Linux/Intel Mac/Cargo detail: {expected!r}",
+            )
+
     def test_guides_cross_link_each_other(self) -> None:
         guides = {
             "claude-code-audit": CLAUDE_GUIDE_HTML.read_text(encoding="utf-8"),
@@ -270,6 +293,7 @@ class SeoGuideTests(unittest.TestCase):
             "raycast-ai-agent-audit": RAYCAST_GUIDE_HTML.read_text(encoding="utf-8"),
             "homebrew-cli-json-audit": HOMEBREW_CLI_GUIDE_HTML.read_text(encoding="utf-8"),
             "ai-agent-privacy-read-only-audit": PRIVACY_READ_ONLY_GUIDE_HTML.read_text(encoding="utf-8"),
+            "linux-intel-mac-cargo-audit": LINUX_INTEL_CARGO_GUIDE_HTML.read_text(encoding="utf-8"),
         }
         for slug, html in guides.items():
             for other in guides:
@@ -299,9 +323,10 @@ class SeoGuideTests(unittest.TestCase):
             RAYCAST_GUIDE_URL,
             HOMEBREW_CLI_GUIDE_URL,
             PRIVACY_READ_ONLY_GUIDE_URL,
+            LINUX_INTEL_CARGO_GUIDE_URL,
         ):
             self.assertIn(url, locs, msg=f"sitemap.xml missing {url}")
-        self.assertGreaterEqual(len(locs), 11, msg=f"expected >= 11 sitemap URLs, got {locs}")
+        self.assertGreaterEqual(len(locs), 12, msg=f"expected >= 12 sitemap URLs, got {locs}")
 
         llms = LLMS_TXT.read_text(encoding="utf-8")
         self.assertIn("## Links", llms)
@@ -316,6 +341,7 @@ class SeoGuideTests(unittest.TestCase):
             RAYCAST_GUIDE_URL,
             HOMEBREW_CLI_GUIDE_URL,
             PRIVACY_READ_ONLY_GUIDE_URL,
+            LINUX_INTEL_CARGO_GUIDE_URL,
         ):
             self.assertIn(url, links_section, msg=f"llms.txt ## Links missing {url}")
 
