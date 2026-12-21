@@ -86,6 +86,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - AI agent secret & .env leak check guide: https://whereisdw.github.io/ward/ai-agent-secret-leak-check/
 - Claude Code plugin guide: https://whereisdw.github.io/ward/claude-code-plugin/
 - Daily AI agent audit guide: https://whereisdw.github.io/ward/daily-ai-agent-audit/
+- AI agent destructive command & network audit guide: https://whereisdw.github.io/ward/ai-agent-command-network-audit/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit
