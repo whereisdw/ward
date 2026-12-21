@@ -261,7 +261,7 @@
           <li><strong>Anonymous share summaries:</strong> <code>ward audit --share</code> and <code>ward audit --share --markdown</code> emit only aggregate counts and the install URL — never repository names, file paths, hostnames, or secrets.</li>
         </ul>
         <p class="note">
-          <strong>Truthful local write disclosure:</strong> <code>ward audit</code> itself is read-only during a scan. The only local writes anywhere in the workflow are (1) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) during install and (2) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into <code>ward audit --since-last</code>.
+          <strong>Truthful local write disclosure:</strong> <code>ward audit</code> itself is read-only during a scan. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the curl installer, or the Homebrew/Cargo install directory), the only local writes are (1) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) during install and (2) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into <code>ward audit --since-last</code>.
         </p>
       </section>
 
