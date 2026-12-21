@@ -858,6 +858,11 @@ fn thousands(x: usize) -> String {
 }
 
 const PROGRESS_INTERVAL_MS: u64 = 250;
+const NON_TTY_PROGRESS_INTERVAL_MS: u64 = 2_000;
+
+fn progress_interval_ms(is_tty: bool) -> u64 {
+    if is_tty { PROGRESS_INTERVAL_MS } else { NON_TTY_PROGRESS_INTERVAL_MS }
+}
 
 fn should_show_progress(json: bool, share: bool, file_count: usize) -> bool {
     !json && !share && file_count > 0
@@ -946,11 +951,11 @@ impl ScanProgress {
 fn write_progress_line_to<W: Write>(w: &mut W, line: &str, is_tty: bool, is_final: bool) {
     if is_tty {
         if is_final {
-            let _ = writeln!(w, "\r{line}");
+            let _ = write!(w, "\r\x1b[2K");
         } else {
-            let _ = write!(w, "\r{line}");
-            let _ = w.flush();
+            let _ = write!(w, "\r\x1b[2K{line}");
         }
+        let _ = w.flush();
     } else {
         let _ = writeln!(w, "{line}");
     }
@@ -1150,7 +1155,7 @@ fn main() {
     let bytes: u64 = ranges.iter().map(|r| r.4 - r.3).sum();
     let show_progress = should_show_progress(json, share, files.len());
     let is_tty = std::io::stderr().is_terminal();
-    let progress = ScanProgress::new(chunk_counts, bytes, show_progress, PROGRESS_INTERVAL_MS);
+    let progress = ScanProgress::new(chunk_counts, bytes, show_progress, progress_interval_ms(is_tty));
     progress.emit_initial_with(|line, is_final| write_progress_line(line, is_tty, is_final));
     let started = std::time::Instant::now();
     let total = ranges
@@ -1767,6 +1772,61 @@ mod tests {
             } else {
                 assert!(out.is_empty(), "expected no progress output for json={json} share={share}, got: {out:?}");
             }
+        }
+    }
+
+    #[test]
+    fn scan_progress_tty_overwrite_clear_and_non_tty_cadence() {
+        assert_eq!(progress_interval_ms(true), PROGRESS_INTERVAL_MS);
+        assert_eq!(progress_interval_ms(false), NON_TTY_PROGRESS_INTERVAL_MS);
+        assert!(progress_interval_ms(false) >= 2_000);
+
+        // 1) TTY mode overwrites in place with \r\x1b[2K and clears the line completely on completion.
+        let tty_tracker = ScanProgress::new(vec![1, 1, 1], 3_000_000_000, true, progress_interval_ms(true));
+        let mut tty_buf = Vec::new();
+        tty_tracker.emit_initial_with(|line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
+        tty_tracker.record_chunk_done_with(0, 300, |line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
+        tty_tracker.record_chunk_done_with(1, 600, |line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
+        tty_tracker.record_chunk_done_with(2, 900, |line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
+        let tty_out = String::from_utf8(tty_buf).unwrap();
+        assert!(!tty_out.contains('\n'), "TTY progress must stay on one line, got: {tty_out:?}");
+        assert_eq!(
+            tty_out,
+            "\r\x1b[2KScanning 0/3 session logs (3.0 GB)…\r\x1b[2KScanning 1/3 session logs (3.0 GB)…\r\x1b[2KScanning 2/3 session logs (3.0 GB)…\r\x1b[2K"
+        );
+        assert!(tty_out.ends_with("\r\x1b[2K"), "TTY completion must clear the progress line: {tty_out:?}");
+
+        // 2) Non-TTY mode uses a coarser cadence so a 10-second scan emits <= 6 lines.
+        let total_files = 40;
+        let non_tty_tracker = ScanProgress::new(vec![1; total_files], 4_000_000_000, true, progress_interval_ms(false));
+        let mut non_tty_buf = Vec::new();
+        non_tty_tracker.emit_initial_with(|line, is_final| write_progress_line_to(&mut non_tty_buf, line, false, is_final));
+        for i in 0..total_files {
+            let elapsed_ms = ((i + 1) as u64) * 250;
+            non_tty_tracker.record_chunk_done_with(i, elapsed_ms, |line, is_final| {
+                write_progress_line_to(&mut non_tty_buf, line, false, is_final);
+            });
+        }
+        let non_tty_out = String::from_utf8(non_tty_buf).unwrap();
+        assert!(!non_tty_out.contains('\r'), "non-TTY progress must not emit CR: {non_tty_out:?}");
+        assert!(!non_tty_out.contains("\x1b[2K"), "non-TTY progress must not emit ANSI clear: {non_tty_out:?}");
+        let lines: Vec<&str> = non_tty_out.lines().collect();
+        assert!(lines.len() <= 6, "expected <= 6 non-TTY lines for 10s scan, got {}: {lines:?}", lines.len());
+        assert_eq!(lines.first(), Some(&"Scanning 0/40 session logs (4.0 GB)…"));
+        assert_eq!(lines.last(), Some(&"Scanning 40/40 session logs (4.0 GB)…"));
+        let counts: Vec<usize> = lines
+            .iter()
+            .map(|l| {
+                l.strip_prefix("Scanning ")
+                    .and_then(|s| s.split('/').next())
+                    .unwrap()
+                    .replace(',', "")
+                    .parse::<usize>()
+                    .unwrap()
+            })
+            .collect();
+        for pair in counts.windows(2) {
+            assert!(pair[0] < pair[1], "non-TTY progress counts not strictly increasing: {counts:?}");
         }
     }
 }
