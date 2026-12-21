@@ -129,7 +129,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 
 `audit` is read-only and shows what already happened. Planned future work includes a kernel sandbox around the agent,
 a secret-free environment, an allow-list for network hosts, and fast undo for file edits.
-Running overnight agent sessions on a MacBook? [Lidnight Pro](https://lidnight.app/en/buy/?from=ward) keeps it awake with the lid closed (one-time purchase).
+`ward` is free (MIT). Running overnight agent sessions on a MacBook? Our separate Mac app [Lidnight Pro](https://lidnight.app/en/buy/?from=ward) keeps it awake with the lid closed (one-time purchase).
 
 ## License
 
