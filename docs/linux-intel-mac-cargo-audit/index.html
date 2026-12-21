@@ -262,7 +262,7 @@
         <p>Or install via Homebrew on Apple Silicon macOS (see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>):</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only audit guide</a> for full details.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. Installing via Cargo writes only <code>~/.cargo/bin/ward</code> and Cargo's own build cache without touching your shell profile; only the Apple Silicon <code>curl</code> installer appends a <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed. Beyond install, the only local write is a small checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only audit guide</a> for full details.
         </p>
       </section>
 
