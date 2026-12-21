@@ -9,8 +9,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 README_MD = ROOT / "README.md"
 LANDING_HTML = ROOT / "docs" / "index.html"
 LLMS_TXT = ROOT / "docs" / "llms.txt"
+OG_CARD_PNG = ROOT / "docs" / "og-card.png"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
+CRATES_URL = f"{SCHEME}crates.io/crates/ward-audit"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
 CARGO_GIT_INSTALL = f"cargo install --git {REPO_URL}"
@@ -105,6 +107,26 @@ class ReadmeSyncTests(unittest.TestCase):
 
         for forbidden in ("cargo install ward-audit", "whereisdw/homebrew-tap", "sk-ant-", "AKIA", "ghp_"):
             self.assertNotIn(forbidden, readme, msg=f"README.md contains forbidden string: {forbidden!r}")
+
+    def test_readme_top_has_visual_preview_and_crates_io_link(self) -> None:
+        self.assertTrue(README_MD.is_file(), msg=f"missing README: {README_MD}")
+        self.assertTrue(OG_CARD_PNG.is_file(), msg=f"missing preview image: {OG_CARD_PNG}")
+
+        readme = README_MD.read_text(encoding="utf-8")
+        top = "\n".join(readme.splitlines()[:15])
+
+        self.assertRegex(
+            top,
+            r"!\[[^\]]+\]\(docs/og-card\.png\)",
+            msg="README.md top must embed docs/og-card.png visual preview",
+        )
+        self.assertIn(f"({CRATES_URL})", top, msg=f"README.md top missing crates.io link: {CRATES_URL}")
+        self.assertIn(CARGO_GIT_INSTALL, readme, msg=f"README.md missing {CARGO_GIT_INSTALL!r}")
+        self.assertNotIn(
+            "cargo install ward-audit",
+            readme,
+            msg="ward-0084: README.md must keep cargo install --git, not cargo install ward-audit",
+        )
 
 
 if __name__ == "__main__":

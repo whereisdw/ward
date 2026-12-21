@@ -2,7 +2,9 @@
 
 **See what your AI coding agents already did on your Mac.**
 
-[Landing page](https://whereisdw.github.io/ward/) · [Install](#install-apple-silicon-macos) · [Claude Code plugin](#claude-code-plugin) · [Raycast extension](https://github.com/whereisdw/raycast-ward)
+[Landing page](https://whereisdw.github.io/ward/) · [Install](#install-apple-silicon-macos) · [Claude Code plugin](#claude-code-plugin) · [Raycast extension](https://github.com/whereisdw/raycast-ward) · [crates.io](https://crates.io/crates/ward-audit)
+
+![ward — read-only local audit for Claude Code and Codex session logs on macOS](docs/og-card.png)
 
 ```sh
 curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
