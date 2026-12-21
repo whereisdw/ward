@@ -56,6 +56,7 @@ class WalkValueProgressTests(unittest.TestCase):
         *,
         sleep_before_output: float = 0.0,
         emit_progress: bool = True,
+        progress_script: str | None = None,
         browser_body: str | None = None,
         extra_env: dict[str, str] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], pathlib.Path]:
@@ -79,7 +80,10 @@ for a in sys.argv[1:]:
         browser = _make_exec(tmp / "mock-browser.py", f"#!{sys.executable}\n{browser_body}\n")
 
         sleep_cmd = f"sleep {sleep_before_output}\n" if sleep_before_output > 0 else ""
-        progress_cmd = 'echo "Scanning 1 session logs (0.0 GB)..." >&2\n' if emit_progress else ""
+        if progress_script is not None:
+            progress_cmd = progress_script
+        else:
+            progress_cmd = 'echo "Scanning 1 session logs (0.0 GB)..." >&2\n' if emit_progress else ""
         fake_ward = _make_exec(
             tmp / "fake-ward.sh",
             f"""#!/bin/sh
@@ -259,6 +263,83 @@ for a in sys.argv[1:]:
             self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
             self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"))
             self.assertIn("wait browser crashed", lines["value"])
+
+    def test_value_collapses_carriage_return_and_rejects_scanning_spam(self) -> None:
+        import importlib.machinery
+        import importlib.util
+
+        loader = importlib.machinery.SourceFileLoader("ward_walk_prog_cr", str(WALK_SCRIPT))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        # 1) Parser folds \r overwrites and \x1b[2K clears like a real terminal.
+        tty_cleared = (
+            "Checking local Claude Code and Codex session logs…\n"
+            + "".join(f"\r\x1b[2KScanning {i}/25 session logs (16.4 GB)…" for i in range(26))
+            + "\r\x1b[2K"
+        )
+        self.assertEqual(
+            mod.parse_progress_lines(tty_cleared),
+            ["Checking local Claude Code and Codex session logs…"],
+        )
+        self.assertEqual(mod.count_scanning_lines(mod.parse_progress_lines(tty_cleared)), 0)
+
+        tty_single = "".join(f"\r\x1b[2KScanning {i}/25 session logs (16.4 GB)…" for i in range(1, 26))
+        self.assertEqual(
+            mod.parse_progress_lines(tty_single),
+            ["Scanning 25/25 session logs (16.4 GB)…"],
+        )
+        self.assertEqual(mod.count_scanning_lines(mod.parse_progress_lines(tty_single)), 1)
+
+        tty_shorter = "\rScanning 100/100 session logs (16.4 GB)…\r\x1b[2KScanning 1/2…"
+        self.assertEqual(mod.parse_progress_lines(tty_shorter), ["Scanning 1/2…"])
+
+        # 2) End-to-end walk accepts 25 TTY \r\x1b[2K updates folded onto one line and cleared.
+        tty_script = (
+            'printf "Checking local Claude Code and Codex session logs...\\n" >&2\n'
+            'i=0\n'
+            'while [ "$i" -lt 25 ]; do\n'
+            '  printf "\\r\\033[2KScanning %d/25 session logs (16.4 GB)..." "$i" >&2\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+            'printf "\\r\\033[2K" >&2\n'
+        )
+        with tempfile.TemporaryDirectory(prefix="ward-test-prog-tty-") as td:
+            res, _ = self._run_walk(
+                pathlib.Path(td),
+                progress_script=tty_script,
+                extra_env={"WARD_WALK_REQUIRE_PROGRESS": "1"},
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            self.assertTrue(lines["value"].startswith("OK\tvalue\t"), msg=lines["value"])
+            self.assertIn("progress=Checking local Claude Code and Codex session logs...", lines["value"])
+            self.assertNotIn("Scanning", lines["value"])
+            self.assertNotIn("\x1b", lines["value"])
+
+        # 3) End-to-end walk rejects >10 newline-separated Scanning lines as spam (all-0010).
+        spam_script = (
+            'printf "Checking local Claude Code and Codex session logs...\\n" >&2\n'
+            'i=1\n'
+            'while [ "$i" -le 15 ]; do\n'
+            '  printf "Scanning %d/15 session logs (16.4 GB)...\\n" "$i" >&2\n'
+            '  i=$((i + 1))\n'
+            'done\n'
+        )
+        with tempfile.TemporaryDirectory(prefix="ward-test-prog-spam-") as td:
+            res, _ = self._run_walk(
+                pathlib.Path(td),
+                progress_script=spam_script,
+                extra_env={"WARD_WALK_REQUIRE_PROGRESS": "1"},
+            )
+            self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
+            lines = _extract_step_lines(res.stdout)
+            self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
+            self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"), msg=lines["value"])
+            self.assertIn("Scanning", lines["value"])
+            self.assertIn("15 > 10", lines["value"])
 
 
 class WalkInstallBudgetTests(unittest.TestCase):
