@@ -326,6 +326,11 @@
       color: var(--text);
       font-size: 12.5px;
     }
+    .scope-note {
+      grid-column: 1 / -1;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
     .faq {
       margin-top: 24px;
       padding-top: 20px;
@@ -493,6 +498,11 @@
         <strong>Raycast extension</strong><br>
         <code id="raycast-cmd">gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-raycast-btn" data-copy-target="raycast-cmd" aria-label="Copy Raycast extension install command">Copy</button><br>
         <a href="https://github.com/whereisdw/raycast-ward">github.com/whereisdw/raycast-ward</a> — run read-only audits and check daily deltas right from Raycast on macOS.
+      </div>
+      <div id="detection-scope" class="scope-note">
+        <strong>Chained shell commands &amp; static scope</strong><br>
+        Splits compound shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>) for secret-file reads/writes and destructive flags, and skips heredoc bodies.<br>
+        Static log analysis only: <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
       </div>
     </section>
 

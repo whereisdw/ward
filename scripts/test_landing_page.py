@@ -710,6 +710,38 @@ class LandingPageTests(unittest.TestCase):
         self.assertNotIn("cargo install ward-audit", all_ld_answers, msg="ward-0084: FAQPage must use cargo install --git")
         self.assertNotIn("whereisdw/homebrew-tap", all_ld_answers, msg="ward-0085: FAQPage must not reference Lidnight tap")
 
+    def test_landing_page_documents_chained_shell_parsing_and_static_scope(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        below_fold_match = re.search(r'<section\b[^>]*class="below-fold"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
+        self.assertIsNotNone(below_fold_match, msg="missing .below-fold section")
+        assert below_fold_match is not None
+        below_fold = below_fold_match.group(1)
+
+        scope_match = re.search(r'<div\b[^>]*\bid="detection-scope"[^>]*>(.*?)</div>', below_fold, flags=re.DOTALL)
+        self.assertIsNotNone(scope_match, msg="missing #detection-scope block inside .below-fold")
+        assert scope_match is not None
+        scope_html = scope_match.group(1)
+
+        for expected in (
+            "&amp;&amp;",
+            "||",
+            ";",
+            "|",
+            "bash -c",
+            "redirections",
+            "&gt;",
+            "&gt;&gt;",
+            "&lt;",
+            "Static log analysis",
+            "without executing",
+            "external scripts",
+            "eval",
+        ):
+            self.assertIn(expected, scope_html, msg=f"#detection-scope missing {expected!r}")
+        for forbidden in ("sk-ant-", "AKIA", "ghp_"):
+            self.assertNotIn(forbidden, scope_html, msg=f"#detection-scope contains forbidden string: {forbidden!r}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
