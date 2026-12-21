@@ -82,6 +82,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 
 - Landing page: https://whereisdw.github.io/ward/
 - Claude Code session log audit guide: https://whereisdw.github.io/ward/claude-code-audit/
+- OpenAI Codex CLI session log audit guide: https://whereisdw.github.io/ward/codex-audit/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit
