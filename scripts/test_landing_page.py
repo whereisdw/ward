@@ -25,6 +25,7 @@ WALK = ROOT / "scripts" / "walk"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
+CRATES_URL = f"{SCHEME}crates.io/crates/ward-audit"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
 LLMS_URL = f"{PAGES_URL}llms.txt"
 OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
@@ -334,6 +335,15 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(data.get("operatingSystem"), "macOS")
         self.assertEqual(data.get("url"), PAGES_URL)
         self.assertEqual(data.get("codeRepository"), REPO_URL)
+        self.assertEqual(data.get("releaseNotes"), f"{REPO_URL}/releases/latest")
+        software_help = data.get("softwareHelp")
+        self.assertIsInstance(software_help, dict, msg=f"missing softwareHelp object: {data}")
+        self.assertEqual(software_help.get("@type"), "CreativeWork")
+        self.assertEqual(software_help.get("url"), f"{REPO_URL}#readme")
+        same_as = data.get("sameAs")
+        self.assertIsInstance(same_as, list, msg=f"missing sameAs array: {data}")
+        for expected_entity in (REPO_URL, CRATES_URL, RAYCAST_URL):
+            self.assertIn(expected_entity, same_as, msg=f"sameAs missing {expected_entity!r}")
         self.assertEqual(data.get("image"), OG_IMAGE_URL)
         self.assertEqual(data.get("license"), f"{REPO_URL}/blob/main/LICENSE")
         features = data.get("featureList")
@@ -462,6 +472,7 @@ class LandingPageTests(unittest.TestCase):
         self.assertIsNotNone(footer_match, msg="missing footer element")
         assert footer_match is not None
         self.assertIn('href="llms.txt"', footer_match.group(1))
+        self.assertIn(f'href="{CRATES_URL}"', footer_match.group(1))
         self.assertIn('<code id="daily-cmd">ward audit --since-last</code>', html)
         self.assertRegex(
             html,
