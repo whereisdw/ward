@@ -374,6 +374,31 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    .guides {
+      margin-top: 24px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+    }
+    .guides h2 {
+      margin: 0 0 12px;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .guide-links {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px 16px;
+      font-size: 13.5px;
+    }
+    .guide-links li { min-width: 0; }
+    .guide-links a {
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     footer {
       margin-top: 24px;
       font-size: 13px;
@@ -403,8 +428,8 @@
         overflow-wrap: anywhere;
         word-break: break-word;
       }
-      .hero-grid, .below-fold, .faq-list { grid-template-columns: 1fr; }
-      .hero-grid > *, .below-fold > *, .faq-list > * { min-width: 0; }
+      .hero-grid, .below-fold, .faq-list, .guide-links { grid-template-columns: 1fr; }
+      .hero-grid > *, .below-fold > *, .faq-list > *, .guide-links > * { min-width: 0; }
       .terminal pre {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
@@ -522,6 +547,22 @@
           <dd>Prebuilt binaries are provided for Apple Silicon macOS via <code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (checksum verified, no sudo) or <code>brew install whereisdw/ward/ward</code>. On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</dd>
         </div>
       </dl>
+    </section>
+
+    <section id="guides" class="guides" aria-labelledby="guides-heading">
+      <h2 id="guides-heading">Guides</h2>
+      <ul class="guide-links">
+        <li><a href="claude-code-audit/">Claude Code session log audit guide</a></li>
+        <li><a href="codex-audit/">OpenAI Codex CLI session log audit guide</a></li>
+        <li><a href="ai-agent-secret-leak-check/">AI agent secret &amp; .env leak check guide</a></li>
+        <li><a href="claude-code-plugin/">Claude Code plugin guide</a></li>
+        <li><a href="daily-ai-agent-audit/">Daily AI agent audit guide</a></li>
+        <li><a href="ai-agent-command-network-audit/">AI agent destructive command &amp; network audit guide</a></li>
+        <li><a href="raycast-ai-agent-audit/">Raycast extension AI agent audit guide</a></li>
+        <li><a href="homebrew-cli-json-audit/">Homebrew &amp; CLI JSON/Markdown audit automation guide</a></li>
+        <li><a href="ai-agent-privacy-read-only-audit/">Local-only &amp; read-only privacy AI agent audit guide</a></li>
+        <li><a href="linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Rust Cargo) AI agent audit guide</a></li>
+      </ul>
     </section>
 
     <footer>

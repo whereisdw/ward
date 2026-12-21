@@ -10,6 +10,18 @@ REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
 LIDNIGHT_BUY_URL = f"{SCHEME}lidnight.app/en/buy/?from=ward"
+GUIDE_SLUGS = (
+    "claude-code-audit",
+    "codex-audit",
+    "ai-agent-secret-leak-check",
+    "claude-code-plugin",
+    "daily-ai-agent-audit",
+    "ai-agent-command-network-audit",
+    "raycast-ai-agent-audit",
+    "homebrew-cli-json-audit",
+    "ai-agent-privacy-read-only-audit",
+    "linux-intel-mac-cargo-audit",
+)
 
 
 class ReadmeLinksTests(unittest.TestCase):
@@ -39,6 +51,18 @@ class ReadmeLinksTests(unittest.TestCase):
         self.assertNotIn("Mention the `ward Pro` bundle", l2_doc)
         self.assertIn("Do not pitch unreleased/upcoming `ward Pro`", l2_doc)
         self.assertIn("separate from free `ward`", l2_doc)
+
+    def test_readme_links_to_all_seo_guides(self) -> None:
+        self.assertTrue(README_MD.is_file(), msg=f"missing README: {README_MD}")
+        text = README_MD.read_text(encoding="utf-8")
+        self.assertIn("## Guides", text, msg="README.md missing ## Guides section")
+        guides_section = text.split("## Guides", 1)[1].split("## ", 1)[0]
+        self.assertEqual(len(GUIDE_SLUGS), 10)
+        for slug in GUIDE_SLUGS:
+            guide_file = ROOT / "docs" / slug / "index.html"
+            self.assertTrue(guide_file.is_file(), msg=f"missing guide page: {guide_file}")
+            url = f"{PAGES_URL}{slug}/"
+            self.assertIn(url, guides_section, msg=f"README.md ## Guides missing {url}")
 
 
 if __name__ == "__main__":

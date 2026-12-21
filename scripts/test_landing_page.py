@@ -31,6 +31,18 @@ LLMS_URL = f"{PAGES_URL}llms.txt"
 OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
+GUIDE_SLUGS = (
+    "claude-code-audit",
+    "codex-audit",
+    "ai-agent-secret-leak-check",
+    "claude-code-plugin",
+    "daily-ai-agent-audit",
+    "ai-agent-command-network-audit",
+    "raycast-ai-agent-audit",
+    "homebrew-cli-json-audit",
+    "ai-agent-privacy-read-only-audit",
+    "linux-intel-mac-cargo-audit",
+)
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
@@ -742,6 +754,32 @@ class LandingPageTests(unittest.TestCase):
         for forbidden in ("sk-ant-", "AKIA", "ghp_"):
             self.assertNotIn(forbidden, scope_html, msg=f"#detection-scope contains forbidden string: {forbidden!r}")
 
+
+    def test_landing_page_links_to_all_seo_guides(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+
+        faq_match = re.search(r'<section\b[^>]*\bid="faq"[^>]*>.*?</section>', html, flags=re.DOTALL)
+        guides_match = re.search(r'<section\b[^>]*\bid="guides"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
+        footer_match = re.search(r"<footer>", html)
+        self.assertIsNotNone(faq_match, msg="missing #faq section")
+        self.assertIsNotNone(guides_match, msg="missing #guides section")
+        self.assertIsNotNone(footer_match, msg="missing footer element")
+        assert faq_match is not None and guides_match is not None and footer_match is not None
+
+        self.assertLess(faq_match.end(), guides_match.start(), msg="#guides must appear below #faq")
+        self.assertLess(guides_match.end(), footer_match.start(), msg="#guides must appear before <footer>")
+
+        guides_html = guides_match.group(1)
+        self.assertEqual(len(GUIDE_SLUGS), 10)
+        for slug in GUIDE_SLUGS:
+            guide_file = ROOT / "docs" / slug / "index.html"
+            self.assertTrue(guide_file.is_file(), msg=f"missing guide page: {guide_file}")
+            self.assertIn(
+                f'href="{slug}/"',
+                guides_html,
+                msg=f"docs/index.html #guides missing relative link to {slug}/",
+            )
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

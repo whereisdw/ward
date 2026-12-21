@@ -125,6 +125,19 @@ No. `ward audit` itself is read-only during a scan with zero network calls and z
 
 Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (checksum verified, no sudo) or `brew install whereisdw/ward/ward`. On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git https://github.com/whereisdw/ward`.
 
+## Guides
+
+- [Claude Code session log audit guide](https://whereisdw.github.io/ward/claude-code-audit/)
+- [OpenAI Codex CLI session log audit guide](https://whereisdw.github.io/ward/codex-audit/)
+- [AI agent secret & .env leak check guide](https://whereisdw.github.io/ward/ai-agent-secret-leak-check/)
+- [Claude Code plugin guide](https://whereisdw.github.io/ward/claude-code-plugin/)
+- [Daily AI agent audit guide](https://whereisdw.github.io/ward/daily-ai-agent-audit/)
+- [AI agent destructive command & network audit guide](https://whereisdw.github.io/ward/ai-agent-command-network-audit/)
+- [Raycast extension AI agent audit guide](https://whereisdw.github.io/ward/raycast-ai-agent-audit/)
+- [Homebrew & CLI JSON/Markdown audit automation guide](https://whereisdw.github.io/ward/homebrew-cli-json-audit/)
+- [Local-only & read-only privacy AI agent audit guide](https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/)
+- [Linux & Intel Mac (Rust Cargo) AI agent audit guide](https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/)
+
 ## What's next (planned)
 
 `audit` is read-only and shows what already happened. Planned future work includes a kernel sandbox around the agent,
