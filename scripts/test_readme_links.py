@@ -25,6 +25,21 @@ class ReadmeLinksTests(unittest.TestCase):
         self.assertIn(RAYCAST_URL, text)
         self.assertIn(LIDNIGHT_BUY_URL, text)
 
+    def test_no_unreleased_ward_pro_claim_and_separate_app_clarity(self) -> None:
+        main_rs = (ROOT / "src" / "main.rs").read_text(encoding="utf-8")
+        readme = README_MD.read_text(encoding="utf-8")
+        l2_doc = (ROOT / "docs" / "links" / "L2.md").read_text(encoding="utf-8")
+
+        for label, content in (("src/main.rs", main_rs), ("README.md", readme)):
+            self.assertIn(LIDNIGHT_BUY_URL, content, msg=f"{label} missing Lidnight buy URL")
+            self.assertNotIn("ward pro", content.lower(), msg=f"ward-0088: {label} must not promise unreleased ward Pro")
+            self.assertIn("free (MIT)", content, msg=f"{label} must state ward is free (MIT)")
+            self.assertIn("separate Mac app", content, msg=f"{label} must clarify Lidnight Pro is a separate Mac app")
+
+        self.assertNotIn("Mention the `ward Pro` bundle", l2_doc)
+        self.assertIn("Do not pitch unreleased/upcoming `ward Pro`", l2_doc)
+        self.assertIn("separate from free `ward`", l2_doc)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
