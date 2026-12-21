@@ -86,6 +86,11 @@ class SeoGuideTests(unittest.TestCase):
             r'<link[^>]+rel=["\']stylesheet["\'][^>]+href=["\']https?://',
             msg="external stylesheet not allowed",
         )
+        self.assertRegex(
+            html,
+            r"nav\s*\{[^}]*flex-wrap:\s*wrap;",
+            msg=f"{path} nav CSS missing flex-wrap: wrap;",
+        )
 
         self.assertIn(f'<link rel="canonical" href="{url}">', html)
         self.assertIn(f'<meta property="og:url" content="{url}">', html)
