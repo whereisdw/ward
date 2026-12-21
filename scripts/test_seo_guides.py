@@ -14,6 +14,7 @@ PLUGIN_GUIDE_HTML = ROOT / "docs" / "claude-code-plugin" / "index.html"
 DAILY_GUIDE_HTML = ROOT / "docs" / "daily-ai-agent-audit" / "index.html"
 COMMAND_NETWORK_GUIDE_HTML = ROOT / "docs" / "ai-agent-command-network-audit" / "index.html"
 RAYCAST_GUIDE_HTML = ROOT / "docs" / "raycast-ai-agent-audit" / "index.html"
+HOMEBREW_CLI_GUIDE_HTML = ROOT / "docs" / "homebrew-cli-json-audit" / "index.html"
 SITEMAP_XML = ROOT / "docs" / "sitemap.xml"
 LLMS_TXT = ROOT / "docs" / "llms.txt"
 SCHEME = "https" + "://"
@@ -27,6 +28,7 @@ PLUGIN_GUIDE_URL = f"{PAGES_URL}claude-code-plugin/"
 DAILY_GUIDE_URL = f"{PAGES_URL}daily-ai-agent-audit/"
 COMMAND_NETWORK_GUIDE_URL = f"{PAGES_URL}ai-agent-command-network-audit/"
 RAYCAST_GUIDE_URL = f"{PAGES_URL}raycast-ai-agent-audit/"
+HOMEBREW_CLI_GUIDE_URL = f"{PAGES_URL}homebrew-cli-json-audit/"
 OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
@@ -213,6 +215,27 @@ class SeoGuideTests(unittest.TestCase):
                 msg=f"{RAYCAST_GUIDE_HTML} missing Raycast detail: {expected!r}",
             )
 
+    def test_homebrew_cli_json_audit_guide_meta_content_and_rules(self) -> None:
+        html = self._assert_guide_meta_and_json_ld(
+            HOMEBREW_CLI_GUIDE_HTML, HOMEBREW_CLI_GUIDE_URL, "Homebrew"
+        )
+        self._assert_guide_content_and_rules(HOMEBREW_CLI_GUIDE_HTML, html)
+        for expected in (
+            BREW_INSTALL,
+            "ward audit --json",
+            "ward audit --share --markdown",
+            "ward audit --days 7",
+            "ward audit --since-last",
+            "Apple Silicon",
+            "Intel Mac",
+            "Linux",
+        ):
+            self.assertIn(
+                expected,
+                html,
+                msg=f"{HOMEBREW_CLI_GUIDE_HTML} missing Homebrew/CLI JSON detail: {expected!r}",
+            )
+
     def test_guides_cross_link_each_other(self) -> None:
         guides = {
             "claude-code-audit": CLAUDE_GUIDE_HTML.read_text(encoding="utf-8"),
@@ -222,6 +245,7 @@ class SeoGuideTests(unittest.TestCase):
             "daily-ai-agent-audit": DAILY_GUIDE_HTML.read_text(encoding="utf-8"),
             "ai-agent-command-network-audit": COMMAND_NETWORK_GUIDE_HTML.read_text(encoding="utf-8"),
             "raycast-ai-agent-audit": RAYCAST_GUIDE_HTML.read_text(encoding="utf-8"),
+            "homebrew-cli-json-audit": HOMEBREW_CLI_GUIDE_HTML.read_text(encoding="utf-8"),
         }
         for slug, html in guides.items():
             for other in guides:
@@ -249,9 +273,10 @@ class SeoGuideTests(unittest.TestCase):
             DAILY_GUIDE_URL,
             COMMAND_NETWORK_GUIDE_URL,
             RAYCAST_GUIDE_URL,
+            HOMEBREW_CLI_GUIDE_URL,
         ):
             self.assertIn(url, locs, msg=f"sitemap.xml missing {url}")
-        self.assertGreaterEqual(len(locs), 9, msg=f"expected >= 9 sitemap URLs, got {locs}")
+        self.assertGreaterEqual(len(locs), 10, msg=f"expected >= 10 sitemap URLs, got {locs}")
 
         llms = LLMS_TXT.read_text(encoding="utf-8")
         self.assertIn("## Links", llms)
@@ -264,6 +289,7 @@ class SeoGuideTests(unittest.TestCase):
             DAILY_GUIDE_URL,
             COMMAND_NETWORK_GUIDE_URL,
             RAYCAST_GUIDE_URL,
+            HOMEBREW_CLI_GUIDE_URL,
         ):
             self.assertIn(url, links_section, msg=f"llms.txt ## Links missing {url}")
 
