@@ -1270,21 +1270,94 @@ fn format_share_markdown(days: u64, since_last: bool, sessions: usize, actions: 
     )
 }
 
+const USAGE: &str = "Usage: ward audit [--days N] [--since-last] [--share [--markdown]] [--json]";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AuditOpts {
+    days: u64,
+    json: bool,
+    share: bool,
+    markdown: bool,
+    since_last: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Command {
+    Version,
+    Help,
+    Audit(AuditOpts),
+}
+
+fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
+    let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+    let pre_comment = match args.iter().position(|&a| a == "#") {
+        Some(pos) => &args[..pos],
+        None => &args[..],
+    };
+    if pre_comment.iter().any(|&a| a == "--version" || a == "-V") {
+        return Ok(Command::Version);
+    }
+    if pre_comment.iter().any(|&a| a == "--help" || a == "-h")
+        || args.first().is_some_and(|&a| a != "audit" && !a.starts_with('-'))
+    {
+        return Ok(Command::Help);
+    }
+    let mut opts = AuditOpts { days: 30, json: false, share: false, markdown: false, since_last: false };
+    let mut seen_audit = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        match arg {
+            "#" => break,
+            "audit" if !seen_audit => seen_audit = true,
+            "--json" => opts.json = true,
+            "--share" => opts.share = true,
+            "--markdown" => opts.markdown = true,
+            "--since-last" => opts.since_last = true,
+            _ if arg == "--days" || arg.starts_with("--days=") => {
+                let val = if let Some(v) = arg.strip_prefix("--days=") {
+                    if v.is_empty() {
+                        return Err(format!("ward: missing value for --days. {USAGE}"));
+                    }
+                    v
+                } else {
+                    i += 1;
+                    let Some(&v) = args.get(i) else {
+                        return Err(format!("ward: missing value for --days. {USAGE}"));
+                    };
+                    v
+                };
+                opts.days = Some(val)
+                    .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| format!("ward: invalid value '{}' for --days. {USAGE}", val.escape_debug()))?;
+            }
+            _ if arg.starts_with('-') => return Err(format!("ward: unknown option '{}'. {USAGE}", arg.escape_debug())),
+            _ => return Err(format!("ward: unexpected argument '{}'. {USAGE}", arg.escape_debug())),
+        }
+        i += 1;
+    }
+    Ok(Command::Audit(opts))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("ward {VERSION}");
-        return;
-    }
-    if args.iter().any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a != "audit" && !a.starts_with('-')) {
-        println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\nUsage: ward audit [--days N] [--since-last] [--share [--markdown]] [--json]\n\nRead-only by default. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets); add --markdown for a Markdown table.\n{REPO}");
-        return;
-    }
-    let days: u64 = args.iter().position(|a| a == "--days").and_then(|i| args.get(i + 1)).and_then(|d| d.parse().ok()).unwrap_or(30);
-    let json = args.iter().any(|a| a == "--json");
-    let share = args.iter().any(|a| a == "--share");
-    let markdown = args.iter().any(|a| a == "--markdown");
-    let since_last = args.iter().any(|a| a == "--since-last");
+    let AuditOpts { days, json, share, markdown, since_last } = match parse_args(&args) {
+        Ok(Command::Version) => {
+            println!("ward {VERSION}");
+            return;
+        }
+        Ok(Command::Help) => {
+            println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\n{USAGE}\n\nRead-only by default. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets); add --markdown for a Markdown table.\n{REPO}");
+            return;
+        }
+        Ok(Command::Audit(opts)) => opts,
+        Err(msg) => {
+            eprintln!("{msg}");
+            std::process::exit(2);
+        }
+    };
     let now = SystemTime::now();
     let now_secs = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let now_iso = format_utc_iso(now_secs);
@@ -1292,7 +1365,7 @@ fn main() {
     let prev = spath.as_deref().and_then(load_state);
     let since = match &prev {
         Some(p) => UNIX_EPOCH + Duration::from_secs(p.ts),
-        None => now.checked_sub(Duration::from_secs(days * 86_400)).unwrap_or(UNIX_EPOCH),
+        None => now.checked_sub(Duration::from_secs(days.saturating_mul(86_400))).unwrap_or(UNIX_EPOCH),
     };
     let since_iso = prev.as_ref().map(|p| p.iso.as_str());
     if !json && !share {
@@ -2054,6 +2127,104 @@ mod tests {
             .collect();
         for pair in counts.windows(2) {
             assert!(pair[0] < pair[1], "non-TTY progress counts not strictly increasing: {counts:?}");
+        }
+    }
+
+    #[test]
+    fn parse_args_valid_cases() {
+        let default = AuditOpts { days: 30, json: false, share: false, markdown: false, since_last: false };
+        assert_eq!(parse_args::<&str>(&[]), Ok(Command::Audit(default)));
+        assert_eq!(parse_args(&["audit"]), Ok(Command::Audit(default)));
+        assert_eq!(parse_args(&["--days", "7"]), Ok(Command::Audit(AuditOpts { days: 7, ..default })));
+        assert_eq!(parse_args(&["audit", "--days", "7"]), Ok(Command::Audit(AuditOpts { days: 7, ..default })));
+        assert_eq!(parse_args(&["audit", "--days=7"]), Ok(Command::Audit(AuditOpts { days: 7, ..default })));
+        assert_eq!(
+            parse_args(&["audit", "--json", "--since-last", "--days", "14"]),
+            Ok(Command::Audit(AuditOpts { days: 14, json: true, since_last: true, ..default }))
+        );
+        assert_eq!(
+            parse_args(&["--markdown", "--share", "--days", "365", "--since-last"]),
+            Ok(Command::Audit(AuditOpts { days: 365, share: true, markdown: true, since_last: true, json: false }))
+        );
+        assert_eq!(
+            parse_args(&["audit", "--days", "30", "--days", "7", "--since-last", "--since-last"]),
+            Ok(Command::Audit(AuditOpts { days: 7, since_last: true, ..default }))
+        );
+        assert_eq!(parse_args(&["--days", "7", "audit"]), Ok(Command::Audit(AuditOpts { days: 7, ..default })));
+        assert_eq!(parse_args(&["--json", "audit"]), Ok(Command::Audit(AuditOpts { json: true, ..default })));
+        assert_eq!(
+            parse_args(&["--json", "audit", "--days", "7"]),
+            Ok(Command::Audit(AuditOpts { days: 7, json: true, ..default }))
+        );
+        assert_eq!(
+            parse_args(&["audit", "--days", "7", "#", "shorter", "window"]),
+            Ok(Command::Audit(AuditOpts { days: 7, ..default }))
+        );
+        assert_eq!(
+            parse_args(&["audit", "--share", "--markdown", "#", "masked", "Markdown", "table", "for", "GitHub,", "Reddit,", "or", "blogs"]),
+            Ok(Command::Audit(AuditOpts { share: true, markdown: true, ..default }))
+        );
+        assert_eq!(
+            parse_args(&["audit", "--json", "#", "counts", "only,", "for", "scripts"]),
+            Ok(Command::Audit(AuditOpts { json: true, ..default }))
+        );
+        assert_eq!(
+            parse_args(&["audit", "--since-last", "#", "only", "new", "risks", "see", "--help"]),
+            Ok(Command::Audit(AuditOpts { since_last: true, ..default }))
+        );
+        assert_eq!(
+            parse_args(&["--days", "7", "audit", "#", "shorter", "window"]),
+            Ok(Command::Audit(AuditOpts { days: 7, ..default }))
+        );
+
+        for v in [&["--version"][..], &["-V"][..], &["audit", "--version"][..], &["audit", "-V"][..]] {
+            assert_eq!(parse_args(v), Ok(Command::Version), "expected Version for {v:?}");
+        }
+        for h in [
+            &["--help"][..],
+            &["-h"][..],
+            &["audit", "--help"][..],
+            &["audit", "-h"][..],
+            &["not-a-command"][..],
+        ] {
+            assert_eq!(parse_args(h), Ok(Command::Help), "expected Help for {h:?}");
+        }
+    }
+
+    #[test]
+    fn parse_args_rejects_bad_options_and_values() {
+        for (argv, needles) in [
+            (&["audit", "--days", "abc"][..], &["--days", "abc"][..]),
+            (&["audit", "--days"][..], &["--days"][..]),
+            (&["audit", "--jsn"][..], &["--jsn"][..]),
+            (&["--jsn"][..], &["--jsn"][..]),
+            (&["audit", "--days", "0"][..], &["--days", "0"][..]),
+            (&["audit", "--days", "-5"][..], &["--days", "-5"][..]),
+            (&["audit", "--days", "+5"][..], &["--days", "+5"][..]),
+            (&["audit", "--days", "--json"][..], &["--days", "--json"][..]),
+            (&["audit", "--days=abc"][..], &["--days", "abc"][..]),
+            (&["audit", "--days=0"][..], &["--days", "0"][..]),
+            (&["audit", "--days="][..], &["--days"][..]),
+            (&["audit", "-x"][..], &["-x"][..]),
+            (&["audit", "extra"][..], &["extra"][..]),
+            (&["audit", "audit"][..], &["audit"][..]),
+            (&["--days", "7", "audit", "audit"][..], &["audit"][..]),
+            (&["audit", "--days", "7", "audit"][..], &["audit"][..]),
+            (&["--days", "audit"][..], &["--days", "audit"][..]),
+            (&["--days", "7", "extra"][..], &["extra"][..]),
+            (&["audit", "--days", "#"][..], &["--days", "#"][..]),
+            (&["audit", "--days", "#", "shorter"][..], &["--days", "#"][..]),
+            (&["audit", "--days=#"][..], &["--days", "#"][..]),
+            (&["audit", "--a\nb"][..], &["--a\\nb"][..]),
+            (&["audit", "--days", "7\n8"][..], &["--days", "7\\n8"][..]),
+            (&["audit", "extra\nword"][..], &["extra\\nword"][..]),
+        ] {
+            let err = parse_args(argv).expect_err(&format!("expected error for {argv:?}"));
+            assert!(!err.contains('\n') && !err.contains('\r'), "error must be one line for {argv:?}, got: {err:?}");
+            assert!(err.contains(USAGE), "error missing usage line for {argv:?}, got: {err:?}");
+            for needle in needles {
+                assert!(err.contains(needle), "error missing {needle:?} for {argv:?}, got: {err:?}");
+            }
         }
     }
 }
