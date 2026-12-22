@@ -10,16 +10,7 @@ Counts four risk categories from your local session history:
 
 ## Prerequisites
 
-Install the `ward` CLI if it is not already on your `PATH`:
-
-- **Apple Silicon macOS (Homebrew):**
-  ```sh
-  brew install whereisdw/ward/ward
-  ```
-- **Intel Mac, Linux, or any platform with Rust (prebuilt binaries target Apple Silicon macOS only):**
-  ```sh
-  cargo install --git https://github.com/whereisdw/ward
-  ```
+Install the `ward` CLI beforehand if it is not already on your `PATH`. See the [installation instructions](https://github.com/whereisdw/ward#install) for Apple Silicon macOS (Homebrew or prebuilt binary) and Intel Mac / Linux (build from source with Cargo).
 
 ## Usage
 
@@ -32,6 +23,8 @@ Ask Claude to audit your AI coding agent session logs, or run the `ward-audit` s
 - Machine-readable JSON counts: `ward audit --json`
 
 ## Privacy & local write disclosure
+
+Full details: [Privacy](https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/).
 
 - **Local read-only scan:** `ward audit` only reads local session JSONL logs. It never modifies logs, repositories, or agent settings, never executes commands from the logs, and makes zero network calls or telemetry requests.
 - **Masked secrets:** Matched API keys and private keys are always rendered as `[masked]`.

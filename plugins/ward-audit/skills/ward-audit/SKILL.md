@@ -21,16 +21,7 @@ Audit local AI coding agent session logs (`~/.claude/projects/**/*.jsonl` for Cl
 
 ## Step 1: Check if `ward` is installed
 
-Run `command -v ward`. If `ward` is not installed, install it for the user's platform before running the audit:
-
-- **Apple Silicon macOS (Homebrew):**
-  ```sh
-  brew install whereisdw/ward/ward
-  ```
-- **Intel Mac, Linux, or any platform with Rust (prebuilt releases target Apple Silicon macOS only):**
-  ```sh
-  cargo install --git https://github.com/whereisdw/ward
-  ```
+Run `command -v ward`. If `ward` is not installed yet, do not download or install binaries automatically — point the user to the [ward installation instructions](https://github.com/whereisdw/ward#install) (Homebrew for Apple Silicon macOS, or building from source with Cargo on Intel Mac / Linux) and ask them to re-run once `ward` is on their `PATH`.
 
 ## Step 2: Run the requested read-only audit
 
