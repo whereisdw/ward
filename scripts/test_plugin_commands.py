@@ -35,8 +35,12 @@ class PluginCommandsTests(unittest.TestCase):
         self.assertTrue(manifest_path.is_file(), msg=f"missing manifest: {manifest_path}")
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(data.get("name"), "ward")
+        self.assertEqual(data.get("displayName"), "ward")
         self.assertTrue(data.get("version"))
         self.assertTrue(data.get("description"))
+        prompts = data.get("suggestedPrompts")
+        self.assertIsInstance(prompts, list)
+        self.assertTrue(1 <= len(prompts) <= 3)
         logo = data.get("logo")
         self.assertTrue(logo and (ROOT / logo).is_file(), msg=f"missing logo asset: {logo}")
 

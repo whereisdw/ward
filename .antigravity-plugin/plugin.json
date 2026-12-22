@@ -1,7 +1,8 @@
 {
   "name": "ward",
+  "displayName": "ward",
   "version": "0.1.65",
-  "description": "Read-only local audit of Claude Code and Codex session logs: secret files, [masked] secrets, destructive commands, and network calls. The scan runs locally with zero telemetry; when invoked via an AI assistant, its printed summary enters that conversation.",
+  "description": "Read-only local audit of Claude Code and Codex session logs for secret files, [masked] secrets, destructive commands, and network calls.",
   "logo": "docs/favicon.svg",
   "author": {
     "name": "Dawon Labs",
@@ -19,5 +20,10 @@
     "macos",
     "cli",
     "rust"
+  ],
+  "suggestedPrompts": [
+    "Run a read-only ward audit on my last 7 days of Claude Code and Codex session logs",
+    "Check what changed in my agent session logs since my last ward audit",
+    "Generate a masked markdown summary of my recent ward audit"
   ]
 }
