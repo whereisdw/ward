@@ -1,4 +1,5 @@
 ---
+name: share
 description: Generate an anonymous ward audit summary ready to share (5-line plain text or --markdown table, no paths or secrets)
 argument-hint: "[--markdown] [--days N] [--since-last]"
 ---

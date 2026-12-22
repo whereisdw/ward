@@ -1,4 +1,5 @@
 ---
+name: daily
 description: Run a daily --since-last ward check for new agent risks since your previous check
 argument-hint: "[--json] [--share] [--markdown]"
 ---

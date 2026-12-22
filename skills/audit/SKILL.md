@@ -1,4 +1,5 @@
 ---
+name: audit
 description: Run a read-only ward audit on local Claude Code and Codex session logs
 argument-hint: "[--days N] [--since-last] [--share] [--markdown] [--json]"
 ---
