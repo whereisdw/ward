@@ -11,7 +11,7 @@
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="ward">
   <meta property="og:title" content="Session Log Audit vs. Static Config &amp; Hooks for AI Coding Agents — ward">
-  <meta property="og:description" content="Static config linters and hooks define intended rules; ward audits recorded Claude Code and Codex JSONL session logs to verify what actually executed — read-only, zero network calls, [masked] secrets.">
+  <meta property="og:description" content="Static config linters and hooks define intended rules; ward audits recorded Claude Code and Codex JSONL session logs to show what agents attempted (including blocked or rejected calls) — read-only, zero network calls, [masked] secrets.">
   <meta property="og:url" content="https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/">
   <meta property="og:image" content="https://whereisdw.github.io/ward/og-card.png">
   <meta property="og:image:type" content="image/png">
@@ -78,7 +78,7 @@
         "name": "Does ward inspect Claude Code hooks, .claude/settings.json, or CLAUDE.md config files?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. ward does not inspect static configuration files, .claude/settings.json, CLAUDE.md instructions, or PreToolUse/PostToolUse hooks, and it does not block commands at runtime. It performs static, read-only analysis of recorded Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) session logs to show what agents actually executed."
+          "text": "No. ward does not inspect static configuration files, .claude/settings.json, CLAUDE.md instructions, or PreToolUse/PostToolUse hooks, and it does not block commands at runtime. It performs static, read-only analysis of recorded Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) session logs to show what agents attempted in recorded tool calls (including calls that may have been blocked or rejected)."
         }
       },
       {
@@ -86,7 +86,7 @@
         "name": "Why audit recorded session logs if I already use hooks or static config checks?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Static config checks and hooks define intended rules before a run, but rules can be misconfigured, bypassed by compound shell commands (&&, ||, ;, |) or bash -c subshells, or absent in other agents such as Codex. Session log auditing verifies what actually happened across real sessions — secret-file hits (~/.ssh, .env), [masked] keys sent to the model, destructive commands, and outbound network calls."
+          "text": "Static config checks and hooks define intended rules before a run, but rules can be misconfigured, bypassed by compound shell commands (&&, ||, ;, |) or bash -c subshells, or absent in other agents such as Codex. Session log auditing shows what agents attempted across real sessions (including blocked or rejected tool calls) — secret-file hits (~/.ssh, .env), [masked] keys sent to the model, destructive commands, and outbound network calls."
         }
       },
       {
@@ -319,7 +319,7 @@
     <article>
       <h1>Session Log Audit vs. Static Config &amp; Hooks for AI Coding Agents</h1>
       <p class="lead">
-        Developers securing <a href="../claude-code-audit/">Claude Code</a> and <a href="../codex-audit/">OpenAI Codex CLI</a> often ask whether they should audit static configuration and hooks or audit recorded session logs. The short answer: they solve different layers of the problem. Static config checks and hooks govern <em>intended rules</em>, while <code>ward audit</code> inspects recorded session logs to verify <em>what actually executed</em>.
+        Developers securing <a href="../claude-code-audit/">Claude Code</a> and <a href="../codex-audit/">OpenAI Codex CLI</a> often ask whether they should audit static configuration and hooks or audit recorded session logs. The short answer: they solve different layers of the problem. Static config checks and hooks govern <em>intended rules</em>, while <code>ward audit</code> inspects recorded session logs to show <em>what agents attempted</em> (including calls that may have been blocked or rejected).
       </p>
 
       <section id="comparison">
@@ -407,9 +407,9 @@ ward audit --share --markdown | pbcopy</code></pre>
         <h2 id="faq-heading">Frequently asked questions</h2>
         <dl class="faq-list">
           <dt>Does ward inspect Claude Code hooks, .claude/settings.json, or CLAUDE.md config files?</dt>
-          <dd>No. <code>ward</code> does not inspect static configuration files, <code>.claude/settings.json</code>, <code>CLAUDE.md</code> instructions, or <code>PreToolUse</code>/<code>PostToolUse</code> hooks, and it does not block commands at runtime. It performs static, read-only analysis of recorded Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) session logs to show what agents actually executed.</dd>
+          <dd>No. <code>ward</code> does not inspect static configuration files, <code>.claude/settings.json</code>, <code>CLAUDE.md</code> instructions, or <code>PreToolUse</code>/<code>PostToolUse</code> hooks, and it does not block commands at runtime. It performs static, read-only analysis of recorded Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) session logs to show what agents attempted in recorded tool calls (including calls that may have been blocked or rejected).</dd>
           <dt>Why audit recorded session logs if I already use hooks or static config checks?</dt>
-          <dd>Static config checks and hooks define intended rules before a run, but rules can be misconfigured, bypassed by compound shell commands (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>) or <code>bash -c</code> subshells, or absent in other agents such as Codex. Session log auditing verifies what actually happened across real sessions — secret-file hits (<code>~/.ssh</code>, <code>.env</code>), <code>[masked]</code> keys sent to the model, destructive commands, and outbound network calls.</dd>
+          <dd>Static config checks and hooks define intended rules before a run, but rules can be misconfigured, bypassed by compound shell commands (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>) or <code>bash -c</code> subshells, or absent in other agents such as Codex. Session log auditing shows what agents attempted across real sessions (including blocked or rejected tool calls) — secret-file hits (<code>~/.ssh</code>, <code>.env</code>), <code>[masked]</code> keys sent to the model, destructive commands, and outbound network calls.</dd>
           <dt>Is ward audit read-only, and what local writes happen during install or --since-last?</dt>
           <dd><code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.</dd>
         </dl>
