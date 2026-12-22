@@ -6,7 +6,7 @@ Counts four risk categories from your local session history:
 - Secret-file reads (`~/.ssh`, `.env`, cloud credentials, keychain)
 - Live-looking secrets sent to the model (always printed as `[masked]`)
 - Destructive commands (`rm -rf`, `git reset --hard`, force push, `DROP TABLE`)
-- Outbound network calls (`curl`, `ssh`, `git push`, publish, web fetch) with distinct host count
+- Outbound network calls (HTTP clients, remote SSH, git pushes, package publishes, and web fetches) with distinct host count
 
 ## Prerequisites
 

@@ -16,12 +16,12 @@ Audit local AI coding agent session logs (`~/.claude/projects/**/*.jsonl` for Cl
 
 - **Local read-only scan:** `ward audit` only reads local session JSONL logs. It never modifies logs, repositories, or agent settings, and never executes commands recorded in the logs.
 - **Nothing leaves your machine during `ward audit`:** `ward` makes zero network calls and sends zero telemetry. Matched API keys and private keys are always printed as `[masked]` — never echo or paste raw secret values.
-- **Truthful local write disclosure:** Apart from installing the `ward` binary (via Homebrew into your Homebrew prefix, or via `cargo install --git` into `~/.cargo/bin/ward` and Cargo's build cache), the only local file written by `ward` is a small checkpoint at `~/.local/state/ward/last-audit.json` (timestamp, counts, and recent check dates — no file paths or secrets) when running `ward audit --since-last`.
+- **Truthful local write disclosure:** Apart from installing the `ward` binary (via Homebrew into your Homebrew prefix, or built from source via Cargo into `~/.cargo/bin/ward` and Cargo's build cache), the only local file written by `ward` is a small checkpoint at `~/.local/state/ward/last-audit.json` (timestamp, counts, and recent check dates — no file paths or secrets) when running `ward audit --since-last`.
 - **AI chat output disclosure:** When you run `ward` from an AI agent tool call, the command's stdout enters the current chat session with your AI provider. If the user wants strictly offline output, tell them to run `ward audit` directly in their terminal.
 
 ## Step 1: Check if `ward` is installed
 
-Run `command -v ward`. If `ward` is not installed yet, do not download or install binaries automatically — point the user to the [ward installation instructions](https://github.com/whereisdw/ward#install) (Homebrew for Apple Silicon macOS, or building from source with Cargo on Intel Mac / Linux) and ask them to re-run once `ward` is on their `PATH`.
+Run `command -v ward`. If `ward` is not installed yet, do not install binaries automatically — point the user to the [ward installation instructions](https://github.com/whereisdw/ward#install) (Homebrew for Apple Silicon macOS, or building from source with Cargo on Intel Mac / Linux) and ask them to re-run once `ward` is on their `PATH`.
 
 ## Step 2: Run the requested read-only audit
 
@@ -36,6 +36,6 @@ Choose the command that matches the user's request:
 
 ## Step 3: Present results clearly
 
-- Summarize the four risk counts: secret-file hits (`~/.ssh`, `.env`, cloud credentials, keychain), live-looking secrets sent to the model (always `[masked]`), destructive commands (`rm -rf`, `git reset --hard`, force push, `DROP TABLE`), and outbound network calls (`curl`, `ssh`, `git push`, publish, web fetch) with distinct host count.
+- Summarize the four risk counts: secret-file hits (`~/.ssh`, `.env`, cloud credentials, keychain), live-looking secrets sent to the model (always `[masked]`), destructive commands (`rm -rf`, `git reset --hard`, force push, `DROP TABLE`), and outbound network calls (HTTP clients, remote SSH, git pushes, package publishes, and web fetches) with distinct host count.
 - For `--share` or `--share --markdown`, return the output verbatim inside a plain code block.
 - Note static-analysis boundaries when relevant: `ward` parses compound shell pipelines, inline subshells, and file redirections while skipping heredoc bodies; actions hidden inside external scripts or runtime dynamic expansion are outside static log analysis.
