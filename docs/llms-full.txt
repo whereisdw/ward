@@ -77,7 +77,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
   2. A small local checkpoint at `~/.local/state/ward/last-audit.json` containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into `ward audit --since-last`.
 - **Claude Code plugin transmission disclosure:** When you invoke `ward` inside Claude Code via the plugin (`/ward:audit`, `/ward:daily`, `/ward:share`), the scan itself still runs locally, but its output is returned into your Claude conversation and sent to Anthropic. Run `ward audit` directly in your terminal when you want strictly offline, local-only output.
 
-## Guide summaries (10 specialized guides)
+## Guide summaries (11 specialized guides)
 
 1. **Claude Code session log audit guide** (`https://whereisdw.github.io/ward/claude-code-audit/`): How to audit local Claude Code `~/.claude/projects/**/*.jsonl` logs for secret-file hits, `[masked]` keys, destructive commands, and outbound network calls.
 2. **OpenAI Codex CLI session log audit guide** (`https://whereisdw.github.io/ward/codex-audit/`): How to inspect local OpenAI Codex CLI `~/.codex/sessions/**/*.jsonl` transcripts alongside Claude Code in a single read-only scan.
@@ -89,6 +89,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 8. **Homebrew & CLI JSON/Markdown audit automation guide** (`https://whereisdw.github.io/ward/homebrew-cli-json-audit/`): Installing via `brew install whereisdw/ward/ward` and scripting local audits with `ward audit --json`, `--share --markdown`, `--days 7`, and `--since-last`.
 9. **Local-only & read-only privacy AI agent audit guide** (`https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/`): Full breakdown of `ward`'s offline read-only scan guarantee, `[masked]` output, anonymous `--share` summaries, truthful local write disclosure, and the Claude Code plugin Anthropic transmission boundary.
 10. **Linux & Intel Mac (Rust Cargo) AI agent audit guide** (`https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/`): Building `ward` from source on Linux and Intel Mac with `cargo install --git https://github.com/whereisdw/ward` (prebuilt releases target Apple Silicon macOS only), including Cargo vs. `curl` write behavior.
+11. **Session log audit vs. static config & hooks guide** (`https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/`): Compares post-hoc session log auditing (`ward audit`) with static config checks and `PreToolUse` hooks, clarifying that `ward` does not inspect `.claude/settings.json` or hooks and does not block commands at runtime.
 
 ## FAQ
 
@@ -119,6 +120,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - Homebrew & CLI JSON/Markdown audit automation guide: https://whereisdw.github.io/ward/homebrew-cli-json-audit/
 - Local-only & read-only privacy AI agent audit guide: https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/
 - Linux & Intel Mac (Rust Cargo) AI agent audit guide: https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/
+- Session log audit vs. static config & hooks guide: https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit

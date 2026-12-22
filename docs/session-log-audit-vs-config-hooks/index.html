@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Session Log Audit vs. Static Config &amp; Hooks for AI Coding Agents — ward</title>
+  <meta name="description" content="Compare post-hoc AI coding agent session log auditing (ward audit) with static config checks and PreToolUse hooks: what each catches, why ward does not inspect hooks or block commands, and how to combine both with read-only local scans.">
+  <link rel="canonical" href="https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/">
+  <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ward">
+  <meta property="og:title" content="Session Log Audit vs. Static Config &amp; Hooks for AI Coding Agents — ward">
+  <meta property="og:description" content="Static config linters and hooks define intended rules; ward audits recorded Claude Code and Codex JSONL session logs to verify what actually executed — read-only, zero network calls, [masked] secrets.">
+  <meta property="og:url" content="https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/">
+  <meta property="og:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ward — Session log audit vs. static config and hooks comparison for AI coding agents">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Session Log Audit vs. Static Config &amp; Hooks for AI Coding Agents — ward">
+  <meta name="twitter:description" content="Compare session log auditing (ward audit) with static config checks and hooks for Claude Code and OpenAI Codex CLI.">
+  <meta name="twitter:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta name="twitter:image:alt" content="ward — Session log audit vs. static config and hooks comparison for AI coding agents">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Session Log Audit vs. Static Config and Hooks for AI Coding Agents",
+    "description": "How post-hoc session log auditing with ward compares with static config linters and PreToolUse hooks for Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl), including truthful scope boundaries and local write disclosure.",
+    "url": "https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/",
+    "mainEntityOfPage": "https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/",
+    "image": "https://whereisdw.github.io/ward/og-card.png",
+    "inLanguage": "en",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "ward",
+      "url": "https://whereisdw.github.io/ward/"
+    },
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "ward",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS, Linux",
+      "url": "https://whereisdw.github.io/ward/",
+      "codeRepository": "https://github.com/whereisdw/ward"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "ward",
+        "item": "https://whereisdw.github.io/ward/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Session Log Audit vs. Config & Hooks",
+        "item": "https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Does ward inspect Claude Code hooks, .claude/settings.json, or CLAUDE.md config files?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. ward does not inspect static configuration files, .claude/settings.json, CLAUDE.md instructions, or PreToolUse/PostToolUse hooks, and it does not block commands at runtime. It performs static, read-only analysis of recorded Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) session logs to show what agents actually executed."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Why audit recorded session logs if I already use hooks or static config checks?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Static config checks and hooks define intended rules before a run, but rules can be misconfigured, bypassed by compound shell commands (&&, ||, ;, |) or bash -c subshells, or absent in other agents such as Codex. Session log auditing verifies what actually happened across real sessions — secret-file hits (~/.ssh, .env), [masked] keys sent to the model, destructive commands, and outbound network calls."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is ward audit read-only, and what local writes happen during install or --since-last?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward audit itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the ward binary itself (~/.local/bin/ward with the curl installer, the Homebrew install directory, or ~/.cargo/bin/ward and Cargo's build cache via cargo install --git), the only local writes are one PATH line appended to ~/.zshrc (or your shell profile) when needed by the Apple Silicon curl installer and a small local checkpoint at ~/.local/state/ward/last-audit.json (timestamp, counts, and recent check dates — no file paths or secrets) when you run ward audit --since-last."
+        }
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111822;
+      --panel-2: #0d131b;
+      --border: #233042;
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+      --red: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand a {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .badge {
+      font-size: 12px;
+      color: var(--green);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.1);
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    nav {
+      display: flex;
+      gap: 16px;
+      font-size: 14px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: var(--muted);
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      color: var(--text);
+    }
+    p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    p:last-child { margin-bottom: 0; }
+    ul {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    li { margin-bottom: 8px; }
+    li:last-child { margin-bottom: 0; }
+    strong { color: var(--text); }
+    code {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    pre {
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      margin: 10px 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    th, td {
+      text-align: left;
+      vertical-align: top;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+    }
+    th {
+      background: var(--panel-2);
+      color: var(--text);
+      font-weight: 600;
+    }
+    td { color: var(--muted); }
+    .note {
+      border-left: 3px solid var(--green);
+      padding-left: 12px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .faq-list {
+      margin: 0;
+    }
+    .faq-list dt {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text);
+      margin: 12px 0 4px;
+    }
+    .faq-list dt:first-child { margin-top: 0; }
+    .faq-list dd {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    @media (max-width: 700px) {
+      .wrap { padding: 16px 16px 36px; }
+      h1 { font-size: 25px; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="brand">
+        <a href="../">ward</a>
+        <span class="badge">Read-only audit · Local-only · MIT</span>
+      </div>
+      <nav>
+        <a href="../">Overview</a>
+        <a href="../claude-code-audit/">Claude Code guide</a>
+        <a href="../codex-audit/">Codex guide</a>
+        <a href="../ai-agent-secret-leak-check/">Secret leak check</a>
+        <a href="../claude-code-plugin/">Plugin guide</a>
+        <a href="../daily-ai-agent-audit/">Daily audit</a>
+        <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a>
+        <a href="../raycast-ai-agent-audit/">Raycast guide</a>
+        <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a>
+        <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a>
+        <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a>
+        <a href="https://github.com/whereisdw/ward">GitHub</a>
+      </nav>
+    </header>
+
+    <article>
+      <h1>Session Log Audit vs. Static Config &amp; Hooks for AI Coding Agents</h1>
+      <p class="lead">
+        Developers securing <a href="../claude-code-audit/">Claude Code</a> and <a href="../codex-audit/">OpenAI Codex CLI</a> often ask whether they should audit static configuration and hooks or audit recorded session logs. The short answer: they solve different layers of the problem. Static config checks and hooks govern <em>intended rules</em>, while <code>ward audit</code> inspects recorded session logs to verify <em>what actually executed</em>.
+      </p>
+
+      <section id="comparison">
+        <h2>Side-by-side comparison</h2>
+        <p>
+          <strong>Important scope boundary:</strong> <code>ward</code> does <strong>not</strong> inspect static config files (<code>.claude/settings.json</code>, <code>CLAUDE.md</code>, or <code>PreToolUse</code>/<code>PostToolUse</code> hook scripts) and does <strong>not</strong> block commands at runtime. It is a dedicated, read-only session log auditor.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Dimension</th>
+                <th>Static config &amp; hooks (<code>.claude/settings.json</code>, <code>PreToolUse</code>)</th>
+                <th>Session log audit (<code>ward audit</code>)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Timing</strong></td>
+                <td>Preventive — checked before or during a tool call.</td>
+                <td>Retrospective — scans recorded session history after runs.</td>
+              </tr>
+              <tr>
+                <td><strong>Inputs inspected</strong></td>
+                <td>Static config files, allow/deny lists, <code>CLAUDE.md</code>, and hook scripts.</td>
+                <td>Recorded JSONL transcripts only: <code>~/.claude/projects/**/*.jsonl</code> and <code>~/.codex/sessions/**/*.jsonl</code> (does not inspect hooks or config files).</td>
+              </tr>
+              <tr>
+                <td><strong>Runtime blocking</strong></td>
+                <td>Can prompt, deny, or block a command before execution.</td>
+                <td>Read-only audit only — never blocks, rewrites, or executes commands.</td>
+              </tr>
+              <tr>
+                <td><strong>Cross-agent visibility</strong></td>
+                <td>Usually agent-specific (Claude Code hooks do not cover Codex CLI).</td>
+                <td>Audits both Claude Code and OpenAI Codex CLI logs in one run.</td>
+              </tr>
+              <tr>
+                <td><strong>What it proves</strong></td>
+                <td>What policy you intended to enforce.</td>
+                <td>What files, <code>[masked]</code> secrets, destructive commands, and network hosts actually appeared in real sessions.</td>
+              </tr>
+              <tr>
+                <td><strong>Main blind spots</strong></td>
+                <td>Misconfigured patterns, unhooked agents, or chained commands slipping past naive regex hooks.</td>
+                <td>Static log analysis only — actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="combine-both">
+        <h2>Why teams combine hooks with read-only session log audits</h2>
+        <ul>
+          <li><strong>Verify that your guardrails worked:</strong> Even with strict <code>.claude/settings.json</code> rules or <code>PreToolUse</code> hooks, a daily <code>ward audit --since-last</code> confirms whether any agent still touched <code>~/.ssh</code>, <code>.env</code>, or cloud credentials, leaked a key into tool output, ran <code>rm -rf</code> / <code>git reset --hard</code> / <code>DROP TABLE</code>, or called outbound <code>curl</code> / <code>ssh</code> / <code>git push</code>.</li>
+          <li><strong>Catch compound shell chains:</strong> <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies.</li>
+          <li><strong>Keep secrets safe in audit output:</strong> Every live-looking API key or private key matched in tool input or output is always printed as <code>[masked]</code> — never echoed raw.</li>
+          <li><strong>Zero config to start:</strong> You can audit the last 30 days of history immediately before writing a single hook script.</li>
+        </ul>
+      </section>
+
+      <section id="install-and-run">
+        <h2>Install and run a read-only session log audit</h2>
+        <p><strong>One-line installer (Apple Silicon macOS)</strong> — no sudo, SHA-256 checksum verified:</p>
+        <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
+        <p><strong>Homebrew (Apple Silicon macOS)</strong>:</p>
+        <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only):</p>
+        <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
+        <p>Run a 30-day audit or a daily delta check directly in your terminal:</p>
+        <pre><code>ward audit
+ward audit --since-last
+ward audit --days 7 --json
+ward audit --share --markdown | pbcopy</code></pre>
+        <p class="note">
+          <strong>Truthful local write &amp; privacy disclosure:</strong> <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are (1) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer and (2) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. If you invoke <code>ward</code> inside <a href="../claude-code-plugin/">Claude Code via the plugin</a>, the scan still runs locally, but its output enters your Claude conversation and is sent to Anthropic — run <code>ward audit</code> directly in your terminal for strictly offline output.
+        </p>
+        <p>
+          <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
+        </p>
+      </section>
+
+      <section id="faq" aria-labelledby="faq-heading">
+        <h2 id="faq-heading">Frequently asked questions</h2>
+        <dl class="faq-list">
+          <dt>Does ward inspect Claude Code hooks, .claude/settings.json, or CLAUDE.md config files?</dt>
+          <dd>No. <code>ward</code> does not inspect static configuration files, <code>.claude/settings.json</code>, <code>CLAUDE.md</code> instructions, or <code>PreToolUse</code>/<code>PostToolUse</code> hooks, and it does not block commands at runtime. It performs static, read-only analysis of recorded Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) session logs to show what agents actually executed.</dd>
+          <dt>Why audit recorded session logs if I already use hooks or static config checks?</dt>
+          <dd>Static config checks and hooks define intended rules before a run, but rules can be misconfigured, bypassed by compound shell commands (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>) or <code>bash -c</code> subshells, or absent in other agents such as Codex. Session log auditing verifies what actually happened across real sessions — secret-file hits (<code>~/.ssh</code>, <code>.env</code>), <code>[masked]</code> keys sent to the model, destructive commands, and outbound network calls.</dd>
+          <dt>Is ward audit read-only, and what local writes happen during install or --since-last?</dt>
+          <dd><code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.</dd>
+        </dl>
+      </section>
+    </article>
+
+    <footer>
+      <span>MIT License · Free, open-source local audit tool</span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+    </footer>
+  </main>
+</body>
+</html>

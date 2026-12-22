@@ -17,6 +17,9 @@ RAYCAST_GUIDE_HTML = ROOT / "docs" / "raycast-ai-agent-audit" / "index.html"
 HOMEBREW_CLI_GUIDE_HTML = ROOT / "docs" / "homebrew-cli-json-audit" / "index.html"
 PRIVACY_READ_ONLY_GUIDE_HTML = ROOT / "docs" / "ai-agent-privacy-read-only-audit" / "index.html"
 LINUX_INTEL_CARGO_GUIDE_HTML = ROOT / "docs" / "linux-intel-mac-cargo-audit" / "index.html"
+SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_HTML = ROOT / "docs" / "session-log-audit-vs-config-hooks" / "index.html"
+LANDING_HTML = ROOT / "docs" / "index.html"
+README_MD = ROOT / "README.md"
 SITEMAP_XML = ROOT / "docs" / "sitemap.xml"
 LLMS_TXT = ROOT / "docs" / "llms.txt"
 LLMS_FULL_TXT = ROOT / "docs" / "llms-full.txt"
@@ -34,6 +37,7 @@ RAYCAST_GUIDE_URL = f"{PAGES_URL}raycast-ai-agent-audit/"
 HOMEBREW_CLI_GUIDE_URL = f"{PAGES_URL}homebrew-cli-json-audit/"
 PRIVACY_READ_ONLY_GUIDE_URL = f"{PAGES_URL}ai-agent-privacy-read-only-audit/"
 LINUX_INTEL_CARGO_GUIDE_URL = f"{PAGES_URL}linux-intel-mac-cargo-audit/"
+SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_URL = f"{PAGES_URL}session-log-audit-vs-config-hooks/"
 LLMS_FULL_URL = f"{PAGES_URL}llms-full.txt"
 OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
@@ -327,9 +331,10 @@ class SeoGuideTests(unittest.TestCase):
             HOMEBREW_CLI_GUIDE_URL,
             PRIVACY_READ_ONLY_GUIDE_URL,
             LINUX_INTEL_CARGO_GUIDE_URL,
+            SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_URL,
         ):
             self.assertIn(url, locs, msg=f"sitemap.xml missing {url}")
-        self.assertGreaterEqual(len(locs), 13, msg=f"expected >= 13 sitemap URLs, got {locs}")
+        self.assertGreaterEqual(len(locs), 14, msg=f"expected >= 14 sitemap URLs, got {locs}")
 
         llms = LLMS_TXT.read_text(encoding="utf-8")
         self.assertIn("## Links", llms)
@@ -346,6 +351,7 @@ class SeoGuideTests(unittest.TestCase):
             HOMEBREW_CLI_GUIDE_URL,
             PRIVACY_READ_ONLY_GUIDE_URL,
             LINUX_INTEL_CARGO_GUIDE_URL,
+            SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_URL,
         ):
             self.assertIn(url, links_section, msg=f"llms.txt ## Links missing {url}")
 
@@ -412,12 +418,65 @@ class SeoGuideTests(unittest.TestCase):
             HOMEBREW_CLI_GUIDE_URL,
             PRIVACY_READ_ONLY_GUIDE_URL,
             LINUX_INTEL_CARGO_GUIDE_URL,
+            SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_URL,
         )
         for expected in required_tokens:
             self.assertIn(expected, text, msg=f"llms-full.txt missing expected content: {expected!r}")
 
         for forbidden in FORBIDDEN_CONTENT:
             self.assertNotIn(forbidden, text, msg=f"llms-full.txt contains forbidden string: {forbidden!r}")
+
+    def test_session_log_audit_vs_config_hooks_guide_and_index_sync(self) -> None:
+        html = self._assert_guide_meta_and_json_ld(
+            SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_HTML,
+            SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_URL,
+            "Session Log Audit",
+        )
+        self._assert_guide_content_and_rules(SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_HTML, html)
+
+        # Must include FAQPage JSON-LD, comparison table, hooks non-inspection, and truthful local-write disclosures
+        blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        parsed = [json.loads(b) for b in blocks]
+        faq_blocks = [d for d in parsed if isinstance(d, dict) and d.get("@type") == "FAQPage"]
+        self.assertEqual(len(faq_blocks), 1, msg="expected 1 FAQPage JSON-LD block in session-log-audit-vs-config-hooks")
+        self.assertGreaterEqual(len(faq_blocks[0].get("mainEntity", [])), 3)
+
+        self.assertIn("<table>", html, msg="session-log-audit-vs-config-hooks missing comparison table")
+        for expected in (
+            ".claude/settings.json",
+            "PreToolUse",
+            "does <strong>not</strong> inspect static config files",
+            "does <strong>not</strong> block commands at runtime",
+            "~/.local/bin/ward",
+            "~/.cargo/bin/ward",
+            "Anthropic",
+            "Apple Silicon",
+            "Intel Mac",
+            "Linux",
+        ):
+            self.assertIn(
+                expected,
+                html,
+                msg=f"{SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_HTML} missing expected detail: {expected!r}",
+            )
+
+        # Synced in root landing page (#guides) and README.md (## Guides)
+        landing_html = LANDING_HTML.read_text(encoding="utf-8")
+        self.assertIn(
+            'href="session-log-audit-vs-config-hooks/"',
+            landing_html,
+            msg="docs/index.html missing link to session-log-audit-vs-config-hooks/",
+        )
+        readme = README_MD.read_text(encoding="utf-8")
+        self.assertIn(
+            SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_URL,
+            readme,
+            msg=f"README.md missing {SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_URL}",
+        )
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

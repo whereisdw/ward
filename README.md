@@ -137,6 +137,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - [Homebrew & CLI JSON/Markdown audit automation guide](https://whereisdw.github.io/ward/homebrew-cli-json-audit/)
 - [Local-only & read-only privacy AI agent audit guide](https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/)
 - [Linux & Intel Mac (Rust Cargo) AI agent audit guide](https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/)
+- [Session log audit vs. static config & hooks guide](https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/)
 
 ## What's next (planned)
 
