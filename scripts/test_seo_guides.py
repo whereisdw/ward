@@ -19,6 +19,7 @@ PRIVACY_READ_ONLY_GUIDE_HTML = ROOT / "docs" / "ai-agent-privacy-read-only-audit
 LINUX_INTEL_CARGO_GUIDE_HTML = ROOT / "docs" / "linux-intel-mac-cargo-audit" / "index.html"
 SITEMAP_XML = ROOT / "docs" / "sitemap.xml"
 LLMS_TXT = ROOT / "docs" / "llms.txt"
+LLMS_FULL_TXT = ROOT / "docs" / "llms-full.txt"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
@@ -33,6 +34,7 @@ RAYCAST_GUIDE_URL = f"{PAGES_URL}raycast-ai-agent-audit/"
 HOMEBREW_CLI_GUIDE_URL = f"{PAGES_URL}homebrew-cli-json-audit/"
 PRIVACY_READ_ONLY_GUIDE_URL = f"{PAGES_URL}ai-agent-privacy-read-only-audit/"
 LINUX_INTEL_CARGO_GUIDE_URL = f"{PAGES_URL}linux-intel-mac-cargo-audit/"
+LLMS_FULL_URL = f"{PAGES_URL}llms-full.txt"
 OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
@@ -313,6 +315,7 @@ class SeoGuideTests(unittest.TestCase):
         locs = [el.text.strip() for el in root.iter() if el.tag.endswith("loc") and el.text]
         self.assertIn(PAGES_URL, locs)
         self.assertIn(f"{PAGES_URL}llms.txt", locs)
+        self.assertIn(LLMS_FULL_URL, locs, msg=f"sitemap.xml missing {LLMS_FULL_URL}")
         for url in (
             CLAUDE_GUIDE_URL,
             CODEX_GUIDE_URL,
@@ -326,11 +329,12 @@ class SeoGuideTests(unittest.TestCase):
             LINUX_INTEL_CARGO_GUIDE_URL,
         ):
             self.assertIn(url, locs, msg=f"sitemap.xml missing {url}")
-        self.assertGreaterEqual(len(locs), 12, msg=f"expected >= 12 sitemap URLs, got {locs}")
+        self.assertGreaterEqual(len(locs), 13, msg=f"expected >= 13 sitemap URLs, got {locs}")
 
         llms = LLMS_TXT.read_text(encoding="utf-8")
         self.assertIn("## Links", llms)
         links_section = llms.split("## Links", 1)[1]
+        self.assertIn(LLMS_FULL_URL, links_section, msg=f"llms.txt ## Links missing {LLMS_FULL_URL}")
         for url in (
             CLAUDE_GUIDE_URL,
             CODEX_GUIDE_URL,
@@ -345,6 +349,75 @@ class SeoGuideTests(unittest.TestCase):
         ):
             self.assertIn(url, links_section, msg=f"llms.txt ## Links missing {url}")
 
+
+    def test_llms_full_txt_completeness_and_rules(self) -> None:
+        self.assertTrue(LLMS_FULL_TXT.is_file(), msg=f"missing llms-full.txt: {LLMS_FULL_TXT}")
+        text = LLMS_FULL_TXT.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# ward"), msg="llms-full.txt must start with '# ward'")
+
+        required_tokens = (
+            ONE_LINE_INSTALL,
+            BREW_INSTALL,
+            CARGO_GIT_INSTALL,
+            "/plugin marketplace add whereisdw/ward",
+            "/plugin install ward@ward",
+            "/ward:audit",
+            "/ward:daily",
+            "/ward:share",
+            RAYCAST_URL,
+            "ward audit --days 7",
+            "ward audit --since-last",
+            "ward audit --share",
+            "ward audit --share --markdown",
+            "ward audit --json",
+            "~/.claude/projects/**/*.jsonl",
+            "~/.codex/sessions/**/*.jsonl",
+            "~/.ssh",
+            ".env",
+            "[masked]",
+            "rm -rf",
+            "git reset --hard",
+            "DROP TABLE",
+            "curl",
+            "&&",
+            "||",
+            ";",
+            "|",
+            "bash -c",
+            "redirections",
+            "Static log analysis only",
+            "without executing",
+            "external scripts",
+            "eval",
+            "~/.local/bin/ward",
+            "~/.cargo/bin/ward",
+            "~/.zshrc",
+            "~/.local/state/ward/last-audit.json",
+            "zero network calls",
+            "zero telemetry",
+            "Anthropic",
+            "Apple Silicon",
+            "Intel Mac",
+            "Linux",
+            PAGES_URL,
+            f"{PAGES_URL}llms.txt",
+            LLMS_FULL_URL,
+            CLAUDE_GUIDE_URL,
+            CODEX_GUIDE_URL,
+            SECRET_LEAK_GUIDE_URL,
+            PLUGIN_GUIDE_URL,
+            DAILY_GUIDE_URL,
+            COMMAND_NETWORK_GUIDE_URL,
+            RAYCAST_GUIDE_URL,
+            HOMEBREW_CLI_GUIDE_URL,
+            PRIVACY_READ_ONLY_GUIDE_URL,
+            LINUX_INTEL_CARGO_GUIDE_URL,
+        )
+        for expected in required_tokens:
+            self.assertIn(expected, text, msg=f"llms-full.txt missing expected content: {expected!r}")
+
+        for forbidden in FORBIDDEN_CONTENT:
+            self.assertNotIn(forbidden, text, msg=f"llms-full.txt contains forbidden string: {forbidden!r}")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

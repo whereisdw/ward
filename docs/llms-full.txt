@@ -1,0 +1,125 @@
+# ward — Full Reference (llms-full.txt)
+
+> See what your AI coding agents (Claude Code, OpenAI Codex CLI) already did on your machine.
+
+`ward` is a free, MIT-licensed, single-binary Rust CLI (~2.5 MB) that performs fast, read-only local audits of AI coding agent session logs — Claude Code (`~/.claude/projects/**/*.jsonl`) and OpenAI Codex CLI (`~/.codex/sessions/**/*.jsonl`) — in seconds, with zero network calls and zero telemetry.
+
+## Install (3 methods)
+
+Prebuilt binaries are released for Apple Silicon macOS only. On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git`.
+
+### 1. One-line installer (Apple Silicon macOS)
+
+No sudo, SHA-256 checksum verified. Installs the binary to `~/.local/bin/ward` and appends one `PATH` line to `~/.zshrc` (or your shell profile) when needed:
+
+```sh
+curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
+```
+
+### 2. Homebrew (Apple Silicon macOS)
+
+Installs from the dedicated `whereisdw/ward` tap into the Homebrew install directory:
+
+```sh
+brew install whereisdw/ward/ward
+```
+
+### 3. Build from source with Rust Cargo (Intel Mac, Linux, or any platform with Rust)
+
+Writes `~/.cargo/bin/ward` and Cargo's own build cache without touching your shell profile:
+
+```sh
+cargo install --git https://github.com/whereisdw/ward
+```
+
+### Integrations: Claude Code plugin & Raycast extension
+
+- **Claude Code plugin** (in-session commands `/ward:audit`, `/ward:daily`, `/ward:share`):
+
+```sh
+/plugin marketplace add whereisdw/ward
+/plugin install ward@ward
+```
+
+- **Raycast extension (macOS)** (`https://github.com/whereisdw/raycast-ward`):
+
+```sh
+gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev
+```
+
+## CLI options & common commands
+
+- `ward audit` — scan the last 30 days of local Claude Code and Codex session logs (read-only).
+- `ward audit --days 7` — restrict the scan window to the last 7 days (or any positive day count).
+- `ward audit --since-last` — daily delta check showing only new risks since your previous local checkpoint (`~/.local/state/ward/last-audit.json`).
+- `ward audit --share` (or `ward audit --share --since-last | pbcopy`) — 5-line anonymous summary (aggregate counts + install URL; never includes repository names, file paths, hostnames, or secrets).
+- `ward audit --share --markdown` (or `ward audit --share --markdown | pbcopy`) — anonymous Markdown table summary suitable for GitHub issues, pull requests, Reddit, or status notes (no paths or secrets).
+- `ward audit --json` — machine-readable JSON counts for shell scripts, `jq` pipelines, and local automation.
+
+## Detection scope & static analysis boundaries
+
+`ward` reads only local session transcripts at `~/.claude/projects/**/*.jsonl` (Claude Code) and `~/.codex/sessions/**/*.jsonl` (OpenAI Codex CLI), counting four risk categories:
+
+1. **Secret-file reads and writes:** agent actions touching `~/.ssh` private keys, `.env` files, cloud credentials, or macOS Keychain dumps. Public keys (`*.pub`), `~/.ssh/config`, agent prose/prompts, and heredoc bodies are excluded.
+2. **Live-looking secrets sent to the model:** API keys and private keys appearing in tool input or output. Raw secret values are never printed — every matched secret is rendered as `[masked]`.
+3. **Destructive shell commands:** `rm -rf`, `git reset --hard`, force push, `git clean -f`, `chmod -R 777`, `sudo`, `dd if=`, and `DROP TABLE`.
+4. **Outbound network commands & contacted hosts:** `curl`, `wget`, `ssh`, `git push`, package publishes, and web fetches alongside the distinct host count.
+
+**Chained shell parsing:** `ward` splits compound shell commands on `&&`, `||`, `;`, and `|`, inspects `bash -c` subshells and file redirections (`>`, `>>`, `<`) for secret-file reads/writes and destructive flags, and skips heredoc bodies (`cat > f <<EOF`).
+
+**Static log analysis only:** `ward` inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (`eval`) are outside its scope.
+
+## Read-only guarantee, truthful local write disclosure & plugin privacy
+
+- **Read-only during scans:** `ward audit` itself is read-only during a scan with zero network calls and zero telemetry. Nothing leaves your machine when run directly in your terminal, and detected secrets are always printed as `[masked]`.
+- **Truthful local write disclosure:** Apart from installing the `ward` binary itself (`~/.local/bin/ward` with the `curl` installer, the Homebrew install directory, or `~/.cargo/bin/ward` and Cargo's build cache via `cargo install --git`), the only local writes are:
+  1. One `PATH` line appended to `~/.zshrc` (or your shell profile) when needed by the Apple Silicon `curl` installer (`cargo install --git` does not modify your shell profile).
+  2. A small local checkpoint at `~/.local/state/ward/last-audit.json` containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into `ward audit --since-last`.
+- **Claude Code plugin transmission disclosure:** When you invoke `ward` inside Claude Code via the plugin (`/ward:audit`, `/ward:daily`, `/ward:share`), the scan itself still runs locally, but its output is returned into your Claude conversation and sent to Anthropic. Run `ward audit` directly in your terminal when you want strictly offline, local-only output.
+
+## Guide summaries (10 specialized guides)
+
+1. **Claude Code session log audit guide** (`https://whereisdw.github.io/ward/claude-code-audit/`): How to audit local Claude Code `~/.claude/projects/**/*.jsonl` logs for secret-file hits, `[masked]` keys, destructive commands, and outbound network calls.
+2. **OpenAI Codex CLI session log audit guide** (`https://whereisdw.github.io/ward/codex-audit/`): How to inspect local OpenAI Codex CLI `~/.codex/sessions/**/*.jsonl` transcripts alongside Claude Code in a single read-only scan.
+3. **AI agent secret & .env leak check guide** (`https://whereisdw.github.io/ward/ai-agent-secret-leak-check/`): How `ward` detects reads/writes on `~/.ssh`, `.env`, cloud credentials, and keychain exports plus live-looking keys in tool I/O while always printing `[masked]`.
+4. **Claude Code plugin guide** (`https://whereisdw.github.io/ward/claude-code-plugin/`): Installing via `/plugin marketplace add whereisdw/ward` and `/plugin install ward@ward` and running `/ward:audit`, `/ward:daily`, and `/ward:share` inside Claude Code.
+5. **Daily AI agent audit guide** (`https://whereisdw.github.io/ward/daily-ai-agent-audit/`): Building a daily check habit with `ward audit --since-last`, `--days 7`, `--share`, `--share --markdown`, `--json`, and the Raycast extension.
+6. **AI agent destructive command & network audit guide** (`https://whereisdw.github.io/ward/ai-agent-command-network-audit/`): Auditing `rm -rf`, `git reset --hard`, force push, `DROP TABLE`, and outbound `curl`/`ssh`/`git push`/publish calls with distinct host counts and compound shell parsing (`&&`, `||`, `;`, `|`, `bash -c`, redirections).
+7. **Raycast extension AI agent audit guide** (`https://whereisdw.github.io/ward/raycast-ai-agent-audit/`): Setting up `whereisdw/raycast-ward` (`npm run dev`) on macOS to trigger local read-only audits and delta checks from Raycast.
+8. **Homebrew & CLI JSON/Markdown audit automation guide** (`https://whereisdw.github.io/ward/homebrew-cli-json-audit/`): Installing via `brew install whereisdw/ward/ward` and scripting local audits with `ward audit --json`, `--share --markdown`, `--days 7`, and `--since-last`.
+9. **Local-only & read-only privacy AI agent audit guide** (`https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/`): Full breakdown of `ward`'s offline read-only scan guarantee, `[masked]` output, anonymous `--share` summaries, truthful local write disclosure, and the Claude Code plugin Anthropic transmission boundary.
+10. **Linux & Intel Mac (Rust Cargo) AI agent audit guide** (`https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/`): Building `ward` from source on Linux and Intel Mac with `cargo install --git https://github.com/whereisdw/ward` (prebuilt releases target Apple Silicon macOS only), including Cargo vs. `curl` write behavior.
+
+## FAQ
+
+### Does ward send my session logs or secrets anywhere?
+
+No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as `[masked]`. Apart from installing the `ward` binary itself (`~/.local/bin/ward`, Homebrew, or `~/.cargo/bin/ward`), the only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`. Note that if you run `ward` through the Claude Code plugin, the local scan output enters your Claude conversation and is sent to Anthropic.
+
+### Which AI coding agents and log files does ward audit?
+
+`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs on your machine. Nothing else is read.
+
+### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
+
+Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (checksum verified, no sudo) or `brew install whereisdw/ward/ward`. On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git https://github.com/whereisdw/ward`.
+
+## Links
+
+- Landing page: https://whereisdw.github.io/ward/
+- Compact summary (llms.txt): https://whereisdw.github.io/ward/llms.txt
+- Full single-file reference (llms-full.txt): https://whereisdw.github.io/ward/llms-full.txt
+- Claude Code session log audit guide: https://whereisdw.github.io/ward/claude-code-audit/
+- OpenAI Codex CLI session log audit guide: https://whereisdw.github.io/ward/codex-audit/
+- AI agent secret & .env leak check guide: https://whereisdw.github.io/ward/ai-agent-secret-leak-check/
+- Claude Code plugin guide: https://whereisdw.github.io/ward/claude-code-plugin/
+- Daily AI agent audit guide: https://whereisdw.github.io/ward/daily-ai-agent-audit/
+- AI agent destructive command & network audit guide: https://whereisdw.github.io/ward/ai-agent-command-network-audit/
+- Raycast extension AI agent audit guide: https://whereisdw.github.io/ward/raycast-ai-agent-audit/
+- Homebrew & CLI JSON/Markdown audit automation guide: https://whereisdw.github.io/ward/homebrew-cli-json-audit/
+- Local-only & read-only privacy AI agent audit guide: https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/
+- Linux & Intel Mac (Rust Cargo) AI agent audit guide: https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/
+- GitHub repository: https://github.com/whereisdw/ward
+- Releases: https://github.com/whereisdw/ward/releases/latest
+- crates.io package: https://crates.io/crates/ward-audit
+- Raycast extension: https://github.com/whereisdw/raycast-ward

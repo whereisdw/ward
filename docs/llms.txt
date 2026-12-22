@@ -81,6 +81,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 ## Links
 
 - Landing page: https://whereisdw.github.io/ward/
+- Full single-file reference (llms-full.txt): https://whereisdw.github.io/ward/llms-full.txt
 - Claude Code session log audit guide: https://whereisdw.github.io/ward/claude-code-audit/
 - OpenAI Codex CLI session log audit guide: https://whereisdw.github.io/ward/codex-audit/
 - AI agent secret & .env leak check guide: https://whereisdw.github.io/ward/ai-agent-secret-leak-check/

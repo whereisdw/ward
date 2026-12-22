@@ -14,11 +14,12 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LANDING_HTML = ROOT / "docs" / "index.html"
 LLMS_TXT = ROOT / "docs" / "llms.txt"
+LLMS_FULL_TXT = ROOT / "docs" / "llms-full.txt"
 README_MD = ROOT / "README.md"
 INSTALL_SH = ROOT / "install.sh"
 MAIN_RS = ROOT / "src" / "main.rs"
 
-PUBLIC_DOCS = (LANDING_HTML, LLMS_TXT, README_MD)
+PUBLIC_DOCS = (LANDING_HTML, LLMS_TXT, LLMS_FULL_TXT, README_MD)
 
 FORBIDDEN_WRITE_PATTERNS = (
     (re.compile(r"\b(?:zero|0)\s+writes?\b", re.IGNORECASE), "blanket 'zero writes' claim"),
@@ -122,6 +123,23 @@ class TruthfulWriteClaimsTests(unittest.TestCase):
         for token in ("~/.zshrc", "~/.local/state/ward/last-audit.json"):
             self.assertIn(token, readme_faq.group(1), msg=f"README.md ## FAQ missing {token}")
 
+
+        # 4. docs/llms-full.txt: read-only/local-write disclosure, plugin Anthropic notice, and ## FAQ
+        self.assertTrue(LLMS_FULL_TXT.is_file(), msg=f"missing public doc: {LLMS_FULL_TXT}")
+        llms_full = LLMS_FULL_TXT.read_text(encoding="utf-8")
+        full_ro = re.search(
+            r"^## Read-only guarantee[^\n]*\n(.*?)(?=^## |\Z)", llms_full, flags=re.MULTILINE | re.DOTALL
+        )
+        self.assertIsNotNone(full_ro, msg="docs/llms-full.txt missing ## Read-only guarantee section")
+        assert full_ro is not None
+        for token in ("~/.local/bin/ward", "~/.cargo/bin/ward", "~/.zshrc", "~/.local/state/ward/last-audit.json", "Anthropic"):
+            self.assertIn(token, full_ro.group(1), msg=f"docs/llms-full.txt ## Read-only guarantee missing {token}")
+
+        full_faq = re.search(r"^## FAQ\s*\n(.*?)(?=^## |\Z)", llms_full, flags=re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(full_faq, msg="docs/llms-full.txt missing ## FAQ section")
+        assert full_faq is not None
+        for token in ("~/.zshrc", "~/.local/state/ward/last-audit.json", "Anthropic"):
+            self.assertIn(token, full_faq.group(1), msg=f"docs/llms-full.txt ## FAQ missing {token}")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
