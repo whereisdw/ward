@@ -1,0 +1,23 @@
+{
+  "name": "ward-audit",
+  "displayName": "ward-audit: audit what your AI coding agents did",
+  "version": "0.1.65",
+  "description": "Read-only local audit of Claude Code and Codex session logs: secret files, [masked] secrets, destructive commands, and outbound network calls. Nothing leaves your machine during ward audit.",
+  "author": {
+    "name": "Dawon Labs",
+    "url": "https://github.com/whereisdw/ward"
+  },
+  "homepage": "https://whereisdw.github.io/ward/",
+  "repository": "https://github.com/whereisdw/ward",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "security",
+    "audit",
+    "secrets",
+    "macos",
+    "cli",
+    "rust"
+  ]
+}
