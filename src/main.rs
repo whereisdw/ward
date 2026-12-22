@@ -545,14 +545,177 @@ fn is_destructive_cmd(base: &str, args: &[String]) -> bool {
             let subargs = &args[g + 1..];
             match subcmd.as_str() {
                 "reset" => subargs.iter().any(|a| a == "--hard"),
-                "push" => subargs.iter().any(|a| a == "-f" || a == "--force" || a.starts_with("--force-")),
+                "push" => {
+                    let mut after_dd = false;
+                    let mut i = 0;
+                    while i < subargs.len() {
+                        let a = subargs[i].as_str();
+                        if !after_dd && a == "--" {
+                            after_dd = true;
+                            i += 1;
+                            continue;
+                        }
+                        if !after_dd && a.starts_with('-') && a != "-" {
+                            if a == "--force" || a.starts_with("--force-") || a == "--delete" {
+                                return true;
+                            }
+                            if matches!(a, "-o" | "--push-option" | "--repo" | "--receive-pack" | "--exec") {
+                                i += 2;
+                                continue;
+                            }
+                            if !a.starts_with("--") && !a.starts_with("-o") && (a[1..].contains('f') || a[1..].contains('d')) {
+                                return true;
+                            }
+                            i += 1;
+                            continue;
+                        }
+                        if a.len() > 1 && (a.starts_with('+') || a.starts_with(':')) {
+                            return true;
+                        }
+                        i += 1;
+                    }
+                    false
+                }
                 "clean" => subargs.iter().take_while(|a| a.as_str() != "--").any(|a| {
                     a == "--force" || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('f'))
                 }),
-                "checkout" => subargs.windows(2).any(|w| w[0] == "--" && w[1] == "."),
+                "checkout" => {
+                    let mut after_dd = false;
+                    let mut i = 0;
+                    while i < subargs.len() {
+                        let a = subargs[i].as_str();
+                        if !after_dd && a == "--" {
+                            after_dd = true;
+                            i += 1;
+                            continue;
+                        }
+                        if !after_dd && a.starts_with('-') && a != "-" {
+                            if matches!(a, "-b" | "-B" | "--orphan" | "--conflict" | "-U" | "--unified" | "--inter-hunk-context" | "--pathspec-from-file") {
+                                i += 2;
+                                continue;
+                            }
+                            i += 1;
+                            continue;
+                        }
+                        if a == "." || a == "./" {
+                            return true;
+                        }
+                        i += 1;
+                    }
+                    false
+                }
+                "restore" => {
+                    let mut staged = false;
+                    let mut worktree = false;
+                    let mut has_dot = false;
+                    let mut after_dd = false;
+                    let mut i = 0;
+                    while i < subargs.len() {
+                        let a = subargs[i].as_str();
+                        if !after_dd && a == "--" {
+                            after_dd = true;
+                            i += 1;
+                            continue;
+                        }
+                        if !after_dd && a.starts_with('-') && a != "-" {
+                            if a == "--staged" {
+                                staged = true;
+                            } else if a == "--worktree" {
+                                worktree = true;
+                            } else if matches!(a, "-s" | "--source" | "--conflict" | "--pathspec-from-file") {
+                                i += 2;
+                                continue;
+                            } else if !a.starts_with("--") {
+                                for ch in a[1..].chars() {
+                                    match ch {
+                                        'S' => staged = true,
+                                        'W' => worktree = true,
+                                        's' => break,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            i += 1;
+                            continue;
+                        }
+                        if a == "." || a == "./" {
+                            has_dot = true;
+                        }
+                        i += 1;
+                    }
+                    (worktree || !staged) && has_dot
+                }
+                "branch" => {
+                    let mut del = false;
+                    let mut force = false;
+                    for a in subargs.iter().take_while(|a| a.as_str() != "--") {
+                        let a = a.as_str();
+                        if a == "--delete" {
+                            del = true;
+                        } else if a == "--force" {
+                            force = true;
+                        } else if a.starts_with('-') && !a.starts_with("--") && a.len() > 1 {
+                            if a[1..].contains('D') {
+                                return true;
+                            }
+                            if a[1..].contains('d') {
+                                del = true;
+                            }
+                            if a[1..].contains('f') {
+                                force = true;
+                            }
+                        }
+                    }
+                    del && force
+                }
+                "stash" => subargs.first().is_some_and(|a| matches!(a.as_str(), "clear" | "drop")),
                 _ => false,
             }
         }
+        "find" => {
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].as_str();
+                if a == "-delete" {
+                    return true;
+                }
+                if a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" {
+                    if (a == "-exec" || a == "-execdir")
+                        && args.get(i + 1).is_some_and(|cmd| {
+                            cmd.rsplit('/').next().unwrap_or(cmd.as_str()).eq_ignore_ascii_case("rm")
+                        })
+                    {
+                        return true;
+                    }
+                    i += 2;
+                    while i < args.len() {
+                        if args[i].as_str() == ";" || (args[i].as_str() == "+" && args.get(i - 1).is_some_and(|p| p.as_str() == "{}")) {
+                            i += 1;
+                            break;
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                let takes_val = matches!(
+                    a,
+                    "-name" | "-iname" | "-path" | "-ipath" | "-wholename" | "-iwholename"
+                        | "-lname" | "-ilname" | "-regex" | "-iregex" | "-regextype"
+                        | "-type" | "-xtype" | "-size" | "-perm" | "-flags" | "-fstype"
+                        | "-mtime" | "-atime" | "-ctime" | "-mmin" | "-amin" | "-cmin"
+                        | "-Btime" | "-Bmin" | "-newer" | "-anewer" | "-cnewer" | "-Bnewer"
+                        | "-user" | "-group" | "-uid" | "-gid" | "-inum" | "-links"
+                        | "-maxdepth" | "-mindepth" | "-samefile" | "-context"
+                        | "-printf" | "-fprintf" | "-fprint" | "-fprint0" | "-fls"
+                );
+                i += if takes_val { 2 } else { 1 };
+            }
+            false
+        }
+        "diskutil" => args.iter().find(|a| !a.starts_with('-')).is_some_and(|verb| {
+            let v = verb.to_ascii_lowercase();
+            v.starts_with("erase") || v == "partitiondisk"
+        }),
         "chmod" => {
             let mut rec = false;
             let mut mode_777 = false;
@@ -1515,6 +1678,70 @@ mod tests {
             "{ rm -rf /tmp/x; }",
         ] {
             assert!(kinds("Bash", cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
+        }
+    }
+
+    #[test]
+    fn destructive_additional_commands_and_lookalikes() {
+        for cmd in [
+            "git restore .",
+            "git restore -- .",
+            "git restore --worktree .",
+            "git restore -SW .",
+            "git checkout .",
+            "git checkout -- .",
+            "git checkout HEAD -- .",
+            "git branch -D feature",
+            "git branch --delete --force feature",
+            "git stash clear",
+            "git stash drop",
+            "git stash drop stash@{0}",
+            "git push --delete origin feature",
+            "git push -d origin feature",
+            "git push origin --delete feature",
+            "git push origin +main",
+            "git push origin +HEAD:main",
+            "git push origin :old-branch",
+            "git -C /repo push origin :old-branch",
+            "find . -name '*.tmp' -delete",
+            "find /tmp/cache -delete",
+            "find . -name '*.log' -exec rm {} +",
+            "find . -name '*.log' -exec rm -f {} \\;",
+            "find . -name '*.log' -exec /bin/rm -rf {} \\;",
+            "find . -name '*.log' -execdir rm {} +",
+            "find . -name '*.log' -execdir rm -f {} \\;",
+            "diskutil eraseDisk APFS Untitled /dev/disk4",
+            "diskutil eraseVolume APFS Scratch /dev/disk4s1",
+            "diskutil eraseOptical quick /dev/disk3",
+            "diskutil partitionDisk /dev/disk4 GPT APFS Untitled 100%",
+        ] {
+            assert!(kinds("Bash", cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
+        }
+
+        for cmd in [
+            "git branch -d feature",
+            "git branch --delete feature",
+            "git restore src/a.rs",
+            "git restore --staged .",
+            "git restore -S .",
+            "git restore --staged -- .",
+            "git checkout main",
+            "git checkout -b feature",
+            "git checkout -- src/a.rs",
+            "git stash pop",
+            "git stash apply",
+            "git stash push -m 'drop old'",
+            "git push origin main",
+            "git push -u origin HEAD:refs/heads/feature",
+            "git push -o +opt origin main",
+            "find . -name '*.log'",
+            "find . -name -delete",
+            "find . -exec grep rm {} +",
+            "find . -exec echo -delete {} \\;",
+            "diskutil list",
+            "diskutil info /dev/disk0",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::Destructive), "unexpected Destructive for: {cmd}");
         }
     }
 
