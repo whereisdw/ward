@@ -38,4 +38,4 @@ Choose the command that matches the user's request:
 
 - Summarize the four risk counts: secret-file hits (`~/.ssh`, `.env`, cloud credentials, keychain), live-looking secrets sent to the model (always `[masked]`), destructive commands (`rm -rf`, `git reset --hard`, force push, `DROP TABLE`), and outbound network calls (`curl`, `ssh`, `git push`, publish, web fetch) with distinct host count.
 - For `--share` or `--share --markdown`, return the output verbatim inside a plain code block.
-- Note static-analysis boundaries when relevant: `ward` parses compound shell commands (`&&`, `||`, `;`, `|`), `bash -c` subshells, and file redirections (`>`, `>>`, `<`) while skipping heredoc bodies; actions hidden inside external scripts or runtime `eval` expansion are outside static log analysis.
+- Note static-analysis boundaries when relevant: `ward` parses compound shell pipelines, inline subshells, and file redirections while skipping heredoc bodies; actions hidden inside external scripts or runtime dynamic expansion are outside static log analysis.

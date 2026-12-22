@@ -30,7 +30,7 @@ Full details: [Privacy](https://whereisdw.github.io/ward/ai-agent-privacy-read-o
 - **Masked secrets:** Matched API keys and private keys are always rendered as `[masked]`.
 - **Local writes:** Installing `ward` writes the CLI binary to your Homebrew prefix or `~/.cargo/bin/ward` (plus Cargo's build cache when built from source). Running `ward audit --since-last` writes a small local checkpoint at `~/.local/state/ward/last-audit.json` (timestamp, counts, and recent check dates — no file paths or secrets).
 - **AI chat output disclosure:** When this plugin runs `ward` inside an AI agent tool call, the command's stdout enters your current chat session with your AI provider. For strictly offline output, run `ward audit` directly in your local terminal.
-- **Static-analysis scope:** `ward` parses compound shell commands (`&&`, `||`, `;`, `|`), `bash -c` subshells, and file redirections (`>`, `>>`, `<`) while skipping heredoc bodies; actions hidden inside external scripts or runtime `eval` expansion are outside static log analysis.
+- **Static-analysis scope:** `ward` parses compound shell pipelines, inline subshells, and file redirections while skipping heredoc bodies; actions hidden inside external scripts or runtime dynamic expansion are outside static log analysis.
 
 ## License
 
