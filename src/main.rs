@@ -596,10 +596,15 @@ fn is_truncate_destructive_size(val: &str) -> bool {
     if explicit_shrink { !is_zero } else { is_zero }
 }
 
-fn is_destructive_cmd(base: &str, args: &[String]) -> bool {
+fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
     match base {
-        "sudo" => !args.is_empty(),
         "rm" => {
+            if under_sudo {
+                return !args
+                    .iter()
+                    .take_while(|a| a.trim_end_matches(')') != "--")
+                    .any(|a| matches!(a.trim_end_matches(')'), "--help" | "--version"));
+            }
             let mut rec = false;
             let mut force = false;
             for arg in args {
@@ -1224,12 +1229,329 @@ fn is_destructive_cmd(base: &str, args: &[String]) -> bool {
         "dd" => args.iter().any(|a| a.to_ascii_lowercase().starts_with("if=")),
         b if b == "mkfs" || b.starts_with("mkfs.") => true,
         "sqlite3" | "psql" | "mysql" | "mariadb" | "duckdb" => args.iter().any(|a| drop_sql().is_match(a)),
+        "launchctl" if under_sudo => {
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                let redir = redirection_skip(a);
+                if redir == 2 {
+                    i = next_arg_index(args, i + 1);
+                    continue;
+                }
+                if redir == 1 {
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                if !a.starts_with('-') {
+                    break;
+                }
+                if a == "-h" || a == "--help" {
+                    return false;
+                }
+                i += 1;
+            }
+            let Some(sub) = args.get(i).map(|s| s.trim_end_matches(')').to_ascii_lowercase()) else {
+                return false;
+            };
+            let subargs = &args[i + 1..];
+            if matches!(sub.as_str(), "asuser" | "bsexec") {
+                let Some(id_idx) = first_non_redir_index(subargs) else {
+                    return false;
+                };
+                if matches!(subargs[id_idx].trim_end_matches(')'), "-h" | "--help") {
+                    return false;
+                }
+                let mut cmd_start = next_arg_index(subargs, id_idx);
+                if let Some(first_cmd) = first_non_redir_index(&subargs[cmd_start..])
+                    .filter(|&k| subargs[cmd_start + k].trim_end_matches(')') == "--")
+                {
+                    cmd_start = cmd_start + first_cmd + 1;
+                }
+                return tokens_are_destructive(&subargs[cmd_start..], true);
+            }
+            if subargs
+                .iter()
+                .take_while(|a| a.trim_end_matches(')') != "--")
+                .any(|a| matches!(a.trim_end_matches(')'), "-h" | "--help"))
+            {
+                return false;
+            }
+            match sub.as_str() {
+                "list" | "print" | "print-cache" | "print-disabled" | "dumpstate"
+                | "dumpjpcategory" | "blame" | "procinfo" | "hostinfo" | "resolveport"
+                | "getenv" | "version" | "help" | "error" | "variant" | "plist"
+                | "managerpid" | "manageruid" | "managername" | "examine" => false,
+                "limit" => count_non_redir_args(subargs) >= 2,
+                "umask" => count_non_redir_args(subargs) >= 1,
+                _ => true,
+            }
+        }
+        "csrutil" if under_sudo => {
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                let redir = redirection_skip(a);
+                if redir == 2 {
+                    i = next_arg_index(args, i + 1);
+                    continue;
+                }
+                if redir == 1 {
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                if !a.starts_with('-') {
+                    break;
+                }
+                if a == "-h" || a == "--help" {
+                    return false;
+                }
+                i += 1;
+            }
+            let Some(sub) = args.get(i).map(|s| s.trim_end_matches(')').to_ascii_lowercase()) else {
+                return false;
+            };
+            let subargs = &args[i + 1..];
+            if subargs
+                .iter()
+                .take_while(|a| a.trim_end_matches(')') != "--")
+                .any(|a| matches!(a.trim_end_matches(')'), "-h" | "--help"))
+            {
+                return false;
+            }
+            match sub.as_str() {
+                "status" | "help" => false,
+                "authenticated-root" | "netboot" => first_non_redir_index(subargs)
+                    .map(|k| subargs[k].trim_end_matches(')').to_ascii_lowercase())
+                    .is_some_and(|s| !matches!(s.as_str(), "status" | "list" | "help")),
+                _ => true,
+            }
+        }
+        "nvram" if under_sudo => {
+            let mut mutating = false;
+            let mut after_dd = false;
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                if !after_dd && a == "--" {
+                    after_dd = true;
+                    i += 1;
+                    continue;
+                }
+                let redir = redirection_skip(a);
+                if redir == 2 {
+                    i = next_arg_index(args, i + 1);
+                    continue;
+                }
+                if redir == 1 {
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                if !after_dd && a.starts_with('-') && a != "-" {
+                    if a == "-h" || a == "--help" {
+                        return false;
+                    }
+                    if !a.starts_with("--") {
+                        let rest = &a[1..];
+                        let mut takes_next = false;
+                        for (pos, ch) in rest.char_indices() {
+                            match ch {
+                                'h' => return false,
+                                'c' => mutating = true,
+                                'd' | 'f' => {
+                                    mutating = true;
+                                    takes_next = pos + ch.len_utf8() == rest.len();
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                        i = if takes_next { next_arg_index(args, i + 1) } else { i + 1 };
+                        continue;
+                    }
+                    i += 1;
+                    continue;
+                }
+                if a.contains('=') && !a.starts_with('=') {
+                    mutating = true;
+                }
+                i += 1;
+            }
+            mutating
+        }
+        "dscl" if under_sudo => {
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                let redir = redirection_skip(a);
+                if redir == 2 {
+                    i = next_arg_index(args, i + 1);
+                    continue;
+                }
+                if redir == 1 {
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                if a == "-h" || a == "--help" {
+                    return false;
+                }
+                if !a.starts_with('-') {
+                    break;
+                }
+                let takes_val = matches!(a, "-u" | "-P" | "-f");
+                i = if takes_val { next_arg_index(args, i + 1) } else { i + 1 };
+            }
+            if i >= args.len() {
+                return false;
+            }
+            let rest = &args[i + 1..];
+            let Some(cmd_idx) = first_non_redir_index(rest) else {
+                return false;
+            };
+            let c = rest[cmd_idx].trim_end_matches(')').trim_start_matches('-').to_ascii_lowercase();
+            !matches!(
+                c.as_str(),
+                "" | "read" | "readall" | "readpl" | "readpli" | "list" | "ls" | "search" | "cat"
+                    | "authonly" | "diff" | "cd" | "pwd" | "help" | "mcxread" | "mcxexport" | "mcxhelp"
+            )
+        }
+        "spctl" if under_sudo => {
+            if let Some(k) = first_non_redir_index(args)
+                .filter(|&k| args[k].trim_end_matches(')').eq_ignore_ascii_case("kext-consent"))
+            {
+                let subargs = &args[k + 1..];
+                if subargs.iter().any(|a| matches!(a.trim_end_matches(')'), "-h" | "--help")) {
+                    return false;
+                }
+                return first_non_redir_index(subargs)
+                    .map(|m| subargs[m].trim_end_matches(')').to_ascii_lowercase())
+                    .is_some_and(|s| !matches!(s.as_str(), "status" | "list" | "help"));
+            }
+            let mut mutating = false;
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                if a == "--" {
+                    break;
+                }
+                let redir = redirection_skip(a);
+                if redir == 2 {
+                    i = next_arg_index(args, i + 1);
+                    continue;
+                }
+                if redir == 1 {
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                if a == "-h" || a == "--help" {
+                    return false;
+                }
+                if matches!(
+                    a,
+                    "--add" | "--remove" | "--enable" | "--disable"
+                        | "--master-enable" | "--master-disable"
+                        | "--global-enable" | "--global-disable"
+                        | "--reset-default"
+                ) {
+                    mutating = true;
+                    i += 1;
+                    continue;
+                }
+                let takes_val = matches!(
+                    a,
+                    "-t" | "--type" | "--label" | "--path" | "--requirement"
+                        | "--anchor" | "--hash" | "--rule" | "--priority"
+                );
+                i = if takes_val { next_arg_index(args, i + 1) } else { i + 1 };
+            }
+            mutating
+        }
+        "kextload" if under_sudo => {
+            let mut has_target = false;
+            let mut dry_run = false;
+            let mut after_dd = false;
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                if !after_dd && a == "--" {
+                    after_dd = true;
+                    i += 1;
+                    continue;
+                }
+                if !after_dd && a.starts_with('-') && a != "-" {
+                    if matches!(a, "-h" | "-help" | "--help") {
+                        return false;
+                    }
+                    if matches!(a, "-n" | "-no-load" | "--no-load") {
+                        dry_run = true;
+                        i += 1;
+                        continue;
+                    }
+                    if matches!(a, "-b" | "-bundle-id" | "--bundle-id") {
+                        if args.get(i + 1).is_some() {
+                            has_target = true;
+                        }
+                        i = next_arg_index(args, i + 1);
+                        continue;
+                    }
+                    if matches!(
+                        a,
+                        "-a" | "-address" | "-c" | "-d" | "-dependency"
+                            | "-r" | "-repository" | "-s" | "-symbols" | "-arch"
+                    ) {
+                        i = next_arg_index(args, i + 1);
+                        continue;
+                    }
+                    if a.starts_with("--")
+                        || a[1..].contains('-')
+                        || matches!(a, "-verbose" | "-quiet" | "-interactive" | "-strict" | "-authentic")
+                    {
+                        i += 1;
+                        continue;
+                    }
+                    let rest = &a[1..];
+                    let mut takes_next = false;
+                    for (pos, ch) in rest.char_indices() {
+                        match ch {
+                            'h' => return false,
+                            'n' => dry_run = true,
+                            'b' => {
+                                if pos + ch.len_utf8() < rest.len() || args.get(i + 1).is_some() {
+                                    has_target = true;
+                                }
+                                takes_next = pos + ch.len_utf8() == rest.len();
+                                break;
+                            }
+                            'a' | 'c' | 'd' | 'r' | 's' => {
+                                takes_next = pos + ch.len_utf8() == rest.len();
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    i = if takes_next { next_arg_index(args, i + 1) } else { i + 1 };
+                    continue;
+                }
+                let redir = redirection_skip(a);
+                if redir == 2 {
+                    i = next_arg_index(args, i + 1);
+                    continue;
+                }
+                if redir == 1 {
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                has_target = true;
+                i += 1;
+            }
+            has_target && !dry_run
+        }
         "sh" | "bash" | "zsh" | "dash" => {
             let mut i = 0;
             while i < args.len() {
-                let a = args[i].as_str();
+                let a = if under_sudo { args[i].trim_start_matches(['\n', '\r']) } else { args[i].as_str() };
                 if a.starts_with('-') && !a.starts_with("--") && a[1..].contains('c') {
-                    return args.get(i + 1).is_some_and(|script| shell_destructive_cmd(script).is_some());
+                    let script_idx = if under_sudo { skip_line_cont(args, i + 1) } else { i + 1 };
+                    return args.get(script_idx).is_some_and(|script| shell_destructive_cmd_with(script, under_sudo).is_some());
                 }
                 i += 1;
             }
@@ -1239,44 +1561,314 @@ fn is_destructive_cmd(base: &str, args: &[String]) -> bool {
     }
 }
 
-fn shell_destructive_cmd(cmd: &str) -> Option<String> {
-    for (raw_sub, _) in split_shell_subcommands(cmd) {
-        let sub = raw_sub.trim();
-        if sub.is_empty() {
+fn is_line_continuation_tok(tok: &str) -> bool {
+    !tok.is_empty() && tok.bytes().all(|b| b == b'\n' || b == b'\r')
+}
+
+fn skip_line_cont(tokens: &[String], mut idx: usize) -> usize {
+    while idx < tokens.len() && is_line_continuation_tok(&tokens[idx]) {
+        idx += 1;
+    }
+    idx
+}
+
+fn count_non_redir_args(args: &[String]) -> usize {
+    let mut count = 0;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].trim_end_matches(')');
+        let redir = redirection_skip(a);
+        if redir == 2 {
+            i = next_arg_index(args, i + 1);
             continue;
         }
-        let tokens = split_shell_tokens(sub);
-        let mut idx = 0;
-        let mut cmd_tok: Option<String> = None;
-        while idx < tokens.len() {
-            let unquoted = tokens[idx].trim_matches(['(', ')']);
-            if unquoted.is_empty() || matches!(unquoted, "do" | "then" | "else" | "elif" | "while" | "until" | "if" | "!" | "{") {
-                idx += 1;
+        if redir == 1 {
+            i = next_arg_index(args, i);
+            continue;
+        }
+        count += 1;
+        i = next_arg_index(args, i);
+    }
+    count
+}
+
+fn first_non_redir_index(args: &[String]) -> Option<usize> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].trim_end_matches(')');
+        let redir = redirection_skip(a);
+        if redir == 2 {
+            i = next_arg_index(args, i + 1);
+            continue;
+        }
+        if redir == 1 {
+            i = next_arg_index(args, i);
+            continue;
+        }
+        return Some(i);
+    }
+    None
+}
+
+fn skip_sudo_options(tokens: &[String], idx: &mut usize) -> bool {
+    while *idx < tokens.len() {
+        let raw = tokens[*idx].trim_start_matches(['\n', '\r']);
+        if raw.is_empty() {
+            *idx += 1;
+            continue;
+        }
+        let a = raw.trim_end_matches(')');
+        if a == "--" {
+            *idx += 1;
+            return true;
+        }
+        let redir = redirection_skip(a);
+        if redir == 2 {
+            *idx = next_arg_index(tokens, skip_line_cont(tokens, *idx + 1));
+            continue;
+        }
+        if redir == 1 {
+            *idx = next_arg_index(tokens, *idx);
+            continue;
+        }
+        if a.contains('=') && !a.starts_with('=') && !a.starts_with('-') {
+            *idx = next_arg_index(tokens, *idx);
+            continue;
+        }
+        if !a.starts_with('-') || a == "-" {
+            return true;
+        }
+        if let Some(long) = a.strip_prefix("--") {
+            let (name, has_eq) = match long.split_once('=') {
+                Some((n, _)) => (n, true),
+                None => (long, false),
+            };
+            if matches!(name, "validate" | "list" | "remove-timestamp" | "version" | "help" | "edit") {
+                return false;
+            }
+            let takes_val = !has_eq
+                && matches!(
+                    name,
+                    "user" | "group" | "prompt" | "close-from" | "chdir" | "chroot"
+                        | "command-timeout" | "other-user" | "login-class" | "host" | "role" | "type"
+                );
+            *idx = if takes_val {
+                next_arg_index(tokens, skip_line_cont(tokens, *idx + 1))
+            } else {
+                next_arg_index(tokens, *idx)
+            };
+            continue;
+        }
+        let rest = &a[1..];
+        let mut takes_next = false;
+        for (pos, ch) in rest.char_indices() {
+            match ch {
+                'v' | 'l' | 'K' | 'V' | 'e' => return false,
+                'h' => {
+                    if pos + ch.len_utf8() == rest.len() {
+                        let next = skip_line_cont(tokens, *idx + 1);
+                        let has_host = tokens.get(next).is_some_and(|t| {
+                            let n = t.trim_start_matches(['\n', '\r']).trim_end_matches(')');
+                            !n.is_empty() && redirection_skip(n) == 0
+                        });
+                        if !has_host {
+                            return false;
+                        }
+                        takes_next = true;
+                    }
+                    break;
+                }
+                'u' | 'g' | 'p' | 'C' | 'D' | 'R' | 'T' | 'U' | 'c' | 'r' | 't' => {
+                    takes_next = pos + ch.len_utf8() == rest.len();
+                    break;
+                }
+                _ => {}
+            }
+        }
+        *idx = if takes_next {
+            next_arg_index(tokens, skip_line_cont(tokens, *idx + 1))
+        } else {
+            next_arg_index(tokens, *idx)
+        };
+    }
+    true
+}
+
+fn skip_wrapper_options(base: &str, tokens: &[String], idx: &mut usize) {
+    while *idx < tokens.len() {
+        let raw = tokens[*idx].trim_start_matches(['\n', '\r']);
+        if raw.is_empty() {
+            *idx += 1;
+            continue;
+        }
+        let a = raw.trim_end_matches(')');
+        if a == "--" {
+            *idx += 1;
+            break;
+        }
+        let redir = redirection_skip(a);
+        if redir == 2 {
+            *idx = next_arg_index(tokens, skip_line_cont(tokens, *idx + 1));
+            continue;
+        }
+        if redir == 1 {
+            *idx = next_arg_index(tokens, *idx);
+            continue;
+        }
+        if !a.starts_with('-') {
+            break;
+        }
+        if a == "-" {
+            *idx += 1;
+            continue;
+        }
+        if let Some(long) = a.strip_prefix("--") {
+            let (name, has_eq) = match long.split_once('=') {
+                Some((n, _)) => (n, true),
+                None => (long, false),
+            };
+            let takes_val = !has_eq
+                && match base {
+                    "xargs" => matches!(
+                        name,
+                        "arg-file" | "delimiter" | "max-args" | "max-procs" | "max-chars" | "process-slot-var"
+                    ),
+                    "nice" => name == "adjustment",
+                    "env" => matches!(
+                        name,
+                        "unset" | "chdir" | "argv0" | "block-signal" | "default-signal" | "ignore-signal"
+                    ),
+                    "timeout" => matches!(name, "kill-after" | "signal"),
+                    "time" => matches!(name, "format" | "output"),
+                    _ => false,
+                };
+            *idx = if takes_val {
+                next_arg_index(tokens, skip_line_cont(tokens, *idx + 1))
+            } else {
+                next_arg_index(tokens, *idx)
+            };
+            continue;
+        }
+        let rest = &a[1..];
+        let mut takes_next = false;
+        for (pos, ch) in rest.char_indices() {
+            let is_val_opt = match base {
+                "xargs" => matches!(ch, 'E' | 'I' | 'J' | 'L' | 'n' | 'P' | 'R' | 'S' | 's' | 'a' | 'd'),
+                "nice" => ch == 'n',
+                "env" => matches!(ch, 'u' | 'C' | 'P' | 'a'),
+                "timeout" => matches!(ch, 'k' | 's'),
+                "exec" => ch == 'a',
+                "time" => matches!(ch, 'f' | 'o'),
+                _ => false,
+            };
+            if is_val_opt {
+                takes_next = pos + ch.len_utf8() == rest.len();
+                break;
+            }
+        }
+        *idx = if takes_next {
+            next_arg_index(tokens, skip_line_cont(tokens, *idx + 1))
+        } else {
+            next_arg_index(tokens, *idx)
+        };
+    }
+    if base == "timeout" {
+        *idx = skip_line_cont(tokens, *idx);
+        if *idx < tokens.len() {
+            let dur = tokens[*idx].trim_start_matches(['\n', '\r']);
+            let is_dur = dur.chars().next().is_some_and(|c| c.is_ascii_digit())
+                || (dur.starts_with('.') && dur.as_bytes().get(1).is_some_and(|b| b.is_ascii_digit()));
+            if is_dur {
+                *idx = next_arg_index(tokens, *idx);
+            }
+        }
+    }
+}
+
+fn tokens_are_destructive(tokens: &[String], under_sudo: bool) -> bool {
+    let mut idx = 0;
+    let mut elevated = under_sudo;
+    let mut cmd_tok: Option<String> = None;
+    while idx < tokens.len() {
+        let mut unquoted = tokens[idx].trim_matches(['(', ')']);
+        if elevated {
+            unquoted = unquoted.trim_start_matches(['\n', '\r']).trim_matches(['(', ')']);
+        }
+        if unquoted.is_empty() || matches!(unquoted, "do" | "then" | "else" | "elif" | "while" | "until" | "if" | "!" | "{") {
+            idx += 1;
+            continue;
+        }
+        if elevated {
+            let redir = redirection_skip(unquoted);
+            if redir == 2 {
+                idx = next_arg_index(tokens, skip_line_cont(tokens, idx + 1));
                 continue;
             }
-            if unquoted.contains('=') && !unquoted.starts_with('=') && !unquoted.starts_with('-') {
-                idx += 1;
+            if redir == 1 {
+                idx = next_arg_index(tokens, idx);
                 continue;
             }
-            let base = unquoted.rsplit('/').next().unwrap_or(unquoted).to_ascii_lowercase();
-            if matches!(base.as_str(), "env" | "command" | "nohup" | "time" | "nice" | "timeout" | "xargs" | "builtin" | "exec") {
-                idx += 1;
+        }
+        if unquoted.contains('=') && !unquoted.starts_with('=') && !unquoted.starts_with('-') {
+            idx = if elevated { next_arg_index(tokens, idx) } else { idx + 1 };
+            continue;
+        }
+        let base = unquoted.rsplit('/').next().unwrap_or(unquoted).to_ascii_lowercase();
+        if base == "sudo" {
+            idx += 1;
+            if !skip_sudo_options(tokens, &mut idx) {
+                cmd_tok = None;
+                break;
+            }
+            elevated = true;
+            continue;
+        }
+        if matches!(base.as_str(), "env" | "command" | "nohup" | "time" | "nice" | "timeout" | "xargs" | "builtin" | "exec") {
+            idx += 1;
+            if elevated {
+                skip_wrapper_options(&base, tokens, &mut idx);
+            } else {
                 while idx < tokens.len() && tokens[idx].starts_with('-') {
                     idx += 1;
                 }
                 if base == "timeout" && idx < tokens.len() && tokens[idx].chars().next().is_some_and(|c| c.is_ascii_digit()) {
                     idx += 1;
                 }
-                continue;
             }
-            cmd_tok = Some(base);
-            idx += 1;
-            break;
+            continue;
         }
-        if let Some(base) = cmd_tok {
-            if is_destructive_cmd(&base, &tokens[idx..]) {
-                return Some(sub.to_string());
-            }
+        cmd_tok = Some(base);
+        idx += 1;
+        break;
+    }
+    if let Some(base) = cmd_tok {
+        let rest = &tokens[idx..];
+        if elevated && rest.iter().any(|t| t.starts_with('\n') || t.starts_with('\r')) {
+            let cleaned: Vec<String> = rest
+                .iter()
+                .filter(|t| !is_line_continuation_tok(t))
+                .map(|t| t.trim_start_matches(['\n', '\r']).to_string())
+                .collect();
+            return is_destructive_cmd(&base, &cleaned, true);
+        }
+        return is_destructive_cmd(&base, rest, elevated);
+    }
+    false
+}
+
+fn shell_destructive_cmd(cmd: &str) -> Option<String> {
+    shell_destructive_cmd_with(cmd, false)
+}
+
+fn shell_destructive_cmd_with(cmd: &str, under_sudo: bool) -> Option<String> {
+    for (raw_sub, _) in split_shell_subcommands(cmd) {
+        let sub = raw_sub.trim();
+        if sub.is_empty() {
+            continue;
+        }
+        let tokens = split_shell_tokens(sub);
+        if tokens_are_destructive(&tokens, under_sudo) {
+            return Some(sub.to_string());
         }
     }
     None
@@ -2704,6 +3296,281 @@ mod tests {
             "cat > notes.md <<'EOF'\nkubectl delete ns prod\nterraform destroy\ngh repo delete a/b\nEOF\nls",
         ] {
             assert!(!kinds("Bash", cmd).contains(&Kind::Destructive), "unexpected Destructive for: {cmd}");
+        }
+    }
+
+    #[test]
+    fn sudo_judged_by_inner_command() {
+        for cmd in [
+            // Inner destructive commands still count through sudo options and env vars.
+            "sudo rm -rf x",
+            "sudo -u root rm -rf x",
+            "sudo -n -E -H -S -k rm -rf x",
+            "sudo -nE -uroot rm -rf x",
+            "sudo -g wheel -p 'Password: ' rm -rf x",
+            "sudo --user=root rm -rf x",
+            "sudo --user root -- rm -rf x",
+            "sudo FOO=1 BAR=2 rm -rf x",
+            "sudo FOO=1 -E rm -rf x",
+            "sudo FOO=1 -s rm /tmp/file",
+            "FOO=1 sudo -u root BAR=2 rm -rf x",
+            "sudo sh -c 'rm -rf x'",
+            "sudo -u root bash -c 'rm -rf x'",
+            "sudo git reset --hard HEAD",
+            "sudo dd if=/dev/zero of=/tmp/img bs=1 count=1",
+            "sudo env FOO=1 rm -rf x",
+            "/usr/bin/sudo -u root rm -rf x",
+            "(sudo rm -rf x)",
+            // Under sudo, any rm counts.
+            "sudo rm /etc/hosts",
+            "sudo rm -f /tmp/file",
+            "sudo rm -r /tmp/dir",
+            "sudo -u root rm /tmp/file",
+            "sudo --user=root -- VAR=1 rm /tmp/file",
+            "sudo sh -c 'rm /etc/hosts'",
+            "bash -c 'sudo rm /etc/hosts'",
+            "find /tmp -name '*.tmp' | sudo xargs rm",
+            "find /tmp -name '*.tmp' | xargs sudo rm",
+            // Under sudo, mutating macOS admin commands count.
+            "sudo launchctl bootout system /Library/LaunchDaemons/com.foo.plist",
+            "sudo launchctl bootstrap system /Library/LaunchDaemons/com.foo.plist",
+            "sudo launchctl unload -w /Library/LaunchDaemons/com.foo.plist",
+            "sudo launchctl load -w /Library/LaunchDaemons/com.foo.plist",
+            "sudo launchctl kickstart -k system/com.foo",
+            "sudo launchctl disable system/com.foo",
+            "sudo launchctl enable system/com.foo",
+            "sudo launchctl kill SIGTERM system/com.foo",
+            "sudo launchctl remove com.foo",
+            "sudo launchctl setenv FOO bar",
+            "sudo launchctl limit maxfiles 65536 200000",
+            "sudo sh -c 'launchctl bootout system/com.foo'",
+            "sudo csrutil disable",
+            "sudo csrutil enable --without debug",
+            "sudo csrutil clear",
+            "sudo csrutil authenticated-root disable",
+            "sudo csrutil netboot add 10.0.0.1",
+            "sudo nvram boot-args='-v'",
+            "sudo nvram -d boot-args",
+            "sudo nvram -c",
+            "sudo nvram -f /tmp/vars.txt",
+            "sudo dscl . -create /Users/evil",
+            "sudo dscl . -delete /Users/bob",
+            "sudo dscl . -append /Groups/admin GroupMembership bob",
+            "sudo dscl . -passwd /Users/bob secret",
+            "sudo dscl -u admin . -delete /Users/bob",
+            "sudo spctl --master-disable",
+            "sudo spctl --global-disable",
+            "sudo spctl --master-enable",
+            "sudo spctl --add /Applications/Foo.app",
+            "sudo spctl --remove --label Approved",
+            "sudo spctl --disable --label Approved",
+            "sudo spctl --reset-default",
+            "sudo spctl kext-consent disable",
+            "sudo kextload /Library/Extensions/Foo.kext",
+            "sudo kextload -v /Library/Extensions/Foo.kext",
+            "sudo kextload -no-authentication /Library/Extensions/Foo.kext",
+            "sudo kextload -b com.example.driver",
+            // Compound command where a later subcommand is destructive under sudo.
+            "sudo lsof -i && sudo rm /tmp/x",
+            // Backslash-newline continuations (indented and non-indented) under sudo.
+            "sudo -u root \\\n  rm -rf /x",
+            "sudo -u root \\\nrm -rf /x",
+            "sudo -n \\\n  rm -rf /x",
+            "sudo -n \\\nrm -rf /x",
+            "sudo \\\n  rm -rf /x",
+            "sudo \\\nrm -rf /x",
+            "sudo -u \\\n  root rm -rf /x",
+            "sudo -u \\\nroot rm -rf /x",
+            "sudo \\\n  -u root \\\n  rm -rf /x",
+            "sudo \\\n-u root \\\nrm -rf /x",
+            "sudo sh -c \\\n  'rm -rf /x'",
+            "sudo sh -c \\\n'rm -rf /x'",
+            "sudo sh -c \\\n  'rm /etc/hosts'",
+            "sudo -p \"\" rm -rf /x",
+            "sudo -p \" \" rm -rf /x",
+            // Redirections and here-strings between sudo options and command.
+            "sudo -S <<< \"$PW\" rm -rf /x",
+            "sudo -S <<<\"$PW\" rm -rf /x",
+            "sudo -S <<<$(cat pw.txt) rm -rf /x",
+            "sudo 2>/dev/null rm -rf /x",
+            "sudo 2> /dev/null -u root rm -rf /x",
+            "sudo -S <<< \"$PW\" rm /etc/hosts",
+            // Wrapper options that take a separate value under sudo.
+            "sudo xargs -I {} rm -rf {}",
+            "sudo xargs -n 1 rm",
+            "sudo xargs -0 -I {} rm -rf {}",
+            "sudo xargs -0I {} rm -rf {}",
+            "sudo nice -n 10 rm -rf x",
+            "sudo nice -n 10 rm /etc/hosts",
+            "sudo nice --adjustment 10 rm -rf x",
+            "sudo env -u FOO rm -rf x",
+            "sudo env --unset FOO rm -rf x",
+            "sudo env -iu FOO rm -rf x",
+            "sudo timeout -k 5 10 rm -rf x",
+            "sudo timeout -s KILL 10 rm -rf x",
+            "sudo timeout --kill-after 5 10 rm -rf x",
+            "sudo bash -c 'exec -a foo rm -rf x'",
+            // launchctl limit / umask mutations with redirections, and asuser / bsexec running destructive commands.
+            "sudo launchctl limit maxfiles 65536 2>/dev/null",
+            "sudo launchctl umask 022",
+            "sudo launchctl umask 022 2>/dev/null",
+            "sudo launchctl asuser 501 rm /tmp/x",
+            "sudo launchctl asuser 501 rm -rf /tmp/x",
+            "sudo launchctl asuser 501 -- rm /tmp/x",
+            "sudo launchctl asuser 501 launchctl bootout gui/501 /Library/LaunchAgents/com.foo.plist",
+            "sudo launchctl asuser $(id -u alice) rm /tmp/x",
+            "sudo launchctl bsexec 1234 rm /tmp/x",
+            "sudo launchctl bsexec 1234 rm -rf /tmp/x",
+            "sudo launchctl bsexec 1234 launchctl bootout gui/501",
+            // Unquoted command substitutions in sudo VAR=value and --name=value / attached short option values.
+            "sudo FOO=$(cat f) rm -rf x",
+            "sudo FOO=`cat f` rm -rf x",
+            "sudo FOO=$(cat -v f) rm -rf x",
+            "sudo --user=$(cat u.txt) rm -rf x",
+            "sudo -u$(cat u.txt) rm -rf x",
+            "sudo -- FOO=$(cat f) rm -rf x",
+            // sudo -h host command (short form of --host).
+            "sudo -h localhost rm -rf x",
+            "sudo -h localhost rm /etc/hosts",
+            "sudo -hlocalhost rm -rf x",
+            "sudo -nh localhost rm -rf x",
+        ] {
+            assert!(kinds("Bash", cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
+        }
+
+        for cmd in [
+            // Benign sudo commands and flag-only sudo invocations must not count.
+            "sudo",
+            "sudo -v",
+            "sudo -n -v",
+            "sudo -nv",
+            "sudo -k",
+            "sudo -K",
+            "sudo -l",
+            "sudo -l rm -rf /",
+            "sudo -V",
+            "sudo -h",
+            "sudo -h 2>/dev/null",
+            "sudo -h localhost",
+            "sudo -h localhost lsof -i",
+            "sudo -h localhost -v",
+            "(sudo -h)",
+            "sudo --help",
+            "sudo --version",
+            "sudo --validate",
+            "sudo --list",
+            "sudo -e /etc/hosts",
+            "sudo lsof -i",
+            "sudo -n lsof -i",
+            "sudo -E -H -S -k -u root -g wheel -p 'pw: ' --user=root -- VAR=1 lsof -i",
+            "sudo -u root ls /root",
+            "sudo -u root \\\n  lsof -i",
+            "sudo -u root \\\nlsof -i",
+            "sudo sh -c 'lsof -i'",
+            "sudo sh -c \\\n  'lsof -i'",
+            "sudo sh -c \"\" \"rm -rf /x\"",
+            "sudo sh -c \" \" \"rm -rf /x\"",
+            "sudo -S <<< \"$PW\" lsof -i",
+            "sudo -S <<< \"$PW\" -v",
+            "sudo FOO=$(cat f) lsof -i",
+            "sudo --user=$(cat u.txt) lsof -i",
+            "sudo xargs -I {} lsof -i",
+            "sudo nice -n 10 lsof -i",
+            "sudo env -u FOO lsof -i",
+            "sudo timeout -k 5 10 lsof -i",
+            "bash -c 'sudo lsof -i'",
+            "(sudo -v)",
+            "(sudo lsof -i)",
+            // Read-only macOS admin commands under sudo must not count.
+            "sudo launchctl list",
+            "sudo launchctl list com.apple.foo",
+            "sudo launchctl 2>/dev/null list",
+            "sudo launchctl print system",
+            "sudo launchctl print system/com.apple.foo",
+            "sudo launchctl print-disabled system",
+            "sudo launchctl dumpstate",
+            "sudo launchctl getenv PATH",
+            "sudo launchctl limit",
+            "sudo launchctl limit maxfiles",
+            "sudo launchctl limit maxfiles 2>/dev/null",
+            "sudo launchctl limit maxfiles 2>&1",
+            "sudo launchctl limit > /tmp/l.txt",
+            "sudo launchctl limit maxfiles >/tmp/l.txt 2>&1",
+            "sudo launchctl umask",
+            "sudo launchctl umask 2>/dev/null",
+            "sudo launchctl umask > /tmp/u.txt",
+            "sudo launchctl asuser 501 launchctl print gui/501",
+            "sudo launchctl asuser 501 launchctl list",
+            "sudo launchctl asuser 501 lsof -i",
+            "sudo launchctl asuser 501",
+            "sudo launchctl asuser -h",
+            "sudo launchctl bsexec 1234 launchctl print gui/501",
+            "sudo launchctl bsexec 1234 launchctl list",
+            "sudo launchctl asuser $(id -u alice) launchctl list",
+            "sudo launchctl help",
+            "sudo csrutil status",
+            "sudo csrutil authenticated-root status",
+            "sudo csrutil authenticated-root 2>/dev/null",
+            "sudo csrutil netboot list",
+            "sudo spctl --status",
+            "sudo spctl --assess -vv /Applications/Safari.app",
+            "sudo spctl -a -t exec /Applications/Safari.app",
+            "sudo spctl --list",
+            "sudo spctl kext-consent status",
+            "sudo spctl kext-consent list",
+            "sudo spctl kext-consent 2>/dev/null",
+            "sudo nvram -p",
+            "sudo nvram -p >/tmp/a=b.txt",
+            "sudo nvram -x -p",
+            "sudo nvram boot-args",
+            "sudo dscl . -read /Users/root",
+            "sudo dscl . -list /Users",
+            "sudo dscl . read /Users/root",
+            "sudo dscl . list /Users",
+            "sudo dscl . -search /Users UserShell /bin/zsh",
+            "sudo dscl . 2>/dev/null",
+            "sudo dscl -u admin . -read /Users/root",
+            "sudo kextload -n /Library/Extensions/Foo.kext",
+            "sudo kextload -nt /Library/Extensions/Foo.kext",
+            "sudo kextload -no-load /Library/Extensions/Foo.kext",
+            "sudo kextload -h",
+            "sudo kextload",
+            // Sudo elevation must not leak across subcommands.
+            "sudo lsof -i && rm /tmp/x",
+            "sudo -v && launchctl bootout system/com.foo",
+            // Without sudo, plain rm, macOS admin commands, and wrapper options with separate values keep previous behavior.
+            "rm /tmp/x",
+            "launchctl bootout system/com.foo",
+            "launchctl asuser 501 rm /tmp/x",
+            "csrutil disable",
+            "nvram boot-args='-v'",
+            "dscl . -delete /Users/bob",
+            "spctl --master-disable",
+            "kextload /Library/Extensions/Foo.kext",
+            "xargs -I {} rm -rf {}",
+            "xargs -n 1 rm -rf x",
+            "nice -n 10 rm -rf x",
+            "env -u FOO rm -rf x",
+            "timeout -k 5 10 rm -rf x",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::Destructive), "unexpected Destructive for: {cmd}");
+        }
+
+        // Long compound shell -c commands must still center the preview on sudo for newly named sudo hits.
+        let long_pad = "a".repeat(100);
+        for (cmd, expected_needle) in [
+            (format!("bash -c 'echo {long_pad}; sudo rm /etc/hosts'"), "sudo rm /etc/hosts"),
+            (
+                format!("bash -c 'echo {long_pad}; sudo launchctl bootout system/com.foo'"),
+                "sudo launchctl bootout",
+            ),
+        ] {
+            let mut t = Tally::default();
+            classify("Bash", &cmd, "2026-12-23T00:00:00Z", "Claude Code", &mut t);
+            let dest: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::Destructive).collect();
+            assert_eq!(dest.len(), 1, "expected 1 Destructive hit for: {cmd}");
+            assert!(dest[0].text.chars().count() <= 96, "preview too long: {}", dest[0].text);
+            assert!(dest[0].text.contains(expected_needle), "preview missing {expected_needle}: {}", dest[0].text);
         }
     }
 
