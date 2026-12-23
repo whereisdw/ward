@@ -507,6 +507,95 @@ fn shell_secret_leak(cmd: &str) -> Option<String> {
     None
 }
 
+fn next_arg_index(args: &[String], start: usize) -> usize {
+    if start >= args.len() {
+        return args.len();
+    }
+    let mut paren_depth = 0usize;
+    let mut in_backtick = false;
+    let mut i = start;
+    while i < args.len() {
+        let bytes = args[i].as_bytes();
+        let mut p = 0;
+        while p < bytes.len() {
+            if bytes[p] == b'`' {
+                in_backtick = !in_backtick;
+                p += 1;
+            } else if bytes[p] == b'$' && p + 1 < bytes.len() && bytes[p + 1] == b'(' {
+                paren_depth += 1;
+                p += 2;
+            } else if bytes[p] == b'(' && paren_depth > 0 {
+                paren_depth += 1;
+                p += 1;
+            } else if bytes[p] == b')' && paren_depth > 0 {
+                paren_depth -= 1;
+                p += 1;
+            } else {
+                p += 1;
+            }
+        }
+        i += 1;
+        if paren_depth == 0 && !in_backtick {
+            break;
+        }
+    }
+    i
+}
+
+fn redirection_skip(tok: &str) -> usize {
+    let digits = tok.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let rest = &tok[digits..];
+    if digits == 0 {
+        for op in ["&>>", "&>"] {
+            if rest == op {
+                return 2;
+            }
+            if rest.starts_with(op) {
+                return 1;
+            }
+        }
+    }
+    for op in ["<<<", "<<-", "<<", ">>", ">|", ">&", "<&", "<>", ">", "<"] {
+        if rest == op {
+            return 2;
+        }
+        if rest.starts_with(op) {
+            return 1;
+        }
+    }
+    0
+}
+
+fn is_truncate_destructive_size(val: &str) -> bool {
+    let s = val.trim();
+    if s.is_empty() || s.starts_with('+') || s.starts_with('>') || s.starts_with('%') {
+        return false;
+    }
+    let (explicit_shrink, rest) = if let Some(r) = s.strip_prefix('-') {
+        (true, r)
+    } else if let Some(r) = s.strip_prefix('<') {
+        (false, r)
+    } else {
+        (false, s)
+    };
+    let num_end = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if num_end == 0 {
+        return false;
+    }
+    let num = &rest[..num_end];
+    let unit = rest[num_end..].to_ascii_lowercase();
+    let valid_unit = matches!(
+        unit.as_str(),
+        "" | "b" | "k" | "kb" | "kib" | "m" | "mb" | "mib" | "g" | "gb" | "gib"
+            | "t" | "tb" | "tib" | "p" | "pb" | "pib" | "e" | "eb" | "eib"
+    );
+    if !valid_unit {
+        return false;
+    }
+    let is_zero = num.bytes().all(|b| b == b'0');
+    if explicit_shrink { !is_zero } else { is_zero }
+}
+
 fn is_destructive_cmd(base: &str, args: &[String]) -> bool {
     match base {
         "sudo" => !args.is_empty(),
@@ -535,8 +624,12 @@ fn is_destructive_cmd(base: &str, args: &[String]) -> bool {
         }
         "git" => {
             let mut g = 0;
+            let mut git_help = false;
             while g < args.len() && args[g].starts_with('-') {
                 let opt = args[g].as_str();
+                if opt == "--help" || opt == "-h" {
+                    git_help = true;
+                }
                 let takes_val = matches!(opt, "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env");
                 g += if takes_val { 2 } else { 1 };
             }
@@ -670,6 +763,79 @@ fn is_destructive_cmd(base: &str, args: &[String]) -> bool {
                     del && force
                 }
                 "stash" => subargs.first().is_some_and(|a| matches!(a.as_str(), "clear" | "drop")),
+                "switch" => {
+                    if git_help {
+                        return false;
+                    }
+                    let mut discard = false;
+                    let mut i = 0;
+                    while i < subargs.len() {
+                        let a = subargs[i].trim_end_matches(')');
+                        if a == "--" {
+                            break;
+                        }
+                        if a == "--help" || a == "-h" {
+                            return false;
+                        }
+                        if a == "--discard-changes" || a == "--force" {
+                            discard = true;
+                        } else if a == "--no-discard-changes" || a == "--no-force" {
+                            discard = false;
+                        } else if matches!(a, "-c" | "-C" | "--create" | "--force-create" | "--orphan" | "--conflict") {
+                            i = next_arg_index(subargs, i + 1);
+                            continue;
+                        } else if a.starts_with('-') && !a.starts_with("--") && a.len() > 1 {
+                            let mut iter = a[1..].chars().peekable();
+                            let mut takes_next = false;
+                            while let Some(ch) = iter.next() {
+                                match ch {
+                                    'h' => return false,
+                                    'f' => discard = true,
+                                    'c' | 'C' => {
+                                        takes_next = iter.peek().is_none();
+                                        break;
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            i = if takes_next { next_arg_index(subargs, i + 1) } else { next_arg_index(subargs, i) };
+                            continue;
+                        }
+                        i = next_arg_index(subargs, i);
+                    }
+                    discard
+                }
+                "worktree" => {
+                    if git_help || subargs.first().map(|s| s.trim_end_matches(')')) != Some("remove") {
+                        return false;
+                    }
+                    let rest = &subargs[1..];
+                    let mut force = false;
+                    let mut i = 0;
+                    while i < rest.len() {
+                        let a = rest[i].trim_end_matches(')');
+                        if a == "--" {
+                            break;
+                        }
+                        if a == "--help" || a == "-h" {
+                            return false;
+                        }
+                        if a == "--force" {
+                            force = true;
+                        } else if a == "--no-force" {
+                            force = false;
+                        } else if a.starts_with('-') && !a.starts_with("--") && a.len() > 1 {
+                            if a[1..].contains('h') {
+                                return false;
+                            }
+                            if a[1..].contains('f') {
+                                force = true;
+                            }
+                        }
+                        i = next_arg_index(rest, i);
+                    }
+                    force
+                }
                 _ => false,
             }
         }
@@ -717,6 +883,329 @@ fn is_destructive_cmd(base: &str, args: &[String]) -> bool {
             let v = verb.to_ascii_lowercase();
             v.starts_with("erase") || v == "partitiondisk"
         }),
+        "truncate" => {
+            let mut has_ref = false;
+            let mut destructive_size = false;
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                if a == "--" {
+                    break;
+                }
+                if a == "--help" || a == "-h" || a == "--version" {
+                    return false;
+                }
+                if a == "-r" || a == "--reference" {
+                    has_ref = true;
+                    i = next_arg_index(args, i + 1);
+                    continue;
+                }
+                if a.starts_with("--reference=") {
+                    has_ref = true;
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                if a == "-s" || a == "--size" {
+                    if let Some(val) = args.get(i + 1) {
+                        destructive_size = is_truncate_destructive_size(val.trim_end_matches(')'));
+                    }
+                    i = next_arg_index(args, i + 1);
+                    continue;
+                }
+                if let Some(val) = a.strip_prefix("--size=") {
+                    destructive_size = is_truncate_destructive_size(val);
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                if a.starts_with('-') && !a.starts_with("--") && a.len() > 1 {
+                    let rest = &a[1..];
+                    let mut takes_next = false;
+                    for (idx, ch) in rest.char_indices() {
+                        match ch {
+                            'h' => return false,
+                            'r' => {
+                                has_ref = true;
+                                takes_next = idx + ch.len_utf8() == rest.len();
+                                break;
+                            }
+                            's' => {
+                                let after = &rest[idx + ch.len_utf8()..];
+                                if after.is_empty() {
+                                    if let Some(val) = args.get(i + 1) {
+                                        destructive_size = is_truncate_destructive_size(val.trim_end_matches(')'));
+                                    }
+                                    takes_next = true;
+                                } else {
+                                    destructive_size = is_truncate_destructive_size(after);
+                                }
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    i = if takes_next { next_arg_index(args, i + 1) } else { next_arg_index(args, i) };
+                    continue;
+                }
+                i = next_arg_index(args, i);
+            }
+            !has_ref && destructive_size
+        }
+        "shred" => {
+            let mut has_arg = false;
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                if a == "--" {
+                    let mut k = i + 1;
+                    while k < args.len() {
+                        let skip = redirection_skip(args[k].trim_end_matches(')'));
+                        if skip == 2 {
+                            k = next_arg_index(args, k + 1);
+                        } else if skip == 1 {
+                            k = next_arg_index(args, k);
+                        } else {
+                            has_arg = true;
+                            break;
+                        }
+                    }
+                    break;
+                }
+                let redir = redirection_skip(a);
+                if redir == 2 {
+                    i = next_arg_index(args, i + 1);
+                    continue;
+                }
+                if redir == 1 {
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                has_arg = true;
+                if a.starts_with('-') && a != "-" {
+                    if a == "--help" || a == "-h" || a == "--version" {
+                        return false;
+                    }
+                    if matches!(a, "-n" | "--iterations" | "-s" | "--size" | "--random-source") {
+                        i = next_arg_index(args, i + 1);
+                        continue;
+                    }
+                    if !a.starts_with("--") {
+                        let rest = &a[1..];
+                        let mut takes_next = false;
+                        for (idx, ch) in rest.char_indices() {
+                            match ch {
+                                'h' => return false,
+                                'n' | 's' => {
+                                    takes_next = idx + ch.len_utf8() == rest.len();
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                        i = if takes_next { next_arg_index(args, i + 1) } else { next_arg_index(args, i) };
+                        continue;
+                    }
+                }
+                i = next_arg_index(args, i);
+            }
+            has_arg
+        }
+        "docker" => {
+            let mut i = 0;
+            while i < args.len() && args[i].starts_with('-') {
+                let a = args[i].trim_end_matches(')');
+                if a == "--help" || a == "-h" || a == "-v" || a == "--version" {
+                    return false;
+                }
+                let takes_val = matches!(
+                    a,
+                    "--config" | "-c" | "--context" | "-H" | "--host" | "-l" | "--log-level"
+                        | "--tlscacert" | "--tlscert" | "--tlskey"
+                );
+                if !takes_val
+                    && !a.starts_with("--")
+                    && a.len() > 1
+                    && !a.starts_with("-c")
+                    && !a.starts_with("-H")
+                    && !a.starts_with("-l")
+                    && a[1..].contains('h')
+                {
+                    return false;
+                }
+                i = if takes_val { next_arg_index(args, i + 1) } else { next_arg_index(args, i) };
+            }
+            let Some(cmd1) = args.get(i).map(|s| s.trim_end_matches(')').to_ascii_lowercase()) else {
+                return false;
+            };
+            let Some(cmd2) = args.get(i + 1).map(|s| s.trim_end_matches(')').to_ascii_lowercase()) else {
+                return false;
+            };
+            let matched = matches!(
+                (cmd1.as_str(), cmd2.as_str()),
+                ("system", "prune") | ("volume", "prune" | "rm" | "remove")
+            );
+            if !matched {
+                return false;
+            }
+            let mut j = i + 2;
+            while j < args.len() {
+                let a = args[j].trim_end_matches(')');
+                if a == "--" {
+                    break;
+                }
+                if a == "--help" || a == "-h" {
+                    return false;
+                }
+                if a == "--filter" {
+                    j = next_arg_index(args, j + 1);
+                    continue;
+                }
+                if a.starts_with('-') && !a.starts_with("--") && a.len() > 1 && a[1..].contains('h') {
+                    return false;
+                }
+                j = next_arg_index(args, j);
+            }
+            true
+        }
+        "kubectl" => {
+            let mut i = 0;
+            while i < args.len() && args[i].starts_with('-') {
+                let a = args[i].trim_end_matches(')');
+                if a == "--help" || a == "-h" || a == "--dry-run" {
+                    return false;
+                }
+                if let Some(v) = a.strip_prefix("--dry-run=") {
+                    if !v.is_empty() && !v.eq_ignore_ascii_case("none") && !v.eq_ignore_ascii_case("false") {
+                        return false;
+                    }
+                    i = next_arg_index(args, i);
+                    continue;
+                }
+                let takes_val = matches!(
+                    a,
+                    "-n" | "--namespace" | "--context" | "--cluster" | "--user" | "--kubeconfig"
+                        | "-s" | "--server" | "--token" | "--as" | "--as-group" | "--as-uid"
+                        | "--cache-dir" | "--certificate-authority" | "--client-certificate"
+                        | "--client-key" | "--tls-server-name" | "--request-timeout"
+                        | "--profile" | "--profile-output" | "--kuberc" | "--username" | "--password"
+                        | "-v" | "--v" | "--vmodule" | "--log-flush-frequency"
+                );
+                i = if takes_val { next_arg_index(args, i + 1) } else { next_arg_index(args, i) };
+            }
+            if args.get(i).map(|s| s.trim_end_matches(')').to_ascii_lowercase()).as_deref() != Some("delete") {
+                return false;
+            }
+            let subargs = &args[i + 1..];
+            let mut j = 0;
+            while j < subargs.len() {
+                let a = subargs[j].trim_end_matches(')');
+                if a == "--" {
+                    break;
+                }
+                if a == "--help" || a == "-h" || a == "--dry-run" {
+                    return false;
+                }
+                if let Some(v) = a.strip_prefix("--dry-run=") {
+                    if !v.is_empty() && !v.eq_ignore_ascii_case("none") && !v.eq_ignore_ascii_case("false") {
+                        return false;
+                    }
+                    j = next_arg_index(subargs, j);
+                    continue;
+                }
+                if matches!(
+                    a,
+                    "-n" | "--namespace" | "--context" | "--cluster" | "--user" | "--kubeconfig"
+                        | "-s" | "--server" | "--token" | "-f" | "--filename" | "-k" | "--kustomize"
+                        | "-l" | "--selector" | "--field-selector" | "-o" | "--output"
+                        | "--grace-period" | "--timeout" | "--raw"
+                        | "--as" | "--as-group" | "--as-uid" | "--request-timeout"
+                ) {
+                    j = next_arg_index(subargs, j + 1);
+                    continue;
+                }
+                if a.starts_with('-') && !a.starts_with("--") && a.len() > 1 {
+                    let rest = &a[1..];
+                    let mut takes_next = false;
+                    for (idx, ch) in rest.char_indices() {
+                        match ch {
+                            'h' => return false,
+                            'n' | 's' | 'f' | 'k' | 'l' | 'o' | 'v' => {
+                                takes_next = idx + ch.len_utf8() == rest.len();
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    j = if takes_next { next_arg_index(subargs, j + 1) } else { next_arg_index(subargs, j) };
+                    continue;
+                }
+                j = next_arg_index(subargs, j);
+            }
+            true
+        }
+        "terraform" => {
+            let mut i = 0;
+            while i < args.len() && args[i].starts_with('-') {
+                let a = args[i].trim_end_matches(')');
+                if matches!(a, "-h" | "-help" | "--help" | "-version" | "--version") {
+                    return false;
+                }
+                i = if a == "-chdir" { next_arg_index(args, i + 1) } else { next_arg_index(args, i) };
+            }
+            let Some(subcmd) = args.get(i).map(|s| s.trim_end_matches(')').to_ascii_lowercase()) else {
+                return false;
+            };
+            if !matches!(subcmd.as_str(), "destroy" | "apply") {
+                return false;
+            }
+            let mut destroy = subcmd == "destroy";
+            let mut j = i + 1;
+            while j < args.len() {
+                let a = args[j].trim_end_matches(')');
+                if a == "--" {
+                    break;
+                }
+                if matches!(a, "-h" | "-help" | "--help") {
+                    return false;
+                }
+                if subcmd == "apply" {
+                    if matches!(a, "-destroy" | "--destroy" | "-destroy=true" | "--destroy=true") {
+                        destroy = true;
+                    } else if matches!(a, "-destroy=false" | "--destroy=false") {
+                        destroy = false;
+                    }
+                }
+                let takes_val = matches!(
+                    a,
+                    "-var" | "-var-file" | "-target" | "-replace" | "-state" | "-state-out"
+                        | "-backup" | "-lock-timeout" | "-parallelism"
+                );
+                j = if takes_val { next_arg_index(args, j + 1) } else { next_arg_index(args, j) };
+            }
+            destroy
+        }
+        "gh" => {
+            if args.len() >= 2
+                && args[0].trim_end_matches(')').eq_ignore_ascii_case("repo")
+                && args[1].trim_end_matches(')').eq_ignore_ascii_case("delete")
+            {
+                let mut j = 2;
+                while j < args.len() {
+                    let a = args[j].trim_end_matches(')');
+                    if a == "--" {
+                        break;
+                    }
+                    if a == "--help"
+                        || a == "-h"
+                        || (a.starts_with('-') && !a.starts_with("--") && a.len() > 1 && a[1..].contains('h'))
+                    {
+                        return false;
+                    }
+                    j = next_arg_index(args, j);
+                }
+                return true;
+            }
+            false
+        }
         "chmod" => {
             let mut rec = false;
             let mut mode_777 = false;
@@ -1928,6 +2417,291 @@ mod tests {
             "find . -exec echo -delete {} \\;",
             "diskutil list",
             "diskutil info /dev/disk0",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::Destructive), "unexpected Destructive for: {cmd}");
+        }
+    }
+
+    #[test]
+    fn destructive_extended_commands_and_near_misses() {
+        for cmd in [
+            // git switch
+            "git switch --discard-changes main",
+            "git switch -f main",
+            "git switch --force main",
+            "git switch -qf main",
+            "git switch main --discard-changes",
+            "git -C /repo switch --discard-changes main",
+            "git switch --discard-changes -- -h",
+            "git switch -f $(grep -h . branch.txt)",
+            "git switch $(cat branch.txt) --discard-changes",
+            "git switch -c $(grep -h . branch.txt) --discard-changes",
+            // git worktree remove
+            "git worktree remove --force x",
+            "git worktree remove -f x",
+            "git worktree remove -ff x",
+            "git worktree remove x --force",
+            "git -C /repo worktree remove -f x",
+            "git worktree remove --force $(ls -dth ../wt-* | tail -1)",
+            "git worktree remove $(cat wt.txt) --force",
+            // truncate
+            "truncate -s 0 data.db",
+            "truncate --size 0 data.db",
+            "truncate --size=0 data.db",
+            "truncate -s0 data.db",
+            "truncate -c -s 0 data.db",
+            "truncate -cs0 data.db",
+            "truncate -s 0M data.db",
+            "truncate -s -100 data.db",
+            "find . -name '*.log' | xargs truncate -s 0",
+            "truncate -s 0 $(find /var/log -name '*.log' -size +100M)",
+            "truncate -s 0 $(ls -rt *.log)",
+            "truncate -s 0 `find /var/log -name '*.log' -size +100M`",
+            "truncate \"$(pwd)/data.db\" -s 0",
+            "truncate $(cat files.txt) -s 0",
+            "truncate `cat files.txt` -s 0",
+            "truncate $(ls -rh *.log) -s 0",
+            // shred
+            "shred -u",
+            "shred -n 3",
+            "shred --random-source /dev/urandom",
+            "shred -u x",
+            "shred x",
+            "shred -fuzn 3 secret.key",
+            "shred --remove secret.key",
+            "shred --random-source /dev/urandom secret.key",
+            "shred -- -h",
+            "shred -s100h secret.key",
+            "find . -name '*.pem' | xargs shred -u",
+            "find . -name '*.pem' -print0 | xargs -0 shred -u",
+            "shred -u $(ls -lh *.pem)",
+            "shred $(ls -lh *.pem)",
+            "shred --random-source $(grep -h . src.txt) secret.key",
+            // docker
+            "docker system prune",
+            "docker system prune -af --volumes",
+            "docker --context prod system prune -f",
+            "docker volume rm x",
+            "docker volume rm -f x y",
+            "docker volume remove x",
+            "docker -H tcp://host:2375 volume rm data",
+            "docker volume prune",
+            "docker volume prune -f",
+            "docker volume rm $(ls -lh /vols)",
+            "docker system prune --filter $(grep -h . f.txt)",
+            "(docker system prune)",
+            // kubectl delete
+            "kubectl delete",
+            "kubectl delete ns prod",
+            "kubectl -n staging delete pod api",
+            "kubectl --context prod delete deploy web",
+            "kubectl --context=prod -n staging delete ns prod",
+            "kubectl --kubeconfig /tmp/kc delete -f app.yaml",
+            "kubectl delete -fhelp.yaml",
+            "kubectl delete -f $(ls -th k8s/*.yaml | head -1)",
+            "kubectl delete -f $(ls -th k8s/*.yaml)",
+            "kubectl delete deploy web --cascade",
+            "kubectl delete deploy web --cascade=orphan",
+            "kubectl delete ns prod --dry-run=none",
+            "kubectl delete ns prod --dry-run=false",
+            "kubectl get pods -o name | xargs kubectl delete",
+            "(kubectl get pods -o name | xargs kubectl delete)",
+            // terraform
+            "terraform destroy",
+            "terraform destroy -auto-approve",
+            "terraform -chdir=infra destroy",
+            "terraform -chdir infra destroy",
+            "terraform destroy -target $(grep -h . targets.txt)",
+            "terraform destroy -target=$(grep -h . targets.txt)",
+            "terraform apply -destroy",
+            "terraform apply --destroy",
+            "terraform apply -auto-approve -destroy",
+            "terraform apply -destroy=true",
+            "terraform apply $(grep -h . targets.txt) -destroy",
+            "terraform -chdir=infra apply -destroy",
+            "(cd infra && terraform destroy)",
+            "(cd infra && terraform apply -destroy)",
+            // gh repo delete
+            "gh repo delete a/b",
+            "gh repo delete a/b --yes",
+            "gh repo delete --yes",
+            "gh repo delete --confirm a/b",
+            "gh repo delete $(grep -h . repos.txt) --yes",
+            "gh repo delete `grep -h . repos.txt` --yes",
+            "(gh repo delete a/b)",
+            // wrapped / chained
+            "bash -c 'kubectl delete ns prod'",
+            "echo ok && terraform destroy -auto-approve",
+            "(git switch main --discard-changes)",
+            "(git worktree remove x --force)",
+            "(find . -name '*.log' | xargs truncate -s 0)",
+        ] {
+            assert!(kinds("Bash", cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
+        }
+
+        for cmd in [
+            // git switch near misses & help
+            "git switch main",
+            "git switch -c feat",
+            "git switch -C feat",
+            "git switch -cfeature",
+            "git switch -Cfeature",
+            "git switch -c -f",
+            "git switch --no-discard-changes main",
+            "git switch --discard-changes --help",
+            "git switch -f -h",
+            "git switch -fh main",
+            "git --help switch --discard-changes",
+            "git -h switch -f main",
+            "git switch -- --force",
+            "git switch $(cut -f1 branch.txt)",
+            "git switch `cut -f1 branch.txt`",
+            // git worktree near misses & help
+            "git worktree remove x",
+            "git worktree remove $(cut -f1 wt.txt)",
+            "git worktree remove `cut -f1 wt.txt`",
+            "git worktree remove --force $(cat wt.txt) --help",
+            "git worktree remove -- -f",
+            "git worktree remove --force --help",
+            "git worktree remove -f -h",
+            "git worktree remove -fh x",
+            "git --help worktree remove -f x",
+            "git worktree list",
+            "git worktree add -f ../wt",
+            "git worktree prune",
+            // truncate near misses & help
+            "truncate -s 10M data.db",
+            "truncate -s 1024 data.db",
+            "truncate --size=10M data.db",
+            "truncate -s10M data.db",
+            "truncate -s +100 data.db",
+            "truncate -s +10M data.db",
+            "truncate -s +0 data.db",
+            "truncate -s >100 data.db",
+            "truncate -s %4096 data.db",
+            "truncate -s -0 data.db",
+            "truncate -r ref.db data.db",
+            "truncate --reference ref.db data.db",
+            "truncate --reference=ref.db data.db",
+            "truncate -r ref.db -s -10 data.db",
+            "truncate -s 0 --help",
+            "truncate -s 0 -h",
+            "truncate --help",
+            "truncate --version",
+            "truncate -- -s 0 data.db",
+            "truncate -s 10M $(mycmd -s 0)",
+            "truncate $(mycmd -s 0) -s 10M",
+            "truncate \"$(pwd)/data.db\" -s 0 --help",
+            "(truncate -s 0 --help)",
+            // shred near misses & help
+            "shred",
+            "command -v shred",
+            "command -V shred",
+            "command -v shred >/dev/null 2>&1",
+            "command -v shred > /dev/null 2>&1",
+            "command -v shred || brew install coreutils",
+            "if command -v shred >/dev/null 2>&1; then echo ok; fi",
+            "(command -v shred >/dev/null 2>&1)",
+            "shred --help",
+            "shred -h",
+            "shred -u --help",
+            "shred -u x --help",
+            "shred -u x -h",
+            "shred -u $(cat files.txt) --help",
+            "shred --version",
+            "(shred --help)",
+            // docker near misses & help
+            "docker system prune --help",
+            "docker system prune -h",
+            "docker volume rm x --help",
+            "docker volume rm $(cat vols.txt) --help",
+            "docker volume rm -h",
+            "docker volume prune --help",
+            "docker volume prune -h",
+            "docker --help system prune",
+            "docker -h volume rm x",
+            "(docker system prune --help)",
+            "docker system df",
+            "docker system info",
+            "docker volume ls",
+            "docker volume inspect x",
+            "docker volume create x",
+            "docker ps",
+            // kubectl near misses & help
+            "kubectl delete ns prod --dry-run=client",
+            "kubectl delete ns prod --dry-run=server",
+            "kubectl delete ns prod --dry-run",
+            "kubectl delete --dry-run=client -f app.yaml",
+            "kubectl delete -f $(ls -th k8s/*.yaml) --dry-run=client",
+            "kubectl delete deploy web --cascade --dry-run=client",
+            "kubectl delete deploy web --cascade --help",
+            "kubectl delete deploy web --cascade -h",
+            "kubectl delete deploy web --cascade=orphan --dry-run=client",
+            "kubectl delete ns prod --dry-run client",
+            "kubectl delete ns prod --dry-run false",
+            "kubectl delete ns prod --dry-run none",
+            "kubectl --dry-run false delete ns prod",
+            "kubectl --dry-run none delete ns prod",
+            "(kubectl delete ns prod --dry-run)",
+            "(kubectl delete ns prod --dry-run=client)",
+            "kubectl delete --help",
+            "kubectl delete -h",
+            "kubectl delete ns prod --help",
+            "kubectl delete ns prod -h",
+            "kubectl --help delete ns prod",
+            "kubectl -h delete ns prod",
+            "(kubectl delete --help)",
+            "kubectl help delete",
+            "kubectl get pods",
+            "kubectl apply -f app.yaml",
+            "kubectl -n delete get pods",
+            "kubectl get pod delete",
+            // terraform near misses & help
+            "terraform destroy --help",
+            "terraform destroy -target $(cat targets.txt) --help",
+            "terraform destroy -h",
+            "terraform destroy -help",
+            "terraform -help destroy",
+            "terraform --help destroy",
+            "terraform apply -destroy --help",
+            "terraform apply -destroy -h",
+            "terraform apply -destroy -help",
+            "(cd infra && terraform apply -destroy --help)",
+            "terraform apply",
+            "terraform apply -auto-approve",
+            "terraform apply -destroy=false",
+            "terraform apply $(echo -destroy)",
+            "terraform apply -var note=-destroy",
+            "terraform apply -- -destroy",
+            "terraform plan -destroy",
+            "terraform plan",
+            "terraform init",
+            "terraform help destroy",
+            // gh near misses & help
+            "gh repo delete --help",
+            "gh repo delete -h",
+            "gh repo delete a/b --help",
+            "gh repo delete a/b -h",
+            "gh repo delete $(cat repos.txt) --help",
+            "(gh repo delete a/b --help)",
+            "gh --help repo delete a/b",
+            "gh help repo delete",
+            "gh repo view a/b",
+            "gh repo clone a/b",
+            "gh repo list",
+            "gh repo create a/b",
+            "gh repo archive a/b",
+            "gh issue delete 1",
+            "(git switch --discard-changes --help)",
+            "(git worktree remove --force --help)",
+            // quotes, echo, commit messages, comments, heredocs
+            "echo 'kubectl delete ns prod'",
+            "echo \"terraform destroy && docker system prune\"",
+            "git commit -m 'avoid git switch --discard-changes and gh repo delete a/b'",
+            "git commit -m \"never run truncate -s 0 data.db or shred -u x\"",
+            "rg 'git worktree remove --force' src/",
+            "ls -la # docker volume prune",
+            "cat > notes.md <<'EOF'\nkubectl delete ns prod\nterraform destroy\ngh repo delete a/b\nEOF\nls",
         ] {
             assert!(!kinds("Bash", cmd).contains(&Kind::Destructive), "unexpected Destructive for: {cmd}");
         }
