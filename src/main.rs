@@ -5,9 +5,10 @@ use rayon::prelude::*;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, IsTerminal, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -1212,10 +1213,123 @@ fn load_state(path: &Path) -> Option<State> {
     Some(State { ts, iso, counts, check_days })
 }
 
-fn save_state(path: &Path, state: &State, sessions: usize, hosts: usize) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+struct TempFileGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
     }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn resolve_state_target(path: &Path) -> std::io::Result<PathBuf> {
+    const MAX_SYMLINKS: usize = 40;
+    let mut cur = path.to_path_buf();
+    for _ in 0..MAX_SYMLINKS {
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let link = std::fs::read_link(&cur)?;
+                cur = if link.is_absolute() {
+                    link
+                } else {
+                    match cur.parent() {
+                        Some(parent) if !parent.as_os_str().is_empty() => parent.join(link),
+                        _ => link,
+                    }
+                };
+            }
+            Ok(_) => return Ok(cur),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(cur),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "too many levels of symbolic links",
+    ))
+}
+
+fn create_temp_state_file(parent: &Path, target: &Path) -> std::io::Result<(File, PathBuf)> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let base = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .unwrap_or("last-audit.json");
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for _ in 0..64 {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".{base}.tmp.{pid}.{seq}.{nanos}"));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp_path) {
+            Ok(file) => return Ok((file, tmp_path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not create unique temporary state file",
+    ))
+}
+
+fn atomic_write_private_with<F>(path: &Path, write_fn: F) -> std::io::Result<()>
+where
+    F: FnOnce(&mut File) -> std::io::Result<()>,
+{
+    let target = resolve_state_target(path)?;
+    let parent = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => {
+            std::fs::create_dir_all(p)?;
+            p
+        }
+        _ => Path::new("."),
+    };
+    let (file, tmp_path) = create_temp_state_file(parent, &target)?;
+    let mut guard = TempFileGuard::new(tmp_path.clone());
+    {
+        let mut file = file;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        write_fn(&mut file)?;
+        file.flush()?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&tmp_path, &target)?;
+    guard.disarm();
+    if let Ok(dir) = File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+fn save_state(path: &Path, state: &State, sessions: usize, hosts: usize) -> std::io::Result<()> {
     let mut counts = serde_json::Map::new();
     for (i, k) in Kind::ALL.iter().enumerate() {
         counts.insert(k.key().into(), state.counts[i].into());
@@ -1229,7 +1343,8 @@ fn save_state(path: &Path, state: &State, sessions: usize, hosts: usize) -> std:
         "hosts": hosts,
         "check_days": state.check_days,
     });
-    std::fs::write(path, format!("{body}\n"))
+    let payload = format!("{body}\n");
+    atomic_write_private_with(path, |file| file.write_all(payload.as_bytes()))
 }
 
 fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize, days_checked_7d: Option<usize>) -> String {
@@ -1866,6 +1981,218 @@ mod tests {
         let st = State { ts: 1_709_164_800, iso: format_utc_iso(1_709_164_800), counts: [1, 2, 3, 4], check_days: days };
         save_state(&p, &st, 10, 5).unwrap();
         assert_eq!(load_state(&p), Some(st));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn unique_test_dir(tag: &str) -> PathBuf {
+        static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("ward-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn dir_entry_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn save_state_normal_save_load_and_concurrent_writers() {
+        let dir = unique_test_dir("save-normal");
+        let state_dir = dir.join("ward");
+        let p = state_dir.join("last-audit.json");
+
+        let first = State {
+            ts: 1_709_164_800,
+            iso: format_utc_iso(1_709_164_800),
+            counts: [1, 0, 2, 3],
+            check_days: vec!["2024-02-29".into()],
+        };
+        save_state(&p, &first, 7, 2).unwrap();
+        assert_eq!(load_state(&p), Some(first));
+        assert_eq!(dir_entry_names(&state_dir), vec!["last-audit.json"]);
+
+        let second = State {
+            ts: 1_709_251_200,
+            iso: format_utc_iso(1_709_251_200),
+            counts: [0, 1, 0, 5],
+            check_days: vec!["2024-02-29".into(), "2024-03-01".into()],
+        };
+        save_state(&p, &second, 14, 4).unwrap();
+        assert_eq!(load_state(&p), Some(second));
+        assert_eq!(dir_entry_names(&state_dir), vec!["last-audit.json"]);
+
+        // Concurrent writers must never share a temporary file or produce a partial state file.
+        let handles: Vec<_> = (0..6usize)
+            .map(|worker| {
+                let path = p.clone();
+                std::thread::spawn(move || {
+                    for iter in 0..8usize {
+                        let ts = 1_709_300_000 + (worker as u64) * 100 + iter as u64;
+                        let st = State {
+                            ts,
+                            iso: format_utc_iso(ts),
+                            counts: [worker, iter, 0, 1],
+                            check_days: vec!["2024-03-01".into()],
+                        };
+                        save_state(&path, &st, worker + iter, iter).unwrap();
+                        let loaded = load_state(&path).expect("state must always be readable and valid");
+                        assert!(loaded.ts >= 1_709_251_200);
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert!(load_state(&p).is_some());
+        assert_eq!(dir_entry_names(&state_dir), vec!["last-audit.json"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn save_state_failed_write_keeps_old_file_and_leaves_no_temp_file() {
+        let dir = unique_test_dir("save-fail");
+        let state_dir = dir.join("ward");
+        let p = state_dir.join("last-audit.json");
+
+        let original = State {
+            ts: 1_709_164_800,
+            iso: format_utc_iso(1_709_164_800),
+            counts: [2, 1, 3, 4],
+            check_days: vec!["2024-02-28".into(), "2024-02-29".into()],
+        };
+        save_state(&p, &original, 10, 5).unwrap();
+        let original_bytes = std::fs::read(&p).unwrap();
+
+        // Mid-write failure (e.g., disk full after partial write) must keep the old file intact and remove the temp file.
+        let err = atomic_write_private_with(&p, |f| {
+            f.write_all(b"{\"version\":\"0.1\",\"ts\":999")?;
+            Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
+        })
+        .expect_err("simulated disk-full write must fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(std::fs::read(&p).unwrap(), original_bytes);
+        assert_eq!(load_state(&p), Some(original.clone()));
+        assert_eq!(dir_entry_names(&state_dir), vec!["last-audit.json"]);
+
+        // Rename failure (destination is a directory) must fail and remove the temporary file.
+        let blocking_dir = dir.join("blocked");
+        let target_is_dir = blocking_dir.join("last-audit.json");
+        std::fs::create_dir_all(&target_is_dir).unwrap();
+        assert!(save_state(&target_is_dir, &original, 1, 1).is_err());
+        assert!(target_is_dir.is_dir());
+        assert_eq!(dir_entry_names(&blocking_dir), vec!["last-audit.json"]);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_state_permissions_are_owner_only_0600() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = unique_test_dir("save-perms");
+        let state_dir = dir.join("ward");
+        let p = state_dir.join("last-audit.json");
+
+        let st = State {
+            ts: 1_709_164_800,
+            iso: format_utc_iso(1_709_164_800),
+            counts: [1, 2, 0, 1],
+            check_days: vec!["2024-02-29".into()],
+        };
+        save_state(&p, &st, 5, 2).unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "expected 0600 permissions, got {:o}", mode);
+
+        // Even if an existing state file had looser permissions, replacing it must restore 0600.
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        save_state(&p, &st, 6, 3).unwrap();
+        let mode_after = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode_after, 0o600, "expected 0600 permissions after overwrite, got {:o}", mode_after);
+
+        // Temporary file must already be 0600 while being written (never world-readable).
+        atomic_write_private_with(&p, |f| {
+            let tmp_mode = f.metadata()?.permissions().mode() & 0o777;
+            assert_eq!(tmp_mode, 0o600, "temp file must be 0600 during write, got {:o}", tmp_mode);
+            f.write_all(b"{\"ts\":1709164800}\n")
+        })
+        .unwrap();
+        assert_eq!(dir_entry_names(&state_dir), vec!["last-audit.json"]);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_state_follows_and_preserves_symlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = unique_test_dir("save-symlink");
+        let link_dir = dir.join("state");
+        let target_dir = dir.join("real");
+        std::fs::create_dir_all(&link_dir).unwrap();
+        std::fs::create_dir_all(&target_dir).unwrap();
+
+        let target_path = target_dir.join("real-audit.json");
+        let link_path = link_dir.join("last-audit.json");
+        let initial = State {
+            ts: 1_709_164_800,
+            iso: format_utc_iso(1_709_164_800),
+            counts: [1, 0, 0, 0],
+            check_days: vec!["2024-02-29".into()],
+        };
+        save_state(&target_path, &initial, 3, 1).unwrap();
+        symlink(&target_path, &link_path).unwrap();
+
+        let updated = State {
+            ts: 1_709_251_200,
+            iso: format_utc_iso(1_709_251_200),
+            counts: [0, 2, 1, 3],
+            check_days: vec!["2024-02-29".into(), "2024-03-01".into()],
+        };
+        save_state(&link_path, &updated, 9, 4).unwrap();
+
+        assert!(std::fs::symlink_metadata(&link_path).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_link(&link_path).unwrap(), target_path);
+        assert_eq!(load_state(&link_path), Some(updated.clone()));
+        assert_eq!(load_state(&target_path), Some(updated.clone()));
+        assert_eq!(std::fs::metadata(&target_path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(dir_entry_names(&link_dir), vec!["last-audit.json"]);
+        assert_eq!(dir_entry_names(&target_dir), vec!["real-audit.json"]);
+
+        // Failed write through a symlink keeps both the symlink and the previous target contents intact.
+        assert!(
+            atomic_write_private_with(&link_path, |f| {
+                f.write_all(b"{\"ts\":")?;
+                Err(std::io::Error::new(std::io::ErrorKind::WriteZero, "interrupted"))
+            })
+            .is_err()
+        );
+        assert!(std::fs::symlink_metadata(&link_path).unwrap().file_type().is_symlink());
+        assert_eq!(load_state(&target_path), Some(updated.clone()));
+        assert_eq!(dir_entry_names(&link_dir), vec!["last-audit.json"]);
+        assert_eq!(dir_entry_names(&target_dir), vec!["real-audit.json"]);
+
+        // Relative dangling symlink creates the target file and keeps the relative symlink intact.
+        let rel_link = link_dir.join("relative.json");
+        let rel_target = PathBuf::from("../rel-dest/state.json");
+        symlink(&rel_target, &rel_link).unwrap();
+        save_state(&rel_link, &updated, 4, 2).unwrap();
+        assert!(std::fs::symlink_metadata(&rel_link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_link(&rel_link).unwrap(), rel_target);
+        assert_eq!(load_state(&rel_link), Some(updated));
+        let resolved_rel = dir.join("rel-dest").join("state.json");
+        assert_eq!(std::fs::metadata(&resolved_rel).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(dir_entry_names(&dir.join("rel-dest")), vec!["state.json"]);
+
         std::fs::remove_dir_all(&dir).ok();
     }
 
