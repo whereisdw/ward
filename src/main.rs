@@ -2676,7 +2676,11 @@ fn display_path(p: &Path) -> String {
 fn merge_check_days(prev: &[String], now_secs: u64) -> Vec<String> {
     let cutoff_day = day(&format_utc_iso(now_secs.saturating_sub(6 * 86_400)));
     let today = day(&format_utc_iso(now_secs));
-    let mut days: BTreeSet<String> = prev.iter().filter(|d| d.as_str() >= cutoff_day.as_str()).cloned().collect();
+    let mut days: BTreeSet<String> = prev
+        .iter()
+        .filter(|d| d.as_str() >= cutoff_day.as_str() && d.as_str() <= today.as_str())
+        .cloned()
+        .collect();
     days.insert(today);
     days.into_iter().collect()
 }
@@ -2695,6 +2699,234 @@ fn load_state(path: &Path) -> Option<State> {
         .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
         .unwrap_or_default();
     Some(State { ts, iso, counts, check_days })
+}
+
+const MAX_FUTURE_CHECKPOINT_SECS: u64 = 5 * 60;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedCheckpoint {
+    prev: Option<State>,
+    check_days: Vec<String>,
+    ignored_future_iso: Option<String>,
+}
+
+fn resolve_checkpoint(loaded: Option<State>, now_secs: u64) -> ResolvedCheckpoint {
+    let Some(mut state) = loaded else {
+        return ResolvedCheckpoint { prev: None, check_days: Vec::new(), ignored_future_iso: None };
+    };
+    let today = day(&format_utc_iso(now_secs));
+    state.check_days.retain(|d| d.as_str() <= today.as_str());
+    if state.ts.saturating_sub(now_secs) > MAX_FUTURE_CHECKPOINT_SECS {
+        let ignored_iso = format_utc_iso(state.ts);
+        return ResolvedCheckpoint {
+            prev: None,
+            check_days: state.check_days,
+            ignored_future_iso: Some(ignored_iso),
+        };
+    }
+    if state.ts > now_secs {
+        state.ts = now_secs;
+        state.iso = format_utc_iso(now_secs);
+    }
+    let check_days = state.check_days.clone();
+    ResolvedCheckpoint { prev: Some(state), check_days, ignored_future_iso: None }
+}
+
+fn future_checkpoint_notice(ignored_iso: Option<&str>) -> Option<String> {
+    let iso = ignored_iso?;
+    let shown = iso.replace('T', " ");
+    let shown = shown.trim_end_matches('Z');
+    Some(format!("Last checkpoint ({shown} UTC) was ahead of the clock and was not used."))
+}
+
+#[cfg(test)]
+mod checkpoint_clock_tests {
+    use super::*;
+
+    fn iso_secs(s: &str) -> u64 {
+        parse_iso_utc(s).unwrap().0 as u64
+    }
+
+    #[test]
+    fn far_ahead_checkpoint_is_ignored_and_replaced() {
+        let now_secs = iso_secs("2026-12-23T12:00:00Z");
+        let far_secs = now_secs + 7_200; // 2 hours ahead
+
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ward-clock-far-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let state_file = dir.join("last-audit.json");
+        let future_state = State {
+            ts: far_secs,
+            iso: format_utc_iso(far_secs),
+            counts: [1, 0, 2, 0],
+            check_days: vec!["2026-12-21".into(), "2026-12-22".into(), "2026-12-25".into()],
+        };
+        save_state(&state_file, &future_state, 3, 1).unwrap();
+
+        let loaded = load_state(&state_file);
+        let resolved = resolve_checkpoint(loaded, now_secs);
+        assert_eq!(resolved.prev, None);
+        assert_eq!(resolved.check_days, vec!["2026-12-21", "2026-12-22"]);
+        assert_eq!(resolved.ignored_future_iso.as_deref(), Some("2026-12-23T14:00:00Z"));
+
+        // Behaves as the first --since-last run using --days.
+        let (since, since_iso) = window_since(now_secs, 30, resolved.prev.as_ref());
+        assert_eq!(since, UNIX_EPOCH + Duration::from_secs(now_secs - 30 * 86_400));
+        assert_eq!(since_iso, "2026-11-23T12:00:00Z");
+
+        // Normal output notice is a single line stating the checkpoint was ahead of the clock and not used.
+        let note = future_checkpoint_notice(resolved.ignored_future_iso.as_deref()).expect("expected notice");
+        assert!(!note.contains('\n') && !note.contains('\r'), "notice must be one line: {note:?}");
+        assert!(note.contains("2026-12-23 14:00:00 UTC"), "missing timestamp: {note}");
+        assert!(note.contains("ahead of the clock"), "missing clock wording: {note}");
+        assert!(note.contains("not used"), "missing unused wording: {note}");
+
+        // Merged check_days preserves valid past days, drops future ones, and adds today; new checkpoint saves now.
+        let merged = merge_check_days(&resolved.check_days, now_secs);
+        assert_eq!(merged, vec!["2026-12-21", "2026-12-22", "2026-12-23"]);
+        let next = State {
+            ts: now_secs,
+            iso: format_utc_iso(now_secs),
+            counts: [0; 4],
+            check_days: merged.clone(),
+        };
+        save_state(&state_file, &next, 1, 0).unwrap();
+        let reloaded = load_state(&state_file).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(reloaded.ts, now_secs);
+        assert_eq!(reloaded.iso, "2026-12-23T12:00:00Z");
+        assert_eq!(reloaded.check_days, vec!["2026-12-21", "2026-12-22", "2026-12-23"]);
+
+        // Just past the 5-minute boundary (301s ahead) is also rejected.
+        let just_over = State {
+            ts: now_secs + 301,
+            iso: format_utc_iso(now_secs + 301),
+            counts: [0; 4],
+            check_days: vec!["2026-12-22".into()],
+        };
+        let over_res = resolve_checkpoint(Some(just_over), now_secs);
+        assert_eq!(over_res.prev, None);
+        assert_eq!(over_res.check_days, vec!["2026-12-22"]);
+        assert_eq!(over_res.ignored_future_iso.as_deref(), Some("2026-12-23T12:05:01Z"));
+    }
+
+    #[test]
+    fn slightly_ahead_checkpoint_is_treated_as_now() {
+        let now_secs = iso_secs("2026-12-23T23:58:00Z");
+
+        // 1 minute ahead and exactly 5 minutes ahead (crossing UTC midnight into 2026-12-24).
+        for skew in [60u64, 300u64] {
+            let ahead_secs = now_secs + skew;
+            let st = State {
+                ts: ahead_secs,
+                iso: format_utc_iso(ahead_secs),
+                counts: [2, 1, 0, 3],
+                check_days: vec!["2026-12-22".into(), "2026-12-23".into(), "2026-12-24".into()],
+            };
+            let resolved = resolve_checkpoint(Some(st), now_secs);
+            assert_eq!(resolved.ignored_future_iso, None, "skew={skew}");
+            assert_eq!(future_checkpoint_notice(resolved.ignored_future_iso.as_deref()), None);
+
+            let prev = resolved.prev.as_ref().expect("slightly ahead checkpoint should be kept");
+            assert_eq!(prev.ts, now_secs, "skew={skew}");
+            assert_eq!(prev.iso, "2026-12-23T23:58:00Z", "skew={skew}");
+            assert_eq!(prev.counts, [2, 1, 0, 3]);
+            assert_eq!(prev.check_days, vec!["2026-12-22", "2026-12-23"]);
+            assert_eq!(resolved.check_days, vec!["2026-12-22", "2026-12-23"]);
+
+            let (since, since_iso) = window_since(now_secs, 30, resolved.prev.as_ref());
+            assert_eq!(since, UNIX_EPOCH + Duration::from_secs(now_secs));
+            assert_eq!(since_iso, "2026-12-23T23:58:00Z");
+        }
+    }
+
+    #[test]
+    fn past_checkpoint_is_used_as_is() {
+        let now_secs = iso_secs("2026-12-23T12:00:00Z");
+        let past_secs = now_secs - 3_600;
+        let st = State {
+            ts: past_secs,
+            iso: format_utc_iso(past_secs),
+            counts: [1, 2, 3, 4],
+            check_days: vec!["2026-12-22".into(), "2026-12-23".into()],
+        };
+        let resolved = resolve_checkpoint(Some(st.clone()), now_secs);
+        assert_eq!(resolved.prev, Some(st));
+        assert_eq!(resolved.check_days, vec!["2026-12-22", "2026-12-23"]);
+        assert_eq!(resolved.ignored_future_iso, None);
+        assert_eq!(future_checkpoint_notice(resolved.ignored_future_iso.as_deref()), None);
+
+        let (since, since_iso) = window_since(now_secs, 30, resolved.prev.as_ref());
+        assert_eq!(since, UNIX_EPOCH + Duration::from_secs(past_secs));
+        assert_eq!(since_iso, "2026-12-23T11:00:00Z");
+
+        // Exact current second and missing checkpoint also produce no notice.
+        let exact = State {
+            ts: now_secs,
+            iso: format_utc_iso(now_secs),
+            counts: [0; 4],
+            check_days: vec!["2026-12-23".into()],
+        };
+        let exact_res = resolve_checkpoint(Some(exact.clone()), now_secs);
+        assert_eq!(exact_res.prev, Some(exact));
+        assert_eq!(exact_res.ignored_future_iso, None);
+
+        let none_res = resolve_checkpoint(None, now_secs);
+        assert_eq!(none_res.prev, None);
+        assert!(none_res.check_days.is_empty());
+        assert_eq!(none_res.ignored_future_iso, None);
+    }
+
+    #[test]
+    fn future_days_in_check_days_are_dropped() {
+        let now_secs = iso_secs("2026-12-23T12:00:00Z");
+        let raw_days: Vec<String> = vec![
+            "2026-12-10".into(), // older than 7d window
+            "2026-12-17".into(), // oldest kept day in 7d window
+            "2026-12-22".into(), // yesterday
+            "2026-12-24".into(), // tomorrow (future)
+            "2027-05-01".into(), // far future
+        ];
+
+        // merge_check_days itself filters out future days and too-old days.
+        assert_eq!(
+            merge_check_days(&raw_days, now_secs),
+            vec!["2026-12-17", "2026-12-22", "2026-12-23"]
+        );
+
+        // Past checkpoint with stray future check_days strips them.
+        let past_with_future_days = State {
+            ts: now_secs - 600,
+            iso: format_utc_iso(now_secs - 600),
+            counts: [0; 4],
+            check_days: raw_days.clone(),
+        };
+        let past_res = resolve_checkpoint(Some(past_with_future_days), now_secs);
+        assert_eq!(past_res.check_days, vec!["2026-12-10", "2026-12-17", "2026-12-22"]);
+        assert_eq!(
+            merge_check_days(&past_res.check_days, now_secs),
+            vec!["2026-12-17", "2026-12-22", "2026-12-23"]
+        );
+
+        // Far-ahead checkpoint drops future days while preserving non-future days for the 7d streak.
+        let far_with_future_days = State {
+            ts: now_secs + 86_400,
+            iso: format_utc_iso(now_secs + 86_400),
+            counts: [0; 4],
+            check_days: raw_days,
+        };
+        let far_res = resolve_checkpoint(Some(far_with_future_days), now_secs);
+        assert_eq!(far_res.prev, None);
+        assert_eq!(far_res.check_days, vec!["2026-12-10", "2026-12-17", "2026-12-22"]);
+        assert_eq!(
+            merge_check_days(&far_res.check_days, now_secs),
+            vec!["2026-12-17", "2026-12-22", "2026-12-23"]
+        );
+    }
 }
 
 struct TempFileGuard {
@@ -3104,7 +3336,8 @@ fn main() {
     let now_secs = now.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let now_iso = format_utc_iso(now_secs);
     let spath = if since_last { state_path() } else { None };
-    let prev = spath.as_deref().and_then(load_state);
+    let ResolvedCheckpoint { prev, check_days: prev_check_days, ignored_future_iso } =
+        resolve_checkpoint(spath.as_deref().and_then(load_state), now_secs);
     let (since, since_iso_owned) = window_since(now_secs, days, prev.as_ref());
     let since_iso = Some(since_iso_owned.as_str());
     if !json && !share {
@@ -3161,7 +3394,7 @@ fn main() {
     let count_arr = [count(Kind::SecretFile), count(Kind::SecretLeak), count(Kind::Destructive), count(Kind::Network)];
     let new_risks: usize = count_arr.iter().sum();
     let (check_days, save_result) = if since_last {
-        let merged = merge_check_days(prev.as_ref().map(|p| p.check_days.as_slice()).unwrap_or(&[]), now_secs);
+        let merged = merge_check_days(&prev_check_days, now_secs);
         let next_state = State { ts: now_secs, iso: now_iso.clone(), counts: count_arr, check_days: merged.clone() };
         let res = spath.as_deref().map(|p| save_state(p, &next_state, total.sessions, total.hosts.len()));
         (merged, res)
@@ -3236,6 +3469,9 @@ fn main() {
         if total.sessions == 0 {
             println!("\nward audit · last {days} days · no Claude Code or Codex sessions found");
             println!("Looked in ~/.claude/projects and ~/.codex/sessions. Nothing to report yet — not the same as safe.");
+            if let Some(note) = future_checkpoint_notice(ignored_future_iso.as_deref()) {
+                println!("{note}");
+            }
             if let (Some(sp), Some(res)) = (&spath, &save_result) {
                 println!("{}", checkpoint_empty_baseline_line(sp, res));
             }
@@ -3250,6 +3486,9 @@ fn main() {
             n(total.actions[1]),
             started.elapsed().as_secs_f32()
         );
+        if let Some(note) = future_checkpoint_notice(ignored_future_iso.as_deref()) {
+            println!("{note}");
+        }
         if let (Some(sp), Some(res)) = (&spath, &save_result) {
             println!("{}\n", checkpoint_status_line(sp, true, check_days.len(), res));
         } else {
