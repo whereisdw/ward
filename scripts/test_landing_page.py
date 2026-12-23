@@ -788,15 +788,29 @@ class LandingPageTests(unittest.TestCase):
         self.assertIsNotNone(hero_match, msg="missing #hero-install section")
         assert hero_match is not None
         hero_html = hero_match.group(1)
+        inspect_link = f'<a id="inspect-install-link" href="{REPO_URL}/blob/main/install.sh">Inspect install.sh</a>'
+        auto_audit_note = "curl installer runs your first <code>ward audit</code> automatically"
         self.assertIn(
-            f'<a id="inspect-install-link" href="{REPO_URL}/blob/main/install.sh">Inspect install.sh</a>',
+            inspect_link,
             hero_html,
             msg="#hero-install must link directly to install.sh so visitors can inspect before piping curl | sh",
         )
         self.assertIn(
-            "runs first <code>ward audit</code> automatically",
+            auto_audit_note,
             hero_html,
-            msg="#hero-install must tell visitors the installer runs their first ward audit automatically",
+            msg="#hero-install must clearly state that the curl installer runs the user's first ward audit automatically",
+        )
+        brew_marker = '<code id="brew-cmd">'
+        self.assertIn(brew_marker, hero_html, msg="#hero-install missing #brew-cmd")
+        self.assertLess(
+            hero_html.index(auto_audit_note),
+            hero_html.index(brew_marker),
+            msg="curl installer auto-audit note must appear directly under curl command, before Homebrew",
+        )
+        self.assertLess(
+            hero_html.index(inspect_link),
+            hero_html.index(brew_marker),
+            msg="Inspect install.sh link must appear directly under curl command, before Homebrew",
         )
 
 
