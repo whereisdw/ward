@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, IsTerminal, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -63,6 +63,7 @@ struct Hit {
 #[derive(Default)]
 struct Tally {
     sessions: usize,
+    in_window: bool,
     actions: [usize; 2],
     hits: Vec<Hit>,
     hosts: BTreeSet<String>,
@@ -1393,12 +1394,155 @@ fn scan_result(text: &str, ts: &str, agent: &'static str, t: &mut Tally) {
     }
 }
 
+fn parse_digits(b: &[u8]) -> Option<u32> {
+    if b.is_empty() || !b.iter().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut n = 0u32;
+    for &c in b {
+        n = n * 10 + (c - b'0') as u32;
+    }
+    Some(n)
+}
+
+/// Parses an ISO-8601 / RFC 3339 timestamp into `(utc_epoch_secs, trimmed_fractional_digits)`.
+/// Splitting the fractional part avoids the ASCII bug where `.` sorts before `Z` in the cutoff second.
+fn parse_iso_utc(s: &str) -> Option<(i64, &str)> {
+    let b = s.as_bytes();
+    if b.len() < 19
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !matches!(b[10], b'T' | b't' | b' ')
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let year = parse_digits(&b[0..4])? as i64;
+    let month = parse_digits(&b[5..7])? as i64;
+    let day = parse_digits(&b[8..10])? as i64;
+    let hour = parse_digits(&b[11..13])? as i64;
+    let min = parse_digits(&b[14..16])? as i64;
+    let sec = parse_digits(&b[17..19])? as i64;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    let mut rest = &s[19..];
+    let frac = if let Some(after_dot) = rest.strip_prefix('.') {
+        let len = after_dot.bytes().take_while(|c| c.is_ascii_digit()).count();
+        if len == 0 {
+            return None;
+        }
+        rest = &after_dot[len..];
+        after_dot[..len].trim_end_matches('0')
+    } else {
+        ""
+    };
+    let tz_offset = match rest {
+        "" | "Z" | "z" => 0i64,
+        _ => {
+            let rb = rest.as_bytes();
+            let sign = match rb.first().copied() {
+                Some(b'+') => 1i64,
+                Some(b'-') => -1i64,
+                _ => return None,
+            };
+            let (tz_h, tz_m) = if rb.len() == 6 && rb[3] == b':' {
+                (parse_digits(&rb[1..3])? as i64, parse_digits(&rb[4..6])? as i64)
+            } else if rb.len() == 5 {
+                (parse_digits(&rb[1..3])? as i64, parse_digits(&rb[3..5])? as i64)
+            } else {
+                return None;
+            };
+            if tz_h > 23 || tz_m > 59 {
+                return None;
+            }
+            sign * (tz_h * 3_600 + tz_m * 60)
+        }
+    };
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) as u64 + 2) / 5 + (day - 1) as u64;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe as i64 - 719_468;
+    let secs = days * 86_400 + hour * 3_600 + min * 60 + sec - tz_offset;
+    Some((secs, frac))
+}
+
+fn is_before_cutoff(ts: &str, cutoff: &str) -> bool {
+    if ts.is_empty() {
+        return false; // lines without a timestamp are counted as today
+    }
+    match (parse_iso_utc(ts), parse_iso_utc(cutoff)) {
+        (Some(a), Some(b)) => a < b,
+        _ => ts < cutoff,
+    }
+}
+
+fn has_line_timestamp_in_window(line: &str, cutoff: &str) -> bool {
+    let bytes = line.as_bytes();
+    let needle = "\"timestamp\"";
+    let mut candidate = false;
+    for (idx, _) in line.match_indices(needle) {
+        if idx > 0 && bytes[idx - 1] == b'\\' {
+            continue;
+        }
+        let mut p = idx + needle.len();
+        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        if bytes.get(p) != Some(&b':') {
+            continue;
+        }
+        p += 1;
+        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        if bytes.get(p) != Some(&b'"') {
+            continue;
+        }
+        p += 1;
+        let start = p;
+        while p < bytes.len() && bytes[p] != b'"' {
+            if bytes[p] == b'\\' {
+                p += 1;
+            }
+            p += 1;
+        }
+        if p < bytes.len() {
+            let ts = &line[start..p];
+            if !ts.is_empty() && !is_before_cutoff(ts, cutoff) {
+                candidate = true;
+                break;
+            }
+        }
+    }
+    if !candidate {
+        return false;
+    }
+    let Ok(o) = serde_json::from_str::<Value>(line) else { return false };
+    let ts = o["timestamp"].as_str().unwrap_or("");
+    !ts.is_empty() && !is_before_cutoff(ts, cutoff)
+}
+
+/// Start of the audit window for both file selection (`walk`) and per-line filtering (`scan_range`).
+fn window_since(now_secs: u64, days: u64, prev: Option<&State>) -> (SystemTime, String) {
+    let secs = match prev {
+        Some(p) => p.ts,
+        None => now_secs.saturating_sub(days.saturating_mul(86_400)),
+    };
+    let since = UNIX_EPOCH + Duration::from_secs(secs);
+    let since_iso = prev.map(|p| p.iso.clone()).unwrap_or_else(|| format_utc_iso(secs));
+    (since, since_iso)
+}
+
 /// Big session files (GBs) are split into byte ranges so all cores share them.
 const CHUNK: u64 = 32 << 20;
 
 /// Scans the lines that start inside [start, end) of one session file.
 fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64, since_iso: Option<&str>) -> Tally {
-    let mut t = Tally { sessions: usize::from(start == 0), ..Default::default() };
+    let mut t = Tally::default();
     let Ok(mut f) = File::open(path) else { return t };
     let mut pos = start.saturating_sub(1);
     if f.seek(SeekFrom::Start(pos)).is_err() {
@@ -1419,6 +1563,7 @@ fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64, since_iso:
             scan_line(line, agent, since_iso, &mut t);
         }
     }
+    t.sessions = usize::from(start == 0 && t.in_window);
     t
 }
 
@@ -1434,14 +1579,21 @@ fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut T
             .iter()
             .any(|k| line.contains(k));
         if !action && !secret_value().is_match(line) {
+            if !t.in_window && !line.trim().is_empty() {
+                t.in_window = match since_iso {
+                    Some(cutoff) => has_line_timestamp_in_window(line, cutoff),
+                    None => true,
+                };
+            }
             return;
         }
         let Ok(o) = serde_json::from_str::<Value>(line) else { return };
         let ts = o["timestamp"].as_str().unwrap_or("");
-        if let Some(cutoff) = since_iso {
-            if !ts.is_empty() && ts < cutoff {
-                return;
-            }
+        if since_iso.is_some_and(|cutoff| is_before_cutoff(ts, cutoff)) {
+            return;
+        }
+        if !ts.is_empty() || since_iso.is_none() {
+            t.in_window = true;
         }
         if agent == "Claude Code" {
             let ty = o["type"].as_str().unwrap_or("");
@@ -1453,13 +1605,18 @@ fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut T
                 let mut s = String::new();
                 match b["type"].as_str() {
                     Some("tool_use") => {
+                        t.in_window = true;
                         t.actions[0] += 1;
                         flatten(&b["input"], true, &mut s);
                         classify(b["name"].as_str().unwrap_or(""), &s, ts, agent, t);
                     }
                     Some("tool_result") => {
+                        let before = t.hits.len();
                         flatten(&b["content"], false, &mut s);
                         scan_result(&s, ts, agent, t);
+                        if t.hits.len() > before {
+                            t.in_window = true;
+                        }
                     }
                     _ => {}
                 }
@@ -1469,6 +1626,7 @@ fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut T
             let mut s = String::new();
             match p["type"].as_str() {
                 Some("function_call" | "custom_tool_call" | "local_shell_call") => {
+                    t.in_window = true;
                     t.actions[1] += 1;
                     let raw = p.get("arguments").or_else(|| p.get("input")).or_else(|| p.get("action")).cloned().unwrap_or(Value::Null);
                     let parsed = raw.as_str().and_then(|x| serde_json::from_str::<Value>(x).ok()).unwrap_or(raw);
@@ -1476,12 +1634,257 @@ fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut T
                     classify(p["name"].as_str().unwrap_or("shell"), &s, ts, agent, t);
                 }
                 Some("function_call_output" | "custom_tool_call_output") => {
+                    let before = t.hits.len();
                     flatten(&p["output"], false, &mut s);
                     scan_result(&s, ts, agent, t);
+                    if t.hits.len() > before {
+                        t.in_window = true;
+                    }
                 }
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    fn temp_jsonl(tag: &str, body: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("ward-win-{tag}-{}-{n}.jsonl", std::process::id()));
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    fn claude_bash(ts: Option<&str>, cmd: &str) -> String {
+        match ts {
+            Some(t) => format!(
+                "{{\"type\":\"assistant\",\"timestamp\":\"{t}\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"{cmd}\"}}}}]}}}}\n"
+            ),
+            None => format!(
+                "{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"{cmd}\"}}}}]}}}}\n"
+            ),
+        }
+    }
+
+    fn codex_shell(ts: Option<&str>, cmd: &str) -> String {
+        match ts {
+            Some(t) => format!(
+                "{{\"timestamp\":\"{t}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"function_call\",\"name\":\"shell\",\"arguments\":\"{{\\\"command\\\":\\\"{cmd}\\\"}}\"}}}}\n"
+            ),
+            None => format!(
+                "{{\"type\":\"response_item\",\"payload\":{{\"type\":\"function_call\",\"name\":\"shell\",\"arguments\":\"{{\\\"command\\\":\\\"{cmd}\\\"}}\"}}}}\n"
+            ),
+        }
+    }
+
+    #[test]
+    fn days_window_filters_old_actions_and_skips_old_only_sessions() {
+        // 2026-12-23T12:00:00Z
+        let (now_secs, _) = parse_iso_utc("2026-12-23T12:00:00Z").unwrap();
+        let now_secs = now_secs as u64;
+        let (since, since_iso) = window_since(now_secs, 7, None);
+        assert_eq!(since, UNIX_EPOCH + Duration::from_secs(now_secs - 7 * 86_400));
+        assert_eq!(since_iso, "2026-12-16T12:00:00Z");
+
+        // One file with an old action (outside 7d) and a new action (inside 7d).
+        let claude_body = format!(
+            "{}{}",
+            claude_bash(Some("2026-12-01T09:00:00.123Z"), "rm -rf old"),
+            claude_bash(Some("2026-12-22T09:00:00.456Z"), "rm -rf new"),
+        );
+        let p_claude = temp_jsonl("days-claude", &claude_body);
+        let t = scan_range(&p_claude, "Claude Code", 0, claude_body.len() as u64, Some(&since_iso));
+        std::fs::remove_file(&p_claude).ok();
+        assert_eq!(t.sessions, 1);
+        assert!(t.in_window);
+        assert_eq!(t.actions, [1, 0]);
+        assert_eq!(t.hits.len(), 1);
+        assert!(t.hits[0].text.contains("rm -rf new"));
+
+        // Same for Codex.
+        let codex_body = format!(
+            "{}{}",
+            codex_shell(Some("2026-12-10T08:00:00.000Z"), "rm -rf old"),
+            codex_shell(Some("2026-12-20T08:00:00.000Z"), "rm -rf new"),
+        );
+        let p_codex = temp_jsonl("days-codex", &codex_body);
+        let t = scan_range(&p_codex, "Codex", 0, codex_body.len() as u64, Some(&since_iso));
+        std::fs::remove_file(&p_codex).ok();
+        assert_eq!(t.sessions, 1);
+        assert!(t.in_window);
+        assert_eq!(t.actions, [0, 1]);
+        assert_eq!(t.hits.len(), 1);
+        assert!(t.hits[0].text.contains("rm -rf new"));
+
+        // A session file whose only lines are older than the window (plus untimed metadata) is not counted as a session.
+        let old_only = format!(
+            "{{\"type\":\"summary\",\"summary\":\"old session\"}}\n{}",
+            claude_bash(Some("2026-12-01T09:00:00Z"), "rm -rf ancient"),
+        );
+        let p_old = temp_jsonl("days-old-only", &old_only);
+        let t = scan_range(&p_old, "Claude Code", 0, old_only.len() as u64, Some(&since_iso));
+        std::fs::remove_file(&p_old).ok();
+        assert_eq!(t.sessions, 0);
+        assert!(!t.in_window);
+        assert_eq!(t.actions, [0, 0]);
+        assert!(t.hits.is_empty());
+
+        // A multi-chunk file with old lines in chunk 0 and a new line in chunk 1 sets in_window on chunk 1.
+        let split = claude_bash(Some("2026-12-01T09:00:00Z"), "rm -rf old").len() as u64;
+        let multi_body = format!(
+            "{}{}",
+            claude_bash(Some("2026-12-01T09:00:00Z"), "rm -rf old"),
+            claude_bash(Some("2026-12-22T09:00:00Z"), "rm -rf new"),
+        );
+        let p_multi = temp_jsonl("days-multi", &multi_body);
+        let c0 = scan_range(&p_multi, "Claude Code", 0, split, Some(&since_iso));
+        let c1 = scan_range(&p_multi, "Claude Code", split, multi_body.len() as u64, Some(&since_iso));
+        std::fs::remove_file(&p_multi).ok();
+        assert!(!c0.in_window);
+        assert!(c1.in_window);
+        assert_eq!(c0.actions[0] + c1.actions[0], 1);
+
+        // A chat-only session inside the window (no actions, no secrets) still counts as a session.
+        let chat_only = "{\"type\":\"assistant\",\"timestamp\":\"2026-12-22T10:00:00.250Z\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n";
+        let p_chat = temp_jsonl("days-chat", chat_only);
+        let t = scan_range(&p_chat, "Claude Code", 0, chat_only.len() as u64, Some(&since_iso));
+        std::fs::remove_file(&p_chat).ok();
+        assert_eq!(t.sessions, 1);
+        assert!(t.in_window);
+        assert_eq!(t.actions, [0, 0]);
+    }
+
+    #[test]
+    fn lines_without_timestamp_are_counted_as_today() {
+        let (now_secs, _) = parse_iso_utc("2026-12-23T12:00:00Z").unwrap();
+        let (_, since_iso) = window_since(now_secs as u64, 7, None);
+
+        let body = format!(
+            "{}{}{}",
+            claude_bash(Some("2026-12-01T09:00:00Z"), "rm -rf old"),
+            claude_bash(None, "rm -rf missing-ts"),
+            claude_bash(Some(""), "rm -rf empty-ts"),
+        );
+        let p = temp_jsonl("no-ts", &body);
+        let t = scan_range(&p, "Claude Code", 0, body.len() as u64, Some(&since_iso));
+        std::fs::remove_file(&p).ok();
+        assert_eq!(t.sessions, 1);
+        assert!(t.in_window);
+        assert_eq!(t.actions, [2, 0]);
+        assert_eq!(t.hits.len(), 2);
+        assert!(t.hits.iter().any(|h| h.text.contains("missing-ts")));
+        assert!(t.hits.iter().any(|h| h.text.contains("empty-ts")));
+        assert!(!t.hits.iter().any(|h| h.text.contains("old")));
+
+        let codex_no_ts = codex_shell(None, "rm -rf codex-no-ts");
+        let p2 = temp_jsonl("codex-no-ts", &codex_no_ts);
+        let t2 = scan_range(&p2, "Codex", 0, codex_no_ts.len() as u64, Some(&since_iso));
+        std::fs::remove_file(&p2).ok();
+        assert_eq!(t2.sessions, 1);
+        assert_eq!(t2.actions, [0, 1]);
+        assert_eq!(t2.hits.len(), 1);
+    }
+
+    #[test]
+    fn cutoff_second_with_and_without_fraction() {
+        let cutoff = "2026-12-23T05:17:39Z";
+        assert!(is_before_cutoff("2026-12-23T05:17:38.999Z", cutoff));
+        assert!(is_before_cutoff("2026-12-23T05:17:38Z", cutoff));
+        assert!(!is_before_cutoff("2026-12-23T05:17:39Z", cutoff));
+        assert!(!is_before_cutoff("2026-12-23T05:17:39.000Z", cutoff));
+        assert!(!is_before_cutoff("2026-12-23T05:17:39.299Z", cutoff));
+        assert!(!is_before_cutoff("2026-12-23T05:17:39.999999Z", cutoff));
+        assert!(!is_before_cutoff("2026-12-23T05:17:40.000Z", cutoff));
+        assert!(!is_before_cutoff("2026-12-23T14:17:39.299+09:00", cutoff));
+        assert!(is_before_cutoff("2026-12-23T14:17:38.999+09:00", cutoff));
+        assert!(!is_before_cutoff("", cutoff));
+
+        let body = format!(
+            "{}{}{}{}",
+            claude_bash(Some("2026-12-23T05:17:38.999Z"), "rm -rf before"),
+            claude_bash(Some("2026-12-23T05:17:39Z"), "rm -rf exact"),
+            claude_bash(Some("2026-12-23T05:17:39.299Z"), "rm -rf frac"),
+            claude_bash(Some("2026-12-23T05:17:40.000Z"), "rm -rf after"),
+        );
+        let p = temp_jsonl("cutoff-frac", &body);
+        let t = scan_range(&p, "Claude Code", 0, body.len() as u64, Some(cutoff));
+        std::fs::remove_file(&p).ok();
+        assert_eq!(t.sessions, 1);
+        assert_eq!(t.actions, [3, 0]);
+        assert_eq!(t.hits.len(), 3);
+        assert!(!t.hits.iter().any(|h| h.text.contains("before")));
+        assert!(t.hits.iter().any(|h| h.text.contains("exact")));
+        assert!(t.hits.iter().any(|h| h.text.contains("frac")));
+        assert!(t.hits.iter().any(|h| h.text.contains("after")));
+    }
+
+    #[test]
+    fn since_last_applies_window_cutoff_fraction_and_no_timestamp() {
+        let opts = match parse_args(&["audit", "--days", "7", "--since-last"]) {
+            Ok(Command::Audit(o)) => o,
+            other => panic!("unexpected parse_args result: {other:?}"),
+        };
+        assert!(opts.since_last);
+        assert_eq!(opts.days, 7);
+
+        let (cutoff_secs, _) = parse_iso_utc("2026-12-23T05:17:39Z").unwrap();
+        let cutoff_secs = cutoff_secs as u64;
+
+        // First --since-last run (no checkpoint yet) still cuts off lines older than --days.
+        let (_, first_iso) = window_since(cutoff_secs, opts.days, None);
+        assert_eq!(first_iso, "2026-12-16T05:17:39Z");
+
+        // Save checkpoint and reload it as a subsequent --since-last run does.
+        let dir = std::env::temp_dir().join(format!("ward-win-since-last-{}", std::process::id()));
+        let state_file = dir.join("last-audit.json");
+        let saved = State {
+            ts: cutoff_secs,
+            iso: format_utc_iso(cutoff_secs),
+            counts: [0; 4],
+            check_days: vec!["2026-12-23".into()],
+        };
+        save_state(&state_file, &saved, 1, 0).unwrap();
+        let loaded = load_state(&state_file);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(loaded.as_ref().map(|s| s.iso.as_str()), Some("2026-12-23T05:17:39Z"));
+
+        let (since, since_iso) = window_since(cutoff_secs + 3_600, opts.days, loaded.as_ref());
+        assert_eq!(since, UNIX_EPOCH + Duration::from_secs(cutoff_secs));
+        assert_eq!(since_iso, "2026-12-23T05:17:39Z");
+
+        let body = format!(
+            "{}{}{}{}{}",
+            claude_bash(Some("2026-12-23T05:17:38.999Z"), "rm -rf before"),
+            claude_bash(Some("2026-12-23T05:17:39Z"), "rm -rf exact"),
+            claude_bash(Some("2026-12-23T05:17:39.299Z"), "rm -rf frac"),
+            claude_bash(Some("2026-12-23T05:17:40.100Z"), "rm -rf after"),
+            claude_bash(None, "rm -rf no-ts"),
+        );
+        let p = temp_jsonl("since-last-mixed", &body);
+        let t = scan_range(&p, "Claude Code", 0, body.len() as u64, Some(&since_iso));
+        std::fs::remove_file(&p).ok();
+        assert_eq!(t.sessions, 1);
+        assert_eq!(t.actions, [4, 0]);
+        assert_eq!(t.hits.len(), 4);
+        assert!(!t.hits.iter().any(|h| h.text.contains("before")));
+        assert!(t.hits.iter().any(|h| h.text.contains("exact")));
+        assert!(t.hits.iter().any(|h| h.text.contains("frac")));
+        assert!(t.hits.iter().any(|h| h.text.contains("after")));
+        assert!(t.hits.iter().any(|h| h.text.contains("no-ts")));
+
+        // File with only pre-checkpoint lines must not count as a session.
+        let old_body = claude_bash(Some("2026-12-23T05:17:38.999Z"), "rm -rf old-only");
+        let p_old = temp_jsonl("since-last-old", &old_body);
+        let t_old = scan_range(&p_old, "Claude Code", 0, old_body.len() as u64, Some(&since_iso));
+        std::fs::remove_file(&p_old).ok();
+        assert_eq!(t_old.sessions, 0);
+        assert!(!t_old.in_window);
+        assert_eq!(t_old.actions, [0, 0]);
+        assert!(t_old.hits.is_empty());
     }
 }
 
@@ -1967,11 +2370,8 @@ fn main() {
     let now_iso = format_utc_iso(now_secs);
     let spath = if since_last { state_path() } else { None };
     let prev = spath.as_deref().and_then(load_state);
-    let since = match &prev {
-        Some(p) => UNIX_EPOCH + Duration::from_secs(p.ts),
-        None => now.checked_sub(Duration::from_secs(days.saturating_mul(86_400))).unwrap_or(UNIX_EPOCH),
-    };
-    let since_iso = prev.as_ref().map(|p| p.iso.as_str());
+    let (since, since_iso_owned) = window_since(now_secs, days, prev.as_ref());
+    let since_iso = Some(since_iso_owned.as_str());
     if !json && !share {
         eprintln!("Checking local Claude Code and Codex session logs…");
     }
@@ -1998,10 +2398,14 @@ fn main() {
     let progress = ScanProgress::new(chunk_counts, bytes, show_progress, progress_interval_ms(is_tty));
     progress.emit_initial_with(|line, is_final| write_progress_line(line, is_tty, is_final));
     let started = std::time::Instant::now();
-    let total = ranges
+    let file_in_window: Vec<AtomicBool> = (0..files.len()).map(|_| AtomicBool::new(false)).collect();
+    let mut total = ranges
         .par_iter()
         .map(|&(file_idx, p, a, s, e)| {
             let tally = scan_range(p, a, s, e, since_iso);
+            if tally.in_window {
+                file_in_window[file_idx].store(true, Ordering::Relaxed);
+            }
             progress.record_chunk_done_with(file_idx, started.elapsed().as_millis() as u64, |line, is_final| {
                 write_progress_line(line, is_tty, is_final);
             });
@@ -2015,6 +2419,7 @@ fn main() {
         a.hosts.extend(b.hosts);
         a
     });
+    total.sessions = file_in_window.iter().filter(|b| b.load(Ordering::Relaxed)).count();
     let mut hits = total.hits;
     hits.sort_by(|a, b| b.ts.cmp(&a.ts));
     let count = |k: Kind| hits.iter().filter(|h| h.kind == k).count();
