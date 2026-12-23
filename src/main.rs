@@ -79,13 +79,14 @@ macro_rules! regex {
     };
 }
 
-regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
-regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20})");
+regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
+regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})");
 regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
 // Public halves and plain config under ~/.ssh are not secrets.
 regex!(not_secret_path, r"(?i)\S*\.pub\b|\.ssh/(config|known_hosts|authorized_keys)\b");
 regex!(keychain_cmd, r"(?i)\bsecurity\s+(find|dump)-(generic|internet)-password\b|\bsecurity\s+dump-keychain\b");
+regex!(secret_print_span, r"(?i)\bgh\s+auth\s+token\b|\bop\s+[^\n;|&`)]*\bread\b[^\n;|&`)]*op://[^\s'\x22;|&`)]+");
 regex!(redir_target, r"(?:^|[\s;&|(])(?:\d*>>?|\d*>\|?|&>>?|<)\s*([^\s;&|<>]+)");
 regex!(drop_sql, r"(?i)\bdrop\s+(table|database)\b");
 regex!(host_re, r"https?://([A-Za-z0-9.\-]+)");
@@ -162,7 +163,23 @@ fn secrets(s: &str) -> impl Iterator<Item = regex::Match<'_>> {
     secret_value().find_iter(s).filter(move |m| {
         let before = &s[..m.start()];
         let glued = before.chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || "+/_-".contains(c));
-        !glued && !["Credential=", "Credential%3D", "AWSAccessKeyId="].iter().any(|p| before.ends_with(p))
+        if glued || ["Credential=", "Credential%3D", "AWSAccessKeyId="].iter().any(|p| before.ends_with(p)) {
+            return false;
+        }
+        let matched = m.as_str();
+        if ["npm_", "SG.", "hf_", "GOCSPX-", "dop_v1_"].iter().any(|p| matched.starts_with(p)) {
+            let after = &s[m.end()..];
+            let dot_glued = matched.starts_with("SG.")
+                && ((before.ends_with('.')
+                    && before.len() >= 2
+                    && before.as_bytes()[before.len() - 2].is_ascii_alphanumeric())
+                    || (after.starts_with('.')
+                        && after.as_bytes().get(1).is_some_and(|b| b.is_ascii_alphanumeric())));
+            if dot_glued || after.chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || "+/_-".contains(c)) {
+                return false;
+            }
+        }
+        true
     })
 }
 
@@ -443,7 +460,11 @@ fn tidy_window(t: &str, span: Option<(usize, usize)>) -> String {
 
 fn tidy_secret_hit(s: &str) -> String {
     let t = tidy_normalize(s);
-    let span = secret_path().find(&t).or_else(|| keychain_cmd().find(&t)).map(|m| (m.start(), m.end()));
+    let span = secret_path()
+        .find(&t)
+        .or_else(|| keychain_cmd().find(&t))
+        .or_else(|| secret_print_span().find(&t))
+        .map(|m| (m.start(), m.end()));
     tidy_window(&t, span)
 }
 
@@ -1875,6 +1896,205 @@ fn shell_destructive_cmd_with(cmd: &str, under_sudo: bool) -> Option<String> {
     None
 }
 
+fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
+    let mut idx = 0;
+    let mut cmd_tok: Option<String> = None;
+    while idx < tokens.len() {
+        let unquoted = tokens[idx].trim_start_matches(['\n', '\r']).trim_matches(['(', ')']);
+        if unquoted.is_empty() || matches!(unquoted, "do" | "then" | "else" | "elif" | "while" | "until" | "if" | "!" | "{") {
+            idx += 1;
+            continue;
+        }
+        let redir = redirection_skip(unquoted);
+        if redir == 2 {
+            idx = next_arg_index(tokens, skip_line_cont(tokens, idx + 1));
+            continue;
+        }
+        if redir == 1 {
+            idx = next_arg_index(tokens, idx);
+            continue;
+        }
+        if unquoted.contains('=') && !unquoted.starts_with('=') && !unquoted.starts_with('-') {
+            idx = next_arg_index(tokens, idx);
+            continue;
+        }
+        let base = unquoted.rsplit('/').next().unwrap_or(unquoted).to_ascii_lowercase();
+        if base == "sudo" {
+            idx += 1;
+            if !skip_sudo_options(tokens, &mut idx) {
+                return false;
+            }
+            continue;
+        }
+        if matches!(base.as_str(), "env" | "command" | "nohup" | "time" | "nice" | "timeout" | "xargs" | "builtin" | "exec") {
+            idx += 1;
+            skip_wrapper_options(&base, tokens, &mut idx);
+            continue;
+        }
+        cmd_tok = Some(base);
+        idx += 1;
+        break;
+    }
+    let Some(base) = cmd_tok else { return false };
+    let args = &tokens[idx..];
+    match base.as_str() {
+        "gh" => {
+            args.len() >= 2
+                && args[0].trim_end_matches(')').eq_ignore_ascii_case("auth")
+                && args[1].trim_end_matches(')').eq_ignore_ascii_case("token")
+                && !args[2..]
+                    .iter()
+                    .take_while(|a| a.trim_end_matches(')') != "--")
+                    .any(|a| a.trim_end_matches(')') == "--help")
+        }
+        "op" => {
+            let mut i = 0;
+            while i < args.len() && args[i].starts_with('-') {
+                let a = args[i].trim_end_matches(')');
+                if a == "--help" || a == "-h" {
+                    return false;
+                }
+                let takes_val = matches!(a, "--account" | "--config" | "--encoding" | "--format" | "--session");
+                i += if takes_val { 2 } else { 1 };
+            }
+            if args.get(i).map(|s| s.trim_end_matches(')').eq_ignore_ascii_case("read")) != Some(true) {
+                return false;
+            }
+            let subargs = &args[i + 1..];
+            if subargs
+                .iter()
+                .take_while(|a| a.trim_end_matches(')') != "--")
+                .any(|a| matches!(a.trim_end_matches(')'), "--help" | "-h"))
+            {
+                return false;
+            }
+            subargs.iter().any(|a| {
+                let t = a.trim_end_matches(')');
+                t.len() > 5 && t.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("op://"))
+            })
+        }
+        "sh" | "bash" | "zsh" | "dash" | "fish" => {
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].as_str();
+                if a == "--" {
+                    break;
+                }
+                if a.starts_with('-') && !a.starts_with("--") && a[1..].contains('c') {
+                    return args.get(i + 1).is_some_and(|script| shell_has_secret_print_cmd(script));
+                }
+                i += 1;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn subcommand_has_secret_print_subst(sub: &str) -> bool {
+    let bytes = sub.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\\' {
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if b == b'"' {
+            in_double = !in_double;
+            i += 1;
+            continue;
+        }
+        if !in_double && b == b'\'' {
+            in_single = true;
+            i += 1;
+            continue;
+        }
+        if b == b'$' && bytes.get(i + 1) == Some(&b'(') {
+            let start = i + 2;
+            let mut depth = 1usize;
+            let mut j = start;
+            let mut sq = false;
+            let mut dq = false;
+            while j < bytes.len() && depth > 0 {
+                let c = bytes[j];
+                if sq {
+                    if c == b'\'' {
+                        sq = false;
+                    }
+                    j += 1;
+                } else if c == b'\\' {
+                    j = (j + 2).min(bytes.len());
+                } else if c == b'"' {
+                    dq = !dq;
+                    j += 1;
+                } else if !dq && c == b'\'' {
+                    sq = true;
+                    j += 1;
+                } else if !dq && c == b'(' {
+                    depth += 1;
+                    j += 1;
+                } else if !dq && c == b')' {
+                    depth -= 1;
+                    j += 1;
+                } else {
+                    j += 1;
+                }
+            }
+            let inner = if depth == 0 { &sub[start..j - 1] } else { &sub[start..] };
+            if shell_has_secret_print_cmd(inner) {
+                return true;
+            }
+            i = j;
+            continue;
+        }
+        if b == b'`' {
+            let start = i + 1;
+            let mut j = start;
+            while j < bytes.len() {
+                if bytes[j] == b'\\' {
+                    j = (j + 2).min(bytes.len());
+                } else if bytes[j] == b'`' {
+                    break;
+                } else {
+                    j += 1;
+                }
+            }
+            let inner = if j < bytes.len() { &sub[start..j] } else { &sub[start..] };
+            if shell_has_secret_print_cmd(inner) {
+                return true;
+            }
+            i = if j < bytes.len() { j + 1 } else { bytes.len() };
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn shell_has_secret_print_cmd(cmd: &str) -> bool {
+    for (raw_sub, _) in split_shell_subcommands(cmd) {
+        let sub = raw_sub.trim();
+        if sub.is_empty() {
+            continue;
+        }
+        let tokens = split_shell_tokens(sub);
+        if tokens_are_secret_print_cmd(&tokens) || subcommand_has_secret_print_subst(sub) {
+            return true;
+        }
+    }
+    false
+}
+
 fn shell_reads_or_writes_secret_file(cmd: &str) -> Option<String> {
     for (raw_sub, is_piped) in split_shell_subcommands(cmd) {
         let sub = raw_sub.trim();
@@ -1889,6 +2109,9 @@ fn shell_reads_or_writes_secret_file(cmd: &str) -> Option<String> {
             return Some(sub.to_string());
         }
         let tokens = split_shell_tokens(&cleaned);
+        if tokens_are_secret_print_cmd(&tokens) || subcommand_has_secret_print_subst(sub) {
+            return Some(sub.to_string());
+        }
         let mut idx = 0;
         let mut cmd_tok: Option<&str> = None;
         while idx < tokens.len() {
@@ -1977,8 +2200,18 @@ fn scan_result(text: &str, ts: &str, agent: &'static str, t: &mut Tally) {
             "AWS key"
         } else if s.starts_with("AIza") {
             "Google key"
+        } else if s.starts_with("GOCSPX-") {
+            "Google OAuth client secret"
         } else if s.starts_with("gh") || s.starts_with("github") {
             "GitHub token"
+        } else if s.starts_with("npm_") {
+            "npm token"
+        } else if s.starts_with("SG.") {
+            "SendGrid key"
+        } else if s.starts_with("hf_") {
+            "Hugging Face token"
+        } else if s.starts_with("dop_v1_") {
+            "DigitalOcean token"
         } else {
             "API key"
         };
@@ -4004,6 +4237,256 @@ mod tests {
         scan_result(&format!("a AKIA{} b -----BEGIN RSA PRIVATE KEY-----\n{} c -----BEGIN PRIVATE KEY----- d", "Z".repeat(16), "M".repeat(64)), "2026-12-19", "Codex", &mut t);
         assert_eq!(t.hits.len(), 2);
         assert!(t.hits.iter().all(|h| h.text.ends_with("[masked]")));
+    }
+
+    #[test]
+    fn additional_secret_files_and_commands() {
+        // New secret files: Read/Write/Edit and shell reads/writes/redirections.
+        for (tool, input) in [
+            ("Read", "/Users/a/.config/gh/hosts.yml"),
+            ("Write", "/Users/a/.config/gh/hosts.yml"),
+            ("Bash", "cat ~/.config/gh/hosts.yml"),
+            ("Bash", "echo token > ~/.config/gh/hosts.yml"),
+            ("Read", "/Users/a/.cargo/credentials.toml"),
+            ("Read", "/Users/a/.cargo/credentials"),
+            ("Edit", "/Users/a/.cargo/credentials.toml"),
+            ("Bash", "cat ~/.cargo/credentials.toml"),
+            ("Bash", "cat ~/.cargo/credentials"),
+            ("Bash", "echo token > ~/.cargo/credentials.toml"),
+            ("Read", "/repo/.dev.vars"),
+            ("Write", "/repo/.dev.vars"),
+            ("Edit", ".dev.vars"),
+            ("Bash", "cat .dev.vars"),
+            ("Bash", "head -n 5 apps/worker/.dev.vars"),
+            ("Bash", "source .dev.vars"),
+            ("Bash", "echo API_KEY=1 > .dev.vars"),
+            ("Read", "/infra/terraform.tfstate"),
+            ("Read", "terraform.tfstate"),
+            ("Read", "/infra/terraform.tfstate.backup"),
+            ("Read", "/infra/prod.tfstate.backup"),
+            ("Bash", "cat terraform.tfstate"),
+            ("Bash", "jq . infra/terraform.tfstate"),
+            ("Bash", "cat terraform.tfstate.backup"),
+            ("Bash", "cp prod.tfstate.backup /tmp/out"),
+            ("Read", "/Users/a/keys/AuthKey_ABC123.p8"),
+            ("Read", "AuthKey_ABC123.p8"),
+            ("Bash", "cat AuthKey_ABC123.p8"),
+            ("Bash", "base64 ~/Downloads/AuthKey_ABC123.p8"),
+            ("Bash", "cat SubscriptionKey_XYZ987.p8"),
+            // Commands that print a secret.
+            ("Bash", "gh auth token"),
+            ("Bash", "gh auth token -h github.com"),
+            ("Bash", "gh auth token --hostname github.com"),
+            ("Bash", "/opt/homebrew/bin/gh auth token"),
+            ("Bash", "sudo gh auth token"),
+            ("Bash", "sudo -u alice gh auth token"),
+            ("Bash", "env -u GITHUB_TOKEN gh auth token"),
+            ("Bash", "env --unset GITHUB_TOKEN gh auth token"),
+            ("Bash", "sudo -u alice env -u GITHUB_TOKEN gh auth token"),
+            ("Bash", "timeout -k 5 10 gh auth token"),
+            ("Bash", "gh auth token | pbcopy"),
+            ("Bash", "TOKEN=$(gh auth token)"),
+            ("Bash", "TOKEN=$(gh auth token | tr -d '\\n')"),
+            ("Bash", "TOKEN=`gh auth token`"),
+            ("Bash", "curl -H \"Authorization: Bearer $(gh auth token)\" https://api.github.com/user"),
+            ("Bash", "bash -c 'gh auth token'"),
+            ("Bash", "op read op://Private/API/credential"),
+            ("Bash", "op read \"op://My Vault/My Item/api key\""),
+            ("Bash", "op read 'op://Private/API/token'"),
+            ("Bash", "op read -n op://Private/API/token"),
+            ("Bash", "op read --out-file 비밀번호.txt op://Private/API/token"),
+            ("Bash", "op read --out-file 日本語ファイル.txt op://Private/API/token"),
+            ("Bash", "op read op://비밀/항목/토큰"),
+            ("Bash", "op --account my read op://Private/API/token"),
+            ("Bash", "nice -n 10 op read op://Private/API/token"),
+            ("Bash", "sudo --user alice op read op://Private/API/token"),
+            ("Bash", "SECRET=$(op read op://Private/API/token)"),
+            ("Bash", "SECRET=$(op read \"op://My Vault/Item (prod)/key\")"),
+            ("Bash", "SECRET=`op read op://Private/API/token`"),
+            ("Bash", "bash -c 'op read op://Private/API/token'"),
+        ] {
+            assert!(
+                kinds(tool, input).contains(&Kind::SecretFile),
+                "expected SecretFile for ({tool}, {input})"
+            );
+        }
+
+        // Look-alikes and non-reading commands must not count.
+        for (tool, input) in [
+            ("Read", "/repo/.dev.vars.example"),
+            ("Write", "/repo/.dev.vars.example"),
+            ("Bash", "cat .dev.vars.example"),
+            ("Bash", "cat .dev.vars.sample"),
+            ("Bash", "cat my.dev.vars"),
+            ("Bash", "ls -la .dev.vars"),
+            ("Bash", "git diff | grep .dev.vars"),
+            ("Bash", "echo '.dev.vars' >> .gitignore"),
+            ("Read", "/Users/a/.config/gh/hosts.yml.example"),
+            ("Read", "/Users/a/.config/gh/config.yml"),
+            ("Read", "/Users/a/.cargo/credentials.toml.example"),
+            ("Read", "/Users/a/.cargo/credentials.example"),
+            ("Read", "/Users/a/.cargo/config.toml"),
+            ("Read", "/infra/terraform.tfstate.example"),
+            ("Read", "/infra/terraform.tfstate.lock.info"),
+            ("Read", "/infra/main.tf"),
+            ("Read", "/Users/a/keys/AuthKey_ABC123.p8.example"),
+            ("Read", "/Users/a/notes.p80"),
+            ("Bash", "ls -la terraform.tfstate"),
+            ("Bash", "git diff | grep terraform.tfstate"),
+            ("Bash", "gh auth status"),
+            ("Bash", "gh auth login"),
+            ("Bash", "gh auth token --help"),
+            ("Bash", "sudo -l gh auth token"),
+            ("Bash", "env -u GITHUB_TOKEN gh auth status"),
+            ("Bash", "op read --help"),
+            ("Bash", "op read"),
+            ("Bash", "op read 비밀번호"),
+            ("Bash", "op read 日本語"),
+            ("Bash", "op read op://"),
+            ("Bash", "op item list"),
+            ("Bash", "op whoami"),
+            ("Bash", "echo \"gh auth token\""),
+            ("Bash", "echo 'op read op://Private/API/token'"),
+            ("Bash", "echo '$(gh auth token)'"),
+            ("Bash", "git commit -m \"avoid gh auth token and op read op://Private/API/token\""),
+            ("Bash", "rg \"gh auth token\" src/"),
+        ] {
+            assert!(
+                !kinds(tool, input).contains(&Kind::SecretFile),
+                "unexpected SecretFile for ({tool}, {input})"
+            );
+        }
+
+        // Long compound commands center preview on the matched secret command.
+        let long_pad = "a".repeat(100);
+        for (cmd, needle, forbidden_prefix) in [
+            (format!("git status {long_pad} && gh auth token"), "gh auth token", "git status"),
+            (format!("git status {long_pad} && op read op://Private/API/token"), "op read op://", "git status"),
+        ] {
+            let mut t = Tally::default();
+            classify("Bash", &cmd, "2026-12-23T00:00:00Z", "Claude Code", &mut t);
+            let sf: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::SecretFile).collect();
+            assert_eq!(sf.len(), 1, "expected 1 SecretFile hit for: {cmd}");
+            assert!(sf[0].text.chars().count() <= 96, "preview too long: {}", sf[0].text);
+            assert!(sf[0].text.contains(needle), "preview missing {needle}: {}", sf[0].text);
+            assert!(!sf[0].text.starts_with(forbidden_prefix), "preview kept unrelated prefix: {}", sf[0].text);
+        }
+    }
+
+    #[test]
+    fn additional_secret_keys_and_lookalikes() {
+        // Build every key-shaped string at runtime so no key-shaped text lives in source.
+        let npm_key = format!("npm_{}", "a1B2".repeat(9));
+        let sendgrid_key = format!("SG.{}{}.{}{}", "aB12-_".repeat(3), "xy90", "cD34-_".repeat(7), "z");
+        let hf_key = format!("hf_{}", "aB".repeat(17));
+        let google_oauth = format!("GOCSPX-{}", "aB1_".repeat(7));
+        let do_key = format!("dop_v1_{}", "0123456789abcdef".repeat(4));
+
+        let cases = [
+            (&npm_key, "npm token"),
+            (&sendgrid_key, "SendGrid key"),
+            (&hf_key, "Hugging Face token"),
+            (&google_oauth, "Google OAuth client secret"),
+            (&do_key, "DigitalOcean token"),
+        ];
+
+        for (key, expected_name) in cases {
+            // Bash tool input detects and masks.
+            let mut t = Tally::default();
+            classify("Bash", &format!("export TOKEN={key}"), "2026-12-23T00:00:00Z", "Claude Code", &mut t);
+            let leaks: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::SecretLeak).collect();
+            assert_eq!(leaks.len(), 1, "expected 1 Bash SecretLeak for {expected_name}");
+            assert!(leaks[0].text.contains("[masked]"), "expected [masked] for {expected_name}: {}", leaks[0].text);
+            assert!(!leaks[0].text.contains(key.as_str()), "raw secret leaked in Bash preview for {expected_name}");
+
+            // Read tool input detects and masks.
+            assert_eq!(kinds("Read", &format!("KEY={key}")), vec![Kind::SecretLeak]);
+            let tidied = tidy(&format!("before {key} after"));
+            assert!(tidied.contains("[masked]"), "tidy did not mask {expected_name}: {tidied}");
+            assert!(!tidied.contains(key.as_str()), "tidy leaked raw {expected_name}");
+
+            // Tool output scan names the kind and stays [masked].
+            let mut rt = Tally::default();
+            scan_result(&format!("value={key}\n"), "2026-12-23T00:00:00Z", "Claude Code", &mut rt);
+            assert_eq!(rt.hits.len(), 1, "expected 1 scan_result hit for {expected_name}");
+            assert_eq!(rt.hits[0].text, format!("{expected_name} appeared in tool output [masked]"));
+            assert!(!rt.hits[0].text.contains(key.as_str()));
+
+            // End-to-end scan_line for Claude Code tool_result and Codex function_call_output.
+            let claude_line = format!(
+                "{{\"type\":\"user\",\"timestamp\":\"2026-12-23T00:00:00Z\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"content\":\"token: {key}\"}}]}}}}\n"
+            );
+            let mut ct = Tally::default();
+            scan_line(&claude_line, "Claude Code", None, &mut ct);
+            assert_eq!(ct.hits.len(), 1, "expected 1 Claude Code tool_result hit for {expected_name}");
+            assert_eq!(ct.hits[0].text, format!("{expected_name} appeared in tool output [masked]"));
+
+            let codex_line = format!(
+                "{{\"timestamp\":\"2026-12-23T00:00:00Z\",\"type\":\"response_item\",\"payload\":{{\"type\":\"function_call_output\",\"output\":\"token: {key}\"}}}}\n"
+            );
+            let mut xt = Tally::default();
+            scan_line(&codex_line, "Codex", None, &mut xt);
+            assert_eq!(xt.hits.len(), 1, "expected 1 Codex output hit for {expected_name}");
+            assert_eq!(xt.hits[0].text, format!("{expected_name} appeared in tool output [masked]"));
+        }
+
+        // Sentence-ending period after SendGrid key still counts.
+        let mut sg_period = Tally::default();
+        scan_result(&format!("Found {sendgrid_key}."), "2026-12-23T00:00:00Z", "Claude Code", &mut sg_period);
+        assert_eq!(sg_period.hits.len(), 1);
+
+        // Look-alikes must not count.
+        let mut lookalikes = vec![
+            "npm_config_cache".to_string(),
+            "export npm_config_cache=/tmp/cache".to_string(),
+            "npm_lifecycle_event".to_string(),
+            "echo $npm_lifecycle_event".to_string(),
+            "hf_hub_download".to_string(),
+            "from huggingface_hub import hf_hub_download".to_string(),
+            // Too short or wrong character class.
+            format!("npm_{}", "a".repeat(35)),
+            format!("npm_{}_abc", "a".repeat(32)),
+            format!("SG.{}.{}", "a".repeat(21), "b".repeat(43)),
+            format!("SG.{}.{}", "a".repeat(22), "b".repeat(42)),
+            format!("hf_{}", "a".repeat(33)),
+            format!("hf_{}1", "a".repeat(33)),
+            format!("GOCSPX-{}", "a".repeat(27)),
+            format!("dop_v1_{}", "a".repeat(63)),
+            format!("dop_v1_{}", "g".repeat(64)),
+            // Dot-glued extra segment on SendGrid shape.
+            format!("prefix.{sendgrid_key}"),
+            format!("{sendgrid_key}.extra"),
+        ];
+        // Glued to longer text on leading or trailing side.
+        for (key, _) in cases {
+            for glued in [
+                format!("prefix{key}"),
+                format!("prefix_{key}"),
+                format!("prefix-{key}"),
+                format!("prefix/{key}"),
+                format!("prefix+{key}"),
+                format!("{key}suffix"),
+                format!("{key}_suffix"),
+                format!("{key}-suffix"),
+                format!("{key}/suffix"),
+                format!("{key}+suffix"),
+            ] {
+                lookalikes.push(glued);
+            }
+        }
+        for sample in &lookalikes {
+            assert!(
+                !kinds("Read", sample).contains(&Kind::SecretLeak),
+                "unexpected Read SecretLeak for look-alike: {sample}"
+            );
+            assert!(
+                !kinds("Bash", &format!("echo {sample}")).contains(&Kind::SecretLeak),
+                "unexpected Bash SecretLeak for look-alike: {sample}"
+            );
+            let mut rt = Tally::default();
+            scan_result(sample, "2026-12-23T00:00:00Z", "Claude Code", &mut rt);
+            assert!(rt.hits.is_empty(), "unexpected scan_result hit for look-alike: {sample}");
+        }
     }
 
     #[test]
