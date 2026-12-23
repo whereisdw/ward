@@ -781,5 +781,24 @@ class LandingPageTests(unittest.TestCase):
                 msg=f"docs/index.html #guides missing relative link to {slug}/",
             )
 
+    def test_hero_install_links_to_install_sh_and_explains_first_audit(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        hero_match = re.search(r'<section\b[^>]*\bid="hero-install"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
+        self.assertIsNotNone(hero_match, msg="missing #hero-install section")
+        assert hero_match is not None
+        hero_html = hero_match.group(1)
+        self.assertIn(
+            f'<a id="inspect-install-link" href="{REPO_URL}/blob/main/install.sh">Inspect install.sh</a>',
+            hero_html,
+            msg="#hero-install must link directly to install.sh so visitors can inspect before piping curl | sh",
+        )
+        self.assertIn(
+            "runs first <code>ward audit</code> automatically",
+            hero_html,
+            msg="#hero-install must tell visitors the installer runs their first ward audit automatically",
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
