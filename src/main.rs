@@ -2239,6 +2239,149 @@ fn save_state(path: &Path, state: &State, sessions: usize, hosts: usize) -> std:
     atomic_write_private_with(path, |file| file.write_all(payload.as_bytes()))
 }
 
+fn one_line_reason(err: &std::io::Error) -> String {
+    err.to_string().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn checkpoint_status_line(path: &Path, is_first_run: bool, checked_days: usize, save_result: &std::io::Result<()>) -> String {
+    let shown = display_path(path);
+    match save_result {
+        Ok(()) if is_first_run => format!("Local-only. First --since-last run — baseline saved to {shown}."),
+        Ok(()) => format!("Local-only. Updated checkpoint in {shown} (checked {checked_days}/7 days)."),
+        Err(err) if is_first_run => format!(
+            "Local-only. First --since-last run — could not save baseline checkpoint to {shown}: {}.",
+            one_line_reason(err)
+        ),
+        Err(err) => format!("Local-only. Could not save checkpoint to {shown}: {}.", one_line_reason(err)),
+    }
+}
+
+fn checkpoint_empty_baseline_line(path: &Path, save_result: &std::io::Result<()>) -> String {
+    let shown = display_path(path);
+    match save_result {
+        Ok(()) => format!("Saved baseline checkpoint in {shown}."),
+        Err(err) => format!("Could not save baseline checkpoint to {shown}: {}.", one_line_reason(err)),
+    }
+}
+
+fn checkpoint_save_warning(path: &Path, save_result: &std::io::Result<()>) -> Option<String> {
+    let Err(err) = save_result else { return None };
+    Some(format!(
+        "ward: warning: could not save checkpoint to {}: {}",
+        display_path(path),
+        one_line_reason(err)
+    ))
+}
+
+fn add_since_last_json_fields(
+    out: &mut Value,
+    prev_iso: Option<&str>,
+    checked_at: &str,
+    new_risks: usize,
+    days_checked_7d: usize,
+    checkpoint_saved: bool,
+) {
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("since_last".into(), true.into());
+        obj.insert("previous_check".into(), prev_iso.map(|s| Value::String(s.to_string())).unwrap_or(Value::Null));
+        obj.insert("checked_at".into(), checked_at.into());
+        obj.insert("new_risks".into(), new_risks.into());
+        obj.insert("days_checked_7d".into(), days_checked_7d.into());
+        obj.insert("checkpoint_saved".into(), checkpoint_saved.into());
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_message_tests {
+    use super::*;
+
+    #[test]
+    fn first_run_saved_and_not_saved() {
+        let p = PathBuf::from(home()).join(".local/state/ward/last-audit.json");
+        let shown = display_path(&p);
+        if !home().is_empty() {
+            assert_eq!(shown, "~/.local/state/ward/last-audit.json");
+        }
+
+        let saved = checkpoint_status_line(&p, true, 1, &Ok(()));
+        assert_eq!(saved, format!("Local-only. First --since-last run — baseline saved to {shown}."));
+
+        let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied");
+        let failed = checkpoint_status_line(&p, true, 1, &Err(err));
+        assert!(failed.contains(&shown), "missing display_path: {failed}");
+        assert!(failed.contains("permission denied"), "missing reason: {failed}");
+        assert!(failed.to_ascii_lowercase().contains("could not save"), "missing failure wording: {failed}");
+        assert!(!failed.contains("baseline saved"), "must not claim saved: {failed}");
+
+        let empty_saved = checkpoint_empty_baseline_line(&p, &Ok(()));
+        assert_eq!(empty_saved, format!("Saved baseline checkpoint in {shown}."));
+
+        let err_full = std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device");
+        let empty_failed = checkpoint_empty_baseline_line(&p, &Err(err_full));
+        assert!(empty_failed.contains(&shown), "missing display_path: {empty_failed}");
+        assert!(empty_failed.contains("no space left on device"), "missing reason: {empty_failed}");
+        assert!(empty_failed.to_ascii_lowercase().contains("could not save"), "missing failure wording: {empty_failed}");
+        assert!(!empty_failed.contains("Saved baseline"), "must not claim saved: {empty_failed}");
+    }
+
+    #[test]
+    fn later_run_saved_and_not_saved() {
+        let p = PathBuf::from(home()).join(".local/state/ward/last-audit.json");
+        let shown = display_path(&p);
+
+        let saved = checkpoint_status_line(&p, false, 4, &Ok(()));
+        assert_eq!(saved, format!("Local-only. Updated checkpoint in {shown} (checked 4/7 days)."));
+
+        let err = std::io::Error::new(std::io::ErrorKind::ReadOnlyFilesystem, "read-only file system");
+        let failed = checkpoint_status_line(&p, false, 4, &Err(err));
+        assert!(failed.contains(&shown), "missing display_path: {failed}");
+        assert!(failed.contains("read-only file system"), "missing reason: {failed}");
+        assert!(failed.to_ascii_lowercase().contains("could not save"), "missing failure wording: {failed}");
+        assert!(!failed.contains("Updated checkpoint"), "must not claim updated: {failed}");
+    }
+
+    #[test]
+    fn stderr_warning_for_json_and_share() {
+        let p = PathBuf::from(home()).join(".local/state/ward/last-audit.json");
+        let shown = display_path(&p);
+
+        assert_eq!(checkpoint_save_warning(&p, &Ok(())), None);
+
+        let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied\nfolder read-only");
+        let warn = checkpoint_save_warning(&p, &Err(err)).expect("expected warning on failure");
+        assert!(!warn.contains('\n') && !warn.contains('\r'), "warning must be one line: {warn:?}");
+        assert!(warn.contains(&shown), "warning missing display_path: {warn}");
+        assert!(warn.contains("permission denied folder read-only"), "warning missing reason: {warn}");
+        assert!(warn.to_ascii_lowercase().contains("could not save"), "warning missing failure wording: {warn}");
+    }
+
+    #[test]
+    fn json_checkpoint_saved_flag_for_first_and_later_runs() {
+        let base = serde_json::json!({"version": VERSION, "days": 30, "sessions": 1});
+        assert!(base.get("checkpoint_saved").is_none());
+
+        let mut first_saved = base.clone();
+        add_since_last_json_fields(&mut first_saved, None, "2026-12-23T00:00:00Z", 2, 1, true);
+        assert_eq!(first_saved["previous_check"], Value::Null);
+        assert_eq!(first_saved["checkpoint_saved"], Value::Bool(true));
+
+        let mut first_failed = base.clone();
+        add_since_last_json_fields(&mut first_failed, None, "2026-12-23T00:00:00Z", 2, 1, false);
+        assert_eq!(first_failed["previous_check"], Value::Null);
+        assert_eq!(first_failed["checkpoint_saved"], Value::Bool(false));
+
+        let mut later_saved = base.clone();
+        add_since_last_json_fields(&mut later_saved, Some("2026-12-22T00:00:00Z"), "2026-12-23T00:00:00Z", 0, 2, true);
+        assert_eq!(later_saved["previous_check"], Value::String("2026-12-22T00:00:00Z".into()));
+        assert_eq!(later_saved["checkpoint_saved"], Value::Bool(true));
+
+        let mut later_failed = base;
+        add_since_last_json_fields(&mut later_failed, Some("2026-12-22T00:00:00Z"), "2026-12-23T00:00:00Z", 0, 2, false);
+        assert_eq!(later_failed["previous_check"], Value::String("2026-12-22T00:00:00Z".into()));
+        assert_eq!(later_failed["checkpoint_saved"], Value::Bool(false));
+    }
+}
+
 fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize, days_checked_7d: Option<usize>) -> String {
     let n = thousands;
     let scope = if since_last { "since last check".to_string() } else { format!("last {days} days") };
@@ -2425,16 +2568,15 @@ fn main() {
     let count = |k: Kind| hits.iter().filter(|h| h.kind == k).count();
     let count_arr = [count(Kind::SecretFile), count(Kind::SecretLeak), count(Kind::Destructive), count(Kind::Network)];
     let new_risks: usize = count_arr.iter().sum();
-    let check_days = if since_last {
+    let (check_days, save_result) = if since_last {
         let merged = merge_check_days(prev.as_ref().map(|p| p.check_days.as_slice()).unwrap_or(&[]), now_secs);
         let next_state = State { ts: now_secs, iso: now_iso.clone(), counts: count_arr, check_days: merged.clone() };
-        if let Some(p) = &spath {
-            let _ = save_state(p, &next_state, total.sessions, total.hosts.len());
-        }
-        merged
+        let res = spath.as_deref().map(|p| save_state(p, &next_state, total.sessions, total.hosts.len()));
+        (merged, res)
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
+    let checkpoint_saved = matches!(save_result, Some(Ok(())));
     if json {
         let mut counts = serde_json::Map::new();
         for k in Kind::ALL {
@@ -2443,13 +2585,21 @@ fn main() {
         let mut out = serde_json::json!({"version": VERSION, "days": days, "sessions": total.sessions,
             "actions": {"claude_code": total.actions[0], "codex": total.actions[1]}, "counts": counts, "hosts": total.hosts.len()});
         if since_last {
-            if let Some(obj) = out.as_object_mut() {
-                obj.insert("since_last".into(), true.into());
-                obj.insert("previous_check".into(), prev.as_ref().map(|p| Value::String(p.iso.clone())).unwrap_or(Value::Null));
-                obj.insert("checked_at".into(), now_iso.into());
-                obj.insert("new_risks".into(), new_risks.into());
-                obj.insert("days_checked_7d".into(), check_days.len().into());
-            }
+            add_since_last_json_fields(
+                &mut out,
+                prev.as_ref().map(|p| p.iso.as_str()),
+                &now_iso,
+                new_risks,
+                check_days.len(),
+                checkpoint_saved,
+            );
+        }
+        if let Some(warn) = spath
+            .as_deref()
+            .zip(save_result.as_ref())
+            .and_then(|(sp, res)| checkpoint_save_warning(sp, res))
+        {
+            eprintln!("{warn}");
         }
         println!("{out}");
         return;
@@ -2461,6 +2611,13 @@ fn main() {
         } else {
             format_share_summary(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len(), checked_7d)
         };
+        if let Some(warn) = spath
+            .as_deref()
+            .zip(save_result.as_ref())
+            .and_then(|(sp, res)| checkpoint_save_warning(sp, res))
+        {
+            eprintln!("{warn}");
+        }
         println!("{out}");
         return;
     }
@@ -2476,8 +2633,8 @@ fn main() {
             n(total.actions[1]),
             started.elapsed().as_secs_f32()
         );
-        if let Some(sp) = &spath {
-            println!("Local-only. Updated checkpoint in {} (checked {}/7 days).\n", display_path(sp), check_days.len());
+        if let (Some(sp), Some(res)) = (&spath, &save_result) {
+            println!("{}\n", checkpoint_status_line(sp, false, check_days.len(), res));
         }
         if new_risks == 0 {
             println!("  ✓  No new risks since your last check ({prev_short} UTC).\n");
@@ -2487,8 +2644,8 @@ fn main() {
         if total.sessions == 0 {
             println!("\nward audit · last {days} days · no Claude Code or Codex sessions found");
             println!("Looked in ~/.claude/projects and ~/.codex/sessions. Nothing to report yet — not the same as safe.");
-            if let Some(sp) = &spath {
-                println!("Saved baseline checkpoint in {}.", display_path(sp));
+            if let (Some(sp), Some(res)) = (&spath, &save_result) {
+                println!("{}", checkpoint_empty_baseline_line(sp, res));
             }
             println!("Older history? Try: ward audit --days 365\n");
             return;
@@ -2501,8 +2658,8 @@ fn main() {
             n(total.actions[1]),
             started.elapsed().as_secs_f32()
         );
-        if let Some(sp) = &spath {
-            println!("Local-only. First --since-last run — baseline saved to {}.\n", display_path(sp));
+        if let (Some(sp), Some(res)) = (&spath, &save_result) {
+            println!("{}\n", checkpoint_status_line(sp, true, check_days.len(), res));
         } else {
             println!("Read-only. Nothing left this Mac.\n");
         }
