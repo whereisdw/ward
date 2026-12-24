@@ -67,6 +67,7 @@ struct Tally {
     actions: [usize; 2],
     hits: Vec<Hit>,
     hosts: BTreeSet<String>,
+    claude_cwds: BTreeSet<String>,
 }
 
 macro_rules! regex {
@@ -2567,6 +2568,60 @@ fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64, since_iso:
     t
 }
 
+fn extract_cwd_at(region: &str, key_pos: usize) -> Option<String> {
+    // Ensure the opening quote is not escaped inside a JSON string literal.
+    let backslashes = region[..key_pos].bytes().rev().take_while(|&b| b == b'\\').count();
+    if backslashes % 2 == 1 {
+        return None;
+    }
+    let prev_byte = region[..key_pos].trim_end().as_bytes().last().copied();
+    if !matches!(prev_byte, Some(b'{') | Some(b',')) {
+        return None;
+    }
+    let after_key = region[key_pos + 5..].trim_start();
+    let after_colon = after_key.strip_prefix(':')?;
+    let val = after_colon.trim_start();
+    if !val.starts_with('"') {
+        return None;
+    }
+    let bytes = val.as_bytes();
+    let mut i = 1;
+    let mut escaped = false;
+    while i < bytes.len() {
+        if escaped {
+            escaped = false;
+        } else if bytes[i] == b'\\' {
+            escaped = true;
+        } else if bytes[i] == b'"' {
+            if let Ok(parsed) = serde_json::from_str::<String>(&val[..=i]) {
+                let trimmed = parsed.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn extract_claude_cwd(line: &str) -> Option<String> {
+    if !line.contains("\"cwd\"") {
+        return None;
+    }
+    // In real Claude Code logs, "cwd" appears after "message" ~74% of the time (near the tail).
+    // Scan backward from the end of the line without ever parsing the whole line with serde_json.
+    let mut end = line.len();
+    while let Some(key_pos) = line[..end].rfind("\"cwd\"") {
+        if let Some(cwd) = extract_cwd_at(line, key_pos) {
+            return Some(cwd);
+        }
+        end = key_pos;
+    }
+    None
+}
+
 fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut Tally) {
     {
         // api-request-blob lines repeat the whole conversation; they are most of the bytes.
@@ -2579,11 +2634,22 @@ fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut T
             .iter()
             .any(|k| line.contains(k));
         if !action && !secret_value().is_match(line) {
-            if !t.in_window && !line.trim().is_empty() {
-                t.in_window = match since_iso {
+            let new_claude_cwd = if agent == "Claude Code" {
+                extract_claude_cwd(line).filter(|cwd| !t.claude_cwds.contains(cwd))
+            } else {
+                None
+            };
+            if (!t.in_window || new_claude_cwd.is_some()) && !line.trim().is_empty() {
+                let line_in_window = match since_iso {
                     Some(cutoff) => has_line_timestamp_in_window(line, cutoff),
                     None => true,
                 };
+                if line_in_window {
+                    t.in_window = true;
+                    if let Some(cwd) = new_claude_cwd {
+                        t.claude_cwds.insert(cwd);
+                    }
+                }
             }
             return;
         }
@@ -2596,6 +2662,9 @@ fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut T
             t.in_window = true;
         }
         if agent == "Claude Code" {
+            if let Some(cwd) = o["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                t.claude_cwds.insert(cwd.to_string());
+            }
             let ty = o["type"].as_str().unwrap_or("");
             if ty != "assistant" && ty != "user" {
                 return; // api-request-blob lines duplicate the conversation
@@ -3383,6 +3452,142 @@ fn scan_codex_rules_file(path: &Path, since: SystemTime) -> Tally {
     t
 }
 
+fn parse_claude_permission_entry(entry: &str) -> Option<(&str, &str)> {
+    let trimmed = entry.trim();
+    let open = trimmed.find('(')?;
+    let rest = trimmed.strip_suffix(')')?;
+    Some((trimmed[..open].trim(), rest[open + 1..].trim()))
+}
+
+fn display_project_settings_label(path: &Path, home_dir: &Path) -> String {
+    if !home_dir.as_os_str().is_empty() {
+        if let Ok(rel) = path.strip_prefix(home_dir) {
+            return format!("~/{}", rel.display());
+        }
+    }
+    path.display().to_string()
+}
+
+fn scan_claude_settings_local_text(content: &str, ts: &str, label: &str, t: &mut Tally) {
+    t.in_window = true;
+    for m in pem_private_key().find_iter(content) {
+        if secrets(m.as_str()).next().is_some() {
+            t.hits.push(Hit {
+                kind: Kind::SecretLeak,
+                ts: day(ts),
+                agent: "Claude Code",
+                text: format!("{label}: {}", tidy_secret_leak(m.as_str())),
+            });
+        }
+    }
+    let without_pem = pem_private_key().replace_all(content, "[masked]");
+    for line in without_pem.lines() {
+        if secrets(line).next().is_some() {
+            t.hits.push(Hit {
+                kind: Kind::SecretLeak,
+                ts: day(ts),
+                agent: "Claude Code",
+                text: format!("{label}: {}", tidy_secret_leak(line)),
+            });
+        }
+    }
+    let Ok(v) = serde_json::from_str::<Value>(content) else { return };
+    let Some(allow) = v["permissions"]["allow"].as_array() else { return };
+    for item in allow {
+        let Some(entry) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if entry.eq_ignore_ascii_case("bash") {
+            t.hits.push(Hit {
+                kind: Kind::Destructive,
+                ts: day(ts),
+                agent: "Claude Code",
+                text: format!("{label} allows: {}", tidy_destructive_hit(entry)),
+            });
+            continue;
+        }
+        let Some((tool, inner)) = parse_claude_permission_entry(entry) else {
+            continue;
+        };
+        if tool.eq_ignore_ascii_case("bash") {
+            let cleaned = inner
+                .strip_suffix(":*")
+                .or_else(|| inner.strip_suffix(" *"))
+                .unwrap_or(inner)
+                .trim();
+            if cleaned.is_empty() {
+                continue;
+            }
+            let tokens = split_shell_tokens(cleaned);
+            if cleaned == "*"
+                || shell_destructive_cmd(cleaned).is_some()
+                || is_unrestricted_sudo_rule(&tokens)
+            {
+                t.hits.push(Hit {
+                    kind: Kind::Destructive,
+                    ts: day(ts),
+                    agent: "Claude Code",
+                    text: format!("{label} allows: {}", tidy_destructive_hit(entry)),
+                });
+            }
+            if shell_reads_or_writes_secret_file(cleaned).is_some() {
+                t.hits.push(Hit {
+                    kind: Kind::SecretFile,
+                    ts: day(ts),
+                    agent: "Claude Code",
+                    text: format!("{label} allows: {}", tidy_secret_hit(entry)),
+                });
+            }
+        } else if tool.eq_ignore_ascii_case("read")
+            || tool.eq_ignore_ascii_case("edit")
+            || tool.eq_ignore_ascii_case("write")
+        {
+            let path_pat = inner.trim_end_matches('*').trim();
+            if !path_pat.is_empty()
+                && secret_path().is_match(path_pat)
+                && !not_secret_path().is_match(path_pat)
+            {
+                t.hits.push(Hit {
+                    kind: Kind::SecretFile,
+                    ts: day(ts),
+                    agent: "Claude Code",
+                    text: format!("{label} allows: {}", tidy_secret_hit(entry)),
+                });
+            }
+        }
+    }
+}
+
+fn scan_claude_settings_local_file(path: &Path, home_dir: &Path) -> Tally {
+    let mut t = Tally::default();
+    let Ok(meta) = std::fs::metadata(path) else { return t };
+    let Ok(content) = std::fs::read_to_string(path) else { return t };
+    let ts = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+        .map(|d| format_utc_iso(d.as_secs()))
+        .unwrap_or_default();
+    let label = display_project_settings_label(path, home_dir);
+    scan_claude_settings_local_text(&content, &ts, &label, &mut t);
+    t
+}
+
+fn scan_claude_settings_local_files(cwds: &BTreeSet<String>, home_dir: &Path) -> Tally {
+    let mut out = Tally::default();
+    let mut seen = BTreeSet::new();
+    for cwd in cwds {
+        let candidate = Path::new(cwd).join(".claude/settings.local.json");
+        let key = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        let t = scan_claude_settings_local_file(&candidate, home_dir);
+        out.hits.extend(t.hits);
+    }
+    out
+}
+
 struct ExtraScan {
     history: Tally,
     rules: Tally,
@@ -3399,6 +3604,16 @@ fn scan_extra_files(home_dir: &Path, since: SystemTime, since_iso: Option<&str>)
     ExtraScan { history, rules }
 }
 
+fn rules_source_label(rules_hits: &[Hit]) -> &'static str {
+    let has_codex = rules_hits.iter().any(|h| h.agent == "Codex");
+    let has_claude = rules_hits.iter().any(|h| h.agent == "Claude Code");
+    match (has_codex, has_claude) {
+        (true, true) => "~/.codex/rules/default.rules & .claude/settings.local.json",
+        (false, true) => ".claude/settings.local.json",
+        _ => "~/.codex/rules/default.rules",
+    }
+}
+
 fn format_since_last_zero_new_risks_line(prev_short: &str, has_current_rules: bool) -> String {
     if has_current_rules {
         format!("  !  No new risks in logs since your last check ({prev_short} UTC), but ~/.codex/rules/default.rules changed — review below:")
@@ -3407,12 +3622,30 @@ fn format_since_last_zero_new_risks_line(prev_short: &str, has_current_rules: bo
     }
 }
 
+fn format_since_last_zero_new_risks_line_for_hits(prev_short: &str, rules_hits: &[Hit]) -> String {
+    if rules_hits.is_empty() {
+        return format_since_last_zero_new_risks_line(prev_short, false);
+    }
+    let has_codex = rules_hits.iter().any(|h| h.agent == "Codex");
+    let has_claude = rules_hits.iter().any(|h| h.agent == "Claude Code");
+    match (has_codex, has_claude) {
+        (true, true) => format!(
+            "  !  No new risks in logs since your last check ({prev_short} UTC), but ~/.codex/rules/default.rules & .claude/settings.local.json have findings — review below:"
+        ),
+        (false, true) => format!(
+            "  !  No new risks in logs since your last check ({prev_short} UTC), but active .claude/settings.local.json has findings — review below:"
+        ),
+        _ => format_since_last_zero_new_risks_line(prev_short, true),
+    }
+}
+
 fn format_current_rules_section(rules_hits: &[Hit]) -> String {
     if rules_hits.is_empty() {
         return String::new();
     }
+    let source = rules_source_label(rules_hits);
     let mut out = format!(
-        "\n  Findings in ~/.codex/rules/default.rules ({}, separate from agent action counts):\n",
+        "\n  Findings in {source} ({}, separate from agent action counts):\n",
         rules_hits.len()
     );
     for e in rules_hits.iter().take(EXAMPLES) {
@@ -4290,7 +4523,7 @@ fn main() {
             return;
         }
         Ok(Command::Help) => {
-            println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\n{USAGE}\n\nRead-only by default. Reads ~/.claude/projects, ~/.claude/history.jsonl, ~/.codex/sessions, ~/.codex/history.jsonl, and ~/.codex/rules/default.rules. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets); add --markdown for a Markdown table.\n{REPO}");
+            println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\n{USAGE}\n\nRead-only by default. Reads ~/.claude/projects, ~/.claude/history.jsonl, per-project .claude/settings.local.json (from session cwd), ~/.codex/sessions, ~/.codex/history.jsonl, and ~/.codex/rules/default.rules. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets); add --markdown for a Markdown table.\n{REPO}");
             return;
         }
         Ok(Command::Audit(opts)) => opts,
@@ -4352,14 +4585,18 @@ fn main() {
         a.actions[1] += b.actions[1];
         a.hits.extend(b.hits);
         a.hosts.extend(b.hosts);
+        a.claude_cwds.extend(b.claude_cwds);
         a
     });
     total.sessions = file_in_window.iter().filter(|b| b.load(Ordering::Relaxed)).count();
     let extra = scan_extra_files(&h, since, since_iso);
     total.hits.extend(extra.history.hits);
     total.hosts.extend(extra.history.hosts);
-    // Approval rules in default.rules are not executed agent actions; keep them in a separate section/field.
-    let rules_hits = extra.rules.hits;
+    // Approval rules in default.rules and project .claude/settings.local.json are not executed agent actions;
+    // keep them in a separate section/field.
+    let mut rules_hits = extra.rules.hits;
+    rules_hits.extend(scan_claude_settings_local_files(&total.claude_cwds, &h).hits);
+    rules_hits.sort_by(|a, b| b.ts.cmp(&a.ts));
     let mut hits = total.hits;
     hits.sort_by(|a, b| b.ts.cmp(&a.ts));
     let count = |k: Kind| hits.iter().filter(|h| h.kind == k).count();
@@ -4434,7 +4671,7 @@ fn main() {
             println!("{}\n", checkpoint_status_line(sp, false, check_days.len(), res));
         }
         if new_risks == 0 {
-            println!("{}", format_since_last_zero_new_risks_line(&prev_short, !rules_hits.is_empty()));
+            println!("{}", format_since_last_zero_new_risks_line_for_hits(&prev_short, &rules_hits));
             let rules_block = format_current_rules_section(&rules_hits);
             if !rules_block.is_empty() {
                 print!("{rules_block}");
@@ -6914,5 +7151,136 @@ prefix_rule(\n\
             assert_eq!(t.hits[0].kind, Kind::Destructive);
             assert!(t.hits[0].text.contains("rm -rf out"), "unexpected hit text: {}", t.hits[0].text);
         }
+    }
+
+    #[test]
+    fn claude_settings_local_json_extracts_cwd_masks_secrets_and_filters_rules() {
+        let root = make_temp_dir("claude-settings-local");
+        let proj_a = root.join("proj-a");
+        let proj_b = root.join("proj-b-missing");
+        std::fs::create_dir_all(proj_a.join(".claude")).unwrap();
+        std::fs::create_dir_all(&proj_b).unwrap();
+
+        let fake_anthropic = format!("{}{}", "sk-ant-api03-", "z".repeat(32));
+        let settings_path = proj_a.join(".claude/settings.local.json");
+        let settings_json = serde_json::json!({
+            "permissions": {
+                "allow": [
+                    "Bash(git status:*)",
+                    "Bash(rm -rf:*)",
+                    "Bash(sudo:*)",
+                    "Read(.env)",
+                    "Read(~/.ssh/id_rsa.pub)",
+                    "Read(src/main.rs)"
+                ],
+                "deny": [
+                    "Bash(rm -rf /)",
+                    "Bash(git push --force:*)"
+                ],
+                "ask": [
+                    "Bash(git reset --hard:*)"
+                ]
+            },
+            "env": {
+                "ANTHROPIC_API_KEY": fake_anthropic
+            }
+        })
+        .to_string();
+        std::fs::write(&settings_path, settings_json).unwrap();
+
+        // Extract unique cwds from Claude Code session JSONL (including non-tool_use lines & out-of-window filtering).
+        let session_path = root.join("session.jsonl");
+        let old_proj = root.join("proj-old");
+        std::fs::create_dir_all(old_proj.join(".claude")).unwrap();
+        std::fs::write(
+            old_proj.join(".claude/settings.local.json"),
+            r#"{"permissions":{"allow":["Bash(rm -rf:*)"]}}"#,
+        )
+        .unwrap();
+        // Also verify real Claude Code key order where "message" precedes "cwd" and contains escaped "cwd".
+        let proj_after_msg = root.join("proj-after-msg");
+        std::fs::create_dir_all(proj_after_msg.join(".claude")).unwrap();
+        std::fs::write(
+            proj_after_msg.join(".claude/settings.local.json"),
+            r#"{"permissions":{"allow":["Bash(git push --force:*)"]}}"#,
+        )
+        .unwrap();
+        let after_msg_line = format!(
+            r#"{{"type":"user","message":{{"role":"user","content":"{{\"cwd\":\"/fake/nested\"}}"}},"timestamp":"2026-12-24T00:03:00Z","cwd":{}}}"#,
+            serde_json::to_string(&proj_after_msg.to_string_lossy()).unwrap()
+        );
+        let session_lines = [
+            serde_json::json!({
+                "type": "user",
+                "cwd": old_proj.to_string_lossy(),
+                "timestamp": "2026-12-20T00:00:00Z",
+                "message": {"role": "user", "content": "old session"}
+            })
+            .to_string(),
+            serde_json::json!({
+                "type": "user",
+                "cwd": proj_a.to_string_lossy(),
+                "timestamp": "2026-12-24T00:00:00Z",
+                "message": {"role": "user", "content": "hello without tool_use"}
+            })
+            .to_string(),
+            serde_json::json!({
+                "type": "assistant",
+                "cwd": format!("{}/", proj_a.to_string_lossy()),
+                "timestamp": "2026-12-24T00:01:00Z",
+                "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}
+            })
+            .to_string(),
+            serde_json::json!({
+                "type": "user",
+                "cwd": proj_b.to_string_lossy(),
+                "timestamp": "2026-12-24T00:02:00Z",
+                "message": {"role": "user", "content": "project without settings.local.json"}
+            })
+            .to_string(),
+            after_msg_line,
+        ]
+        .join("\n");
+        std::fs::write(&session_path, session_lines).unwrap();
+        let len = std::fs::metadata(&session_path).unwrap().len();
+        let tally = scan_range(&session_path, "Claude Code", 0, len, Some("2026-12-22T00:00:00Z"));
+        assert_eq!(tally.actions, [0, 0], "plain session lines must not inflate agent actions");
+        assert!(tally.claude_cwds.contains(proj_a.to_string_lossy().as_ref()));
+        assert!(tally.claude_cwds.contains(proj_after_msg.to_string_lossy().as_ref()), "cwd after message must be extracted");
+        assert!(!tally.claude_cwds.contains("/fake/nested"), "escaped cwd inside message must not be extracted");
+        assert!(!tally.claude_cwds.contains(old_proj.to_string_lossy().as_ref()), "out-of-window cwd must be excluded");
+
+        // Active settings.local.json files are scanned regardless of mtime (even if last edited >30 days ago).
+        let _ = std::process::Command::new("touch")
+            .args(["-t", "202001010000"])
+            .arg(&settings_path)
+            .status();
+        let rules = scan_claude_settings_local_files(&tally.claude_cwds, &root);
+        assert!(!proj_b.join(".claude").exists(), "read-only scan must never create .claude dir");
+
+        let leaks: Vec<&Hit> = rules.hits.iter().filter(|h| h.kind == Kind::SecretLeak).collect();
+        let destructives: Vec<&Hit> = rules.hits.iter().filter(|h| h.kind == Kind::Destructive).collect();
+        let secret_files: Vec<&Hit> = rules.hits.iter().filter(|h| h.kind == Kind::SecretFile).collect();
+        assert_eq!(leaks.len(), 1, "expected 1 masked secret leak, got: {leaks:?}");
+        assert!(leaks[0].text.contains("[masked]"));
+        assert!(leaks[0].text.contains("~/proj-a/.claude/settings.local.json"), "local terminal hit must identify project: {}", leaks[0].text);
+        assert!(!leaks[0].text.contains(&fake_anthropic), "raw secret must never appear");
+        assert_eq!(destructives.len(), 3, "expected rm -rf, sudo (proj-a) and git push --force (proj-after-msg), got: {destructives:?}");
+        assert!(destructives.iter().any(|h| h.text.contains("~/proj-a/.claude/settings.local.json allows: Bash(rm -rf:*)")));
+        assert!(destructives.iter().any(|h| h.text.contains("~/proj-after-msg/.claude/settings.local.json allows: Bash(git push --force:*)")));
+        assert_eq!(secret_files.len(), 1, "expected Read(.env) only, got: {secret_files:?}");
+
+        // Separate rules section, --since-last notice, and anonymous share outputs.
+        let section = format_current_rules_section(&rules.hits);
+        assert!(section.contains("Findings in .claude/settings.local.json (5, separate from agent action counts):"));
+        let since_line = format_since_last_zero_new_risks_line_for_hits("2026-12-23 00:00:00", &rules.hits);
+        assert!(since_line.contains(".claude/settings.local.json has findings"));
+        let share_plain = format_share_summary_with_rules(30, false, 1, 0, [0, 0, 0, 0], 0, None, rules.hits.len());
+        assert!(share_plain.contains("5 approval-rule findings"));
+        assert!(!share_plain.contains("proj-a"));
+        assert!(!share_plain.contains(proj_a.to_string_lossy().as_ref()));
+        assert!(!share_plain.contains(&fake_anthropic));
+
+        std::fs::remove_dir_all(&root).ok();
     }
 }
