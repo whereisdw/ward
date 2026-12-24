@@ -81,7 +81,7 @@ macro_rules! regex {
 
 regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
 regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})");
-regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\n)+[A-Za-z0-9+/=]{16,})+)");
+regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\n)+[A-Za-z0-9+/=]{40,}(?:(?:\s|\\n)+[A-Za-z0-9+/=]{16,})*(?:(?:\r?\n|\\n)[ \t]*[A-Za-z0-9+/=]{1,64}[ \t]*(?:(?m:$)|\\n))?))");
 regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
 // Public halves and plain config under ~/.ssh are not secrets.
@@ -2972,21 +2972,19 @@ fn collect_json_strings(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// Extracts only explicit bash-mode `!cmd` lines from prompt history.
-/// Plain natural-language lines (e.g. "rm -rf 는 쓰지 마") are excluded so instructions to the AI
-/// are never miscounted as executed destructive commands.
+/// Extracts an explicit bash-mode `!cmd` entry from prompt history.
+/// Only inputs whose leading non-whitespace character is `!` are treated as executed shell
+/// commands, so multiline plain AI prompts (e.g. "이건 하지 마:\n!rm -rf /") are excluded while
+/// multiline bash-mode commands (e.g. "!cd build &&\nrm -rf out") keep all subsequent lines.
 fn extract_history_bang_commands(text: &str) -> String {
-    text.lines()
-        .filter_map(|line| {
-            let trimmed = line.trim_start();
-            let rest = trimmed.strip_prefix('!')?;
-            if rest.is_empty() || rest.starts_with('=') {
-                return None;
-            }
-            Some(rest.trim_start())
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let trimmed = text.trim_start();
+    let Some(rest) = trimmed.strip_prefix('!') else {
+        return String::new();
+    };
+    if rest.is_empty() || rest.starts_with('=') {
+        return String::new();
+    }
+    rest.trim_start().to_string()
 }
 
 fn scan_history_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut Tally) {
@@ -3414,7 +3412,7 @@ fn format_current_rules_section(rules_hits: &[Hit]) -> String {
         return String::new();
     }
     let mut out = format!(
-        "\n  Currently allowed rules in ~/.codex/rules/default.rules ({}, separate from agent action counts):\n",
+        "\n  Findings in ~/.codex/rules/default.rules ({}, separate from agent action counts):\n",
         rules_hits.len()
     );
     for e in rules_hits.iter().take(EXAMPLES) {
@@ -4153,7 +4151,8 @@ fn format_share_summary_with_rules(
         None => "Read-only local scan · no paths or secrets included".to_string(),
     };
     let rules_suffix = if rules_findings > 0 {
-        format!(" · {} approval-rule findings", n(rules_findings))
+        let word = if rules_findings == 1 { "finding" } else { "findings" };
+        format!(" · {} approval-rule {word}", n(rules_findings))
     } else {
         String::new()
     };
@@ -6674,12 +6673,20 @@ prefix_rule(\n\
             assert!(!h.text.contains(&pem_tail), "PEM footer leaked: {}", h.text);
         }
 
-        // Truncated PEM followed by a trailing shell command must mask the key body without eating the command.
-        let with_cmd = format!("{truncated_pem}\n&& echo done");
+        // Truncated PEM with a short (<16 char) final base64 line followed by a shell command
+        // must mask the short tail too without swallowing the trailing command.
+        let short_tail = "SHORT9==";
+        let with_cmd = format!("{truncated_pem}\n{short_tail}\n&& echo done");
         let norm = tidy_normalize(&with_cmd);
         assert!(norm.contains("[masked]"));
         assert!(!norm.contains("TAILSECRET"));
+        assert!(!norm.contains(short_tail), "short trailing base64 line leaked: {norm}");
         assert!(norm.contains("&& echo done"), "trailing command must not be swallowed: {norm}");
+
+        let with_next_cmd = format!("{truncated_pem}\necho done");
+        let norm_next = tidy_normalize(&with_next_cmd);
+        assert!(norm_next.contains("[masked]"));
+        assert!(norm_next.contains("echo done"), "next-line shell command must not be swallowed: {norm_next}");
 
         let mut t_rules = Tally::default();
         let rules_pem = format!("# key\n{pem_head}\n{body_a}\n{body_b}\n{pem_tail}\n");
@@ -6716,10 +6723,27 @@ prefix_rule(\n\
                 "timestamp": 1_797_984_000_000u64,
             })
             .to_string(),
+            serde_json::json!({
+                "display": "이건 하지 마:\n!rm -rf /",
+                "timestamp": 1_797_984_000_000u64,
+            })
+            .to_string(),
         ] {
             scan_history_line(&line, "Claude Code", None, &mut t);
         }
         assert!(t.hits.is_empty(), "plain AI prompts and pasted rm -rf must not trigger hits, got: {:?}", t.hits);
+
+        // Multiline bash-mode input starting with `!` must scan subsequent lines too.
+        let mut t_multi = Tally::default();
+        let multiline_bang = serde_json::json!({
+            "display": "!cd build &&\nrm -rf out",
+            "timestamp": 1_797_984_000_000u64,
+        })
+        .to_string();
+        scan_history_line(&multiline_bang, "Claude Code", None, &mut t_multi);
+        assert_eq!(t_multi.hits.len(), 1, "expected multiline !cmd to catch rm -rf, got: {:?}", t_multi.hits);
+        assert_eq!(t_multi.hits[0].kind, Kind::Destructive);
+        assert!(t_multi.hits[0].text.contains("rm -rf out"));
     }
 
     #[test]
@@ -6739,13 +6763,16 @@ prefix_rule(\n\
         assert!(line_clean.contains("No new risks since your last check"));
 
         let section = format_current_rules_section(&rules.hits);
-        assert!(section.contains("Currently allowed rules in ~/.codex/rules/default.rules"));
+        assert!(section.contains("Findings in ~/.codex/rules/default.rules"));
         assert!(section.contains("separate from agent action counts"));
         assert!(section.contains("default.rules allows: rm -rf"));
 
         let share_plain = format_share_summary_with_rules(30, true, 1, 5, [0, 0, 0, 0], 0, Some(2), 1);
         assert_eq!(share_plain.lines().count(), 5, "share summary must stay 5 lines: {share_plain}");
-        assert!(share_plain.contains("1 approval-rule findings"));
+        assert!(share_plain.contains("1 approval-rule finding"));
+        assert!(!share_plain.contains("1 approval-rule findings"));
+        let share_plain_plural = format_share_summary_with_rules(30, true, 1, 5, [0, 0, 0, 0], 0, Some(2), 2);
+        assert!(share_plain_plural.contains("2 approval-rule findings"));
         let share_md = format_share_markdown_with_rules(30, true, 1, 5, [0, 0, 0, 0], 0, Some(2), 1);
         assert!(share_md.contains("| Approval-rule findings | 1 |"));
     }

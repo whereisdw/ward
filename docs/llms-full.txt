@@ -58,7 +58,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ## Detection scope & static analysis boundaries
 
-`ward` reads only local files at `~/.claude/projects/**/*.jsonl` and `~/.claude/history.jsonl` (Claude Code) and `~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, and `~/.codex/rules/default.rules` (OpenAI Codex CLI) when present, counting four risk categories:
+`ward` reads only local files at `~/.claude/projects/**/*.jsonl` and `~/.claude/history.jsonl` (Claude Code) and `~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, and `~/.codex/rules/default.rules` (OpenAI Codex CLI) when present. Across session logs, it counts four risk categories (prompt history files `~/.claude/history.jsonl` and `~/.codex/history.jsonl` are checked only for live-looking secrets and `!`-prefixed destructive commands, and `~/.codex/rules/default.rules` findings are reported separately):
 
 1. **Secret-file reads and writes:** agent actions touching `~/.ssh` private keys, `.env` files, cloud credentials, or macOS Keychain dumps. Public keys (`*.pub`), `~/.ssh/config`, agent prose/prompts, and heredoc bodies are excluded.
 2. **Live-looking secrets sent to the model:** API keys and private keys appearing in tool input or output. Raw secret values are never printed — every matched secret is rendered as `[masked]`.

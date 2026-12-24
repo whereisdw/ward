@@ -292,7 +292,7 @@ ward audit --share --markdown | pbcopy</code></pre>
       <section id="detection-scope">
         <h2>What ward inspects &amp; static analysis boundaries</h2>
         <p>
-          Every scan reads only <code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>, <code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>, and <code>~/.codex/rules/default.rules</code> (when present) and reports four risk categories:
+          Every scan reads only <code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>, <code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>, and <code>~/.codex/rules/default.rules</code> (when present). Across session logs, it reports four risk categories (prompt history files <code>~/.claude/history.jsonl</code> and <code>~/.codex/history.jsonl</code> are checked only for live-looking secrets and <code>!</code>-prefixed destructive commands, and <code>~/.codex/rules/default.rules</code> findings are reported separately):
         </p>
         <ul>
           <li><strong>Secret-file touches:</strong> reads or writes targeting <code>~/.ssh</code>, <code>.env</code>, cloud credentials, or macOS Keychain exports (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
