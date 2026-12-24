@@ -1,6 +1,6 @@
 # ward-audit
 
-Read-only local audit of Claude Code (`~/.claude/projects/**/*.jsonl`) and OpenAI Codex CLI (`~/.codex/sessions/**/*.jsonl`) session logs using the `ward` CLI.
+Read-only local audit of Claude Code (`~/.claude/projects/**/*.jsonl`, `~/.claude/history.jsonl`) and OpenAI Codex CLI (`~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`) files using the `ward` CLI.
 
 Counts four risk categories from your local session history:
 - Secret-file reads (`~/.ssh`, `.env`, cloud credentials, keychain)
@@ -26,7 +26,7 @@ Ask Claude to audit your AI coding agent session logs, or run the `ward-audit` s
 
 Full details: [Privacy](https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/).
 
-- **Local read-only scan:** `ward audit` only reads local session JSONL logs. It never modifies logs, repositories, or agent settings, never executes commands from the logs, and makes zero network calls or telemetry requests.
+- **Local read-only scan:** `ward audit` only reads local Claude Code (`~/.claude/projects/**/*.jsonl`, `~/.claude/history.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`) files when present. It never modifies logs, repositories, or agent settings, never executes commands from the logs, and makes zero network calls or telemetry requests.
 - **Masked secrets:** Matched API keys and private keys are always rendered as `[masked]`.
 - **Local writes:** Installing `ward` writes the CLI binary to your Homebrew prefix or `~/.cargo/bin/ward` (plus Cargo's build cache when built from source). Running `ward audit --since-last` writes a small local checkpoint at `~/.local/state/ward/last-audit.json` (timestamp, counts, and recent check dates — no file paths or secrets).
 - **AI chat output disclosure:** When this plugin runs `ward` inside an AI agent tool call, the command's stdout enters your current chat session with your AI provider. For strictly offline output, run `ward audit` directly in your local terminal.

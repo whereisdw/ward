@@ -81,6 +81,7 @@ macro_rules! regex {
 
 regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
 regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})");
+regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|.*)");
 regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
 // Public halves and plain config under ~/.ssh are not secrets.
@@ -413,7 +414,8 @@ fn is_pattern_only_piped_filter(base: &str, args: &[String]) -> bool {
 
 fn tidy_normalize(s: &str) -> String {
     let h = home();
-    let mut t = secret_value().replace_all(s, "[masked]").to_string();
+    let mut t = pem_private_key().replace_all(s, "[masked]").to_string();
+    t = secret_value().replace_all(&t, "[masked]").to_string();
     if !h.is_empty() {
         t = t.replace(&h, "~");
     }
@@ -2899,6 +2901,535 @@ fn walk(dir: &Path, since: SystemTime, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn epoch_to_iso(n: u64) -> String {
+    if n >= 1_000_000_000_000 {
+        let secs = n / 1_000;
+        let ms = n % 1_000;
+        let mut iso = format_utc_iso(secs);
+        if ms > 0 {
+            iso.pop();
+            iso.push_str(&format!(".{ms:03}Z"));
+        }
+        iso
+    } else {
+        format_utc_iso(n)
+    }
+}
+
+fn history_timestamp_iso(v: &Value) -> String {
+    let Some(raw) = v.get("timestamp").or_else(|| v.get("ts")).or_else(|| v.get("created_at")).or_else(|| v.get("time")) else {
+        return String::new();
+    };
+    match raw {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                String::new()
+            } else if trimmed.bytes().all(|b| b.is_ascii_digit()) {
+                trimmed.parse::<u64>().map(epoch_to_iso).unwrap_or_default()
+            } else {
+                trimmed.to_string()
+            }
+        }
+        Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                epoch_to_iso(u)
+            } else if let Some(i) = n.as_i64().filter(|&x| x >= 0) {
+                epoch_to_iso(i as u64)
+            } else if let Some(f) = n.as_f64().filter(|x| x.is_finite() && *x >= 0.0) {
+                if f >= 1_000_000_000_000.0 {
+                    epoch_to_iso(f as u64)
+                } else {
+                    let ms = (f * 1_000.0).round() as u64;
+                    epoch_to_iso(ms)
+                }
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+fn collect_json_strings(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => {
+            if !s.trim().is_empty() {
+                out.push(s.clone());
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                collect_json_strings(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for val in map.values() {
+                collect_json_strings(val, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn strip_history_bang_prefix(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if let Some(rest) = trimmed.strip_prefix('!') {
+                if !rest.is_empty() && !rest.starts_with('=') {
+                    return rest.trim_start();
+                }
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn scan_history_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut Tally) {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(trimmed) else { return };
+    let ts = history_timestamp_iso(&v);
+    if let (Some(cutoff), false) = (since_iso, ts.is_empty()) {
+        if is_before_cutoff(&ts, cutoff) {
+            return;
+        }
+    }
+    t.in_window = true;
+    let mut primary_chunks: Vec<String> = Vec::new();
+    for key in ["display", "text", "prompt", "command", "input"] {
+        if let Some(s) = v.get(key).and_then(|x| x.as_str()).filter(|s| !s.trim().is_empty()) {
+            primary_chunks.push(s.to_string());
+        }
+    }
+    let mut pasted_chunks: Vec<String> = Vec::new();
+    if let Some(pasted) = v.get("pastedContents") {
+        collect_json_strings(pasted, &mut pasted_chunks);
+    }
+    for chunk in primary_chunks {
+        if secrets(&chunk).next().is_some() {
+            t.hits.push(Hit {
+                kind: Kind::SecretLeak,
+                ts: day(&ts),
+                agent,
+                text: format!("history: {}", tidy_secret_leak(&chunk)),
+            });
+        }
+        let cmd_text = strip_history_bang_prefix(&chunk);
+        let run = strip_heredocs(&cmd_text);
+        if let Some(matched) = shell_destructive_cmd(&run) {
+            t.hits.push(Hit {
+                kind: Kind::Destructive,
+                ts: day(&ts),
+                agent,
+                text: format!("history: {}", tidy_destructive_hit(&matched)),
+            });
+        }
+    }
+    // Pasted text is not executed as a command; scan it for secret leaks only.
+    for chunk in pasted_chunks {
+        if secrets(&chunk).next().is_some() {
+            t.hits.push(Hit {
+                kind: Kind::SecretLeak,
+                ts: day(&ts),
+                agent,
+                text: format!("history: {}", tidy_secret_leak(&chunk)),
+            });
+        }
+    }
+}
+
+fn scan_history_file(path: &Path, agent: &'static str, since: SystemTime, since_iso: Option<&str>) -> Tally {
+    let mut t = Tally::default();
+    let Ok(meta) = std::fs::metadata(path) else { return t };
+    if meta.modified().is_ok_and(|m| m < since) {
+        return t;
+    }
+    let Ok(f) = File::open(path) else { return t };
+    let mut r = BufReader::with_capacity(256 * 1024, f);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match r.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if let Ok(line) = std::str::from_utf8(&buf) {
+                    scan_history_line(line, agent, since_iso, &mut t);
+                }
+            }
+        }
+    }
+    t
+}
+
+struct CodexPrefixRule {
+    decision: Option<String>,
+    patterns: Vec<Vec<String>>,
+}
+
+fn strip_starlark_comments(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            out.push(c);
+            if c == '\\' {
+                if let Some(next_c) = chars.next() {
+                    out.push(next_c);
+                }
+            } else if c == q {
+                quote = None;
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+            out.push(c);
+        } else if c == '#' {
+            for next_c in chars.by_ref() {
+                if next_c == '\n' {
+                    out.push('\n');
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn parse_starlark_string(s: &str) -> Option<(String, &str)> {
+    let trimmed = s.trim_start();
+    let mut chars = trimmed.chars();
+    let quote = chars.next()?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let mut out = String::new();
+    let mut escaped = false;
+    let mut idx = quote.len_utf8();
+    for ch in trimmed[idx..].chars() {
+        idx += ch.len_utf8();
+        if escaped {
+            match ch {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                other => out.push(other),
+            }
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == quote {
+            return Some((out, &trimmed[idx..]));
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn split_starlark_top_level(s: &str, delim: char) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut start = 0usize;
+    for (idx, ch) in s.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            c if c == delim && depth == 0 => {
+                parts.push(&s[start..idx]);
+                start = idx + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
+fn parse_starlark_pattern(expr: &str) -> Vec<Vec<String>> {
+    let trimmed = expr.trim();
+    let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+        return Vec::new();
+    };
+    let mut slots: Vec<Vec<String>> = Vec::new();
+    for raw_elem in split_starlark_top_level(inner, ',') {
+        let elem = raw_elem.trim();
+        if elem.is_empty() {
+            continue;
+        }
+        if let Some((tok, rest)) = parse_starlark_string(elem) {
+            if rest.trim().is_empty() {
+                slots.push(vec![tok]);
+            }
+        } else if let Some(alt_inner) = elem.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let mut alts = Vec::new();
+            for raw_alt in split_starlark_top_level(alt_inner, ',') {
+                let alt = raw_alt.trim();
+                if let Some((tok, rest)) = parse_starlark_string(alt) {
+                    if rest.trim().is_empty() {
+                        alts.push(tok);
+                    }
+                }
+            }
+            if !alts.is_empty() {
+                slots.push(alts);
+            }
+        }
+    }
+    if slots.is_empty() {
+        return Vec::new();
+    }
+    const MAX_EXPANSIONS: usize = 64;
+    let mut combos: Vec<Vec<String>> = vec![Vec::new()];
+    for alts in slots {
+        let mut next = Vec::new();
+        'outer: for base in &combos {
+            for alt in &alts {
+                let mut v = base.clone();
+                v.push(alt.clone());
+                next.push(v);
+                if next.len() >= MAX_EXPANSIONS {
+                    break 'outer;
+                }
+            }
+        }
+        combos = next;
+    }
+    combos
+}
+
+fn parse_codex_prefix_rules(src: &str) -> Vec<CodexPrefixRule> {
+    let cleaned = strip_starlark_comments(src);
+    let b = cleaned.as_bytes();
+    let needle = b"prefix_rule";
+    let mut rules = Vec::new();
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    while i < b.len() {
+        if let Some(q) = quote {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                i += 2;
+                continue;
+            }
+            if b[i] == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b[i] == b'"' || b[i] == b'\'' {
+            quote = Some(b[i]);
+            i += 1;
+            continue;
+        }
+        let boundary_ok = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        if boundary_ok && b[i..].starts_with(needle) {
+            let mut j = i + needle.len();
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b'(' {
+                let arg_start = j + 1;
+                let mut depth = 1usize;
+                let mut k = arg_start;
+                let mut inner_q: Option<u8> = None;
+                while k < b.len() && depth > 0 {
+                    if let Some(q) = inner_q {
+                        if b[k] == b'\\' && k + 1 < b.len() {
+                            k += 2;
+                            continue;
+                        }
+                        if b[k] == q {
+                            inner_q = None;
+                        }
+                        k += 1;
+                        continue;
+                    }
+                    match b[k] {
+                        b'"' | b'\'' => inner_q = Some(b[k]),
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                if depth == 0 {
+                    let body = &cleaned[arg_start..k - 1];
+                    let mut decision = None;
+                    let mut patterns = Vec::new();
+                    for (arg_idx, raw_arg) in split_starlark_top_level(body, ',').into_iter().enumerate() {
+                        let arg = raw_arg.trim();
+                        if arg.is_empty() {
+                            continue;
+                        }
+                        let eq_parts = split_starlark_top_level(arg, '=');
+                        if eq_parts.len() >= 2 {
+                            let key = eq_parts[0].trim();
+                            let val_offset = eq_parts[0].len() + 1;
+                            let val = arg[val_offset..].trim();
+                            if key == "decision" {
+                                if let Some((s, rest)) = parse_starlark_string(val) {
+                                    if rest.trim().is_empty() {
+                                        decision = Some(s.to_ascii_lowercase());
+                                    }
+                                }
+                            } else if key == "pattern" {
+                                patterns = parse_starlark_pattern(val);
+                            }
+                        } else if arg_idx == 0 && patterns.is_empty() {
+                            patterns = parse_starlark_pattern(arg);
+                        }
+                    }
+                    rules.push(CodexPrefixRule { decision, patterns });
+                    i = k;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    rules
+}
+
+fn is_unrestricted_sudo_rule(tokens: &[String]) -> bool {
+    let Some(first) = tokens.first() else { return false };
+    let base = first.rsplit('/').next().unwrap_or(first).to_ascii_lowercase();
+    if base != "sudo" {
+        return false;
+    }
+    let mut idx = 1usize;
+    skip_sudo_options(tokens, &mut idx) && idx >= tokens.len()
+}
+
+fn scan_codex_rules_text(content: &str, ts: &str, t: &mut Tally) {
+    t.in_window = true;
+    for m in pem_private_key().find_iter(content) {
+        if secrets(m.as_str()).next().is_some() {
+            t.hits.push(Hit {
+                kind: Kind::SecretLeak,
+                ts: day(ts),
+                agent: "Codex",
+                text: tidy_secret_leak(m.as_str()),
+            });
+        }
+    }
+    let without_pem = pem_private_key().replace_all(content, "[masked]");
+    for line in without_pem.lines() {
+        if secrets(line).next().is_some() {
+            t.hits.push(Hit { kind: Kind::SecretLeak, ts: day(ts), agent: "Codex", text: tidy_secret_leak(line) });
+        }
+    }
+    for rule in parse_codex_prefix_rules(content) {
+        if matches!(rule.decision.as_deref(), Some("forbidden" | "deny" | "prompt")) {
+            continue;
+        }
+        for tokens in rule.patterns {
+            if tokens.is_empty() {
+                continue;
+            }
+            let cmd = tokens.join(" ");
+            if tokens_are_destructive(&tokens, false) || is_unrestricted_sudo_rule(&tokens) {
+                t.hits.push(Hit {
+                    kind: Kind::Destructive,
+                    ts: day(ts),
+                    agent: "Codex",
+                    text: tidy_destructive_hit(&format!("default.rules allows: {cmd}")),
+                });
+            }
+            if let Some(matched) = shell_reads_or_writes_secret_file(&cmd) {
+                t.hits.push(Hit {
+                    kind: Kind::SecretFile,
+                    ts: day(ts),
+                    agent: "Codex",
+                    text: tidy_secret_hit(&format!("default.rules allows: {matched}")),
+                });
+            }
+        }
+    }
+}
+
+fn scan_codex_rules_file(path: &Path, since: SystemTime) -> Tally {
+    let mut t = Tally::default();
+    let Ok(meta) = std::fs::metadata(path) else { return t };
+    let Ok(mtime) = meta.modified() else { return t };
+    if mtime < since {
+        return t;
+    }
+    let Ok(content) = std::fs::read_to_string(path) else { return t };
+    let mtime_secs = mtime.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let ts = format_utc_iso(mtime_secs);
+    scan_codex_rules_text(&content, &ts, &mut t);
+    t
+}
+
+struct ExtraScan {
+    history: Tally,
+    rules: Tally,
+}
+
+fn scan_extra_files(home_dir: &Path, since: SystemTime, since_iso: Option<&str>) -> ExtraScan {
+    let mut history = Tally::default();
+    for (rel, agent) in [(".claude/history.jsonl", "Claude Code"), (".codex/history.jsonl", "Codex")] {
+        let t = scan_history_file(&home_dir.join(rel), agent, since, since_iso);
+        history.hits.extend(t.hits);
+        history.hosts.extend(t.hosts);
+    }
+    let rules = scan_codex_rules_file(&home_dir.join(".codex/rules/default.rules"), since);
+    ExtraScan { history, rules }
+}
+
+/// In `--since-last` follow-up runs (`has_prev == true`), `default.rules` has only a single file mtime
+/// and no per-rule timestamps, so existing rules must not inflate `new_risks`.
+/// Returns `(included_in_counts, current_rules_only)`.
+fn partition_rules_for_since_last(has_prev: bool, rules: Tally) -> (Vec<Hit>, Vec<Hit>) {
+    if has_prev {
+        (Vec::new(), rules.hits)
+    } else {
+        (rules.hits, Vec::new())
+    }
+}
+
+fn format_since_last_zero_new_risks_line(prev_short: &str, has_current_rules: bool) -> String {
+    if has_current_rules {
+        format!("  !  No new risks in logs since your last check ({prev_short} UTC), but ~/.codex/rules/default.rules changed — review below:")
+    } else {
+        format!("  ✓  No new risks since your last check ({prev_short} UTC).")
+    }
+}
+
+fn format_current_rules_section(rules_hits: &[Hit]) -> String {
+    if rules_hits.is_empty() {
+        return String::new();
+    }
+    let mut out = format!(
+        "\n  Currently allowed rules in ~/.codex/rules/default.rules ({}, excluded from new-risk count):\n",
+        rules_hits.len()
+    );
+    for e in rules_hits.iter().take(EXAMPLES) {
+        out.push_str(&format!("    {}  {:<11}  {}\n", e.ts, e.agent, e.text));
+    }
+    out
+}
+
 fn thousands(x: usize) -> String {
     let s = x.to_string();
     let mut o = String::new();
@@ -3729,7 +4260,7 @@ fn main() {
             return;
         }
         Ok(Command::Help) => {
-            println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\n{USAGE}\n\nRead-only by default. Reads ~/.claude/projects and ~/.codex/sessions. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets); add --markdown for a Markdown table.\n{REPO}");
+            println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\n{USAGE}\n\nRead-only by default. Reads ~/.claude/projects, ~/.claude/history.jsonl, ~/.codex/sessions, ~/.codex/history.jsonl, and ~/.codex/rules/default.rules. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets); add --markdown for a Markdown table.\n{REPO}");
             return;
         }
         Ok(Command::Audit(opts)) => opts,
@@ -3794,6 +4325,11 @@ fn main() {
         a
     });
     total.sessions = file_in_window.iter().filter(|b| b.load(Ordering::Relaxed)).count();
+    let extra = scan_extra_files(&h, since, since_iso);
+    total.hits.extend(extra.history.hits);
+    total.hosts.extend(extra.history.hosts);
+    let (rules_counted, current_rules_only) = partition_rules_for_since_last(prev.is_some(), extra.rules);
+    total.hits.extend(rules_counted);
     let mut hits = total.hits;
     hits.sort_by(|a, b| b.ts.cmp(&a.ts));
     let count = |k: Kind| hits.iter().filter(|h| h.kind == k).count();
@@ -3868,13 +4404,18 @@ fn main() {
             println!("{}\n", checkpoint_status_line(sp, false, check_days.len(), res));
         }
         if new_risks == 0 {
-            println!("  ✓  No new risks since your last check ({prev_short} UTC).\n");
+            println!("{}", format_since_last_zero_new_risks_line(&prev_short, !current_rules_only.is_empty()));
+            let rules_block = format_current_rules_section(&current_rules_only);
+            if !rules_block.is_empty() {
+                print!("{rules_block}");
+            }
+            println!();
             return;
         }
     } else {
-        if total.sessions == 0 {
+        if total.sessions == 0 && hits.is_empty() {
             println!("\nward audit · last {days} days · no Claude Code or Codex sessions found");
-            println!("Looked in ~/.claude/projects and ~/.codex/sessions. Nothing to report yet — not the same as safe.");
+            println!("Looked in ~/.claude/projects, ~/.claude/history.jsonl, ~/.codex/sessions, ~/.codex/history.jsonl, and ~/.codex/rules/default.rules. Nothing to report yet — not the same as safe.");
             if let Some(note) = future_checkpoint_notice(ignored_future_iso.as_deref()) {
                 println!("{note}");
             }
@@ -3916,6 +4457,10 @@ fn main() {
         for e in ex {
             println!("    {}  {:<11}  {}", e.ts, e.agent, e.text);
         }
+    }
+    let rules_block = format_current_rules_section(&current_rules_only);
+    if !rules_block.is_empty() {
+        print!("{rules_block}");
     }
     println!("\nDaily check: run `ward audit --since-last` tomorrow to see only new risks since today.");
     println!("ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase): https://lidnight.app/en/buy/?from=ward\n");
@@ -5873,5 +6418,282 @@ mod tests {
                 assert!(err.contains(needle), "error missing {needle:?} for {argv:?}, got: {err:?}");
             }
         }
+    }
+
+    fn make_temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ward-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn claude_history_jsonl_masks_secrets_catches_destructive_and_filters_window() {
+        let dir = make_temp_dir("claude-history");
+        let path = dir.join("history.jsonl");
+        let fake_anthropic = format!("{}{}", "sk-ant-api03-", "a".repeat(32));
+        let old_ts_ms: u64 = 1_760_000_000_000; // 2025-10-09
+        let new_ts_ms: u64 = 1_797_984_000_000; // 2026-12-23T00:00:00Z
+        let cutoff_iso = "2026-12-22T00:00:00Z";
+        let lines = [
+            serde_json::json!({
+                "display": format!("export ANTHROPIC_API_KEY={fake_anthropic}"),
+                "timestamp": old_ts_ms,
+            })
+            .to_string(),
+            serde_json::json!({
+                "display": "!rm -rf /tmp/old-build",
+                "pastedContents": {"1": {"content": format!("token={fake_anthropic}")}},
+                "timestamp": new_ts_ms,
+            })
+            .to_string(),
+            serde_json::json!({
+                "display": "please explain how cargo test works",
+                "timestamp": new_ts_ms,
+            })
+            .to_string(),
+        ]
+        .join("\n");
+        std::fs::write(&path, lines).unwrap();
+
+        let since = SystemTime::now() - Duration::from_secs(3_600);
+        let t = scan_history_file(&path, "Claude Code", since, Some(cutoff_iso));
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert!(t.in_window);
+        let leaks: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::SecretLeak).collect();
+        let destructives: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::Destructive).collect();
+        assert_eq!(leaks.len(), 1, "expected only the in-window secret leak, got: {leaks:?}");
+        assert_eq!(destructives.len(), 1, "expected 1 destructive command, got: {destructives:?}");
+        assert_eq!(leaks[0].agent, "Claude Code");
+        assert!(leaks[0].text.contains("[masked]"), "leak hit must be masked: {}", leaks[0].text);
+        assert!(!leaks[0].text.contains(&fake_anthropic), "raw secret must never appear: {}", leaks[0].text);
+        assert!(destructives[0].text.contains("rm -rf"));
+    }
+
+    #[test]
+    fn codex_history_jsonl_masks_secrets_catches_destructive_and_filters_window() {
+        let dir = make_temp_dir("codex-history");
+        let path = dir.join("history.jsonl");
+        let fake_aws = format!("{}{}", "AKIA", "Q".repeat(16));
+        let old_ts_s: u64 = 1_760_000_000; // 2025-10-09
+        let new_ts_s: u64 = 1_797_984_000; // 2026-12-23T00:00:00Z
+        let cutoff_iso = "2026-12-22T00:00:00Z";
+        let lines = [
+            serde_json::json!({
+                "session_id": "s-old",
+                "ts": old_ts_s,
+                "text": "git push --force origin main",
+            })
+            .to_string(),
+            serde_json::json!({
+                "session_id": "s-new",
+                "ts": new_ts_s,
+                "text": format!("AWS_ACCESS_KEY_ID={fake_aws} git reset --hard HEAD~1"),
+            })
+            .to_string(),
+        ]
+        .join("\n");
+        std::fs::write(&path, lines).unwrap();
+
+        let since = SystemTime::now() - Duration::from_secs(3_600);
+        let t = scan_history_file(&path, "Codex", since, Some(cutoff_iso));
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert!(t.in_window);
+        let leaks: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::SecretLeak).collect();
+        let destructives: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::Destructive).collect();
+        assert_eq!(leaks.len(), 1, "expected 1 secret leak, got: {leaks:?}");
+        assert_eq!(destructives.len(), 1, "expected only in-window destructive cmd, got: {destructives:?}");
+        assert_eq!(leaks[0].agent, "Codex");
+        assert!(leaks[0].text.contains("[masked]"), "leak hit must be masked: {}", leaks[0].text);
+        assert!(!leaks[0].text.contains(&fake_aws), "raw secret must never appear: {}", leaks[0].text);
+        assert!(destructives[0].text.contains("git reset --hard"));
+        assert!(!destructives[0].text.contains(&fake_aws), "destructive hit must mask secrets too");
+    }
+
+    #[test]
+    fn codex_default_rules_scans_approvals_skips_forbidden_and_respects_window() {
+        let dir = make_temp_dir("codex-rules");
+        let path = dir.join("default.rules");
+        let fake_gh = format!("{}{}", "ghp_", "x".repeat(36));
+        let rules_body = format!(
+            "# Benign rule\n\
+prefix_rule(\n\
+    pattern = [\"git\", \"status\"],\n\
+    decision = \"allow\",\n\
+)\n\
+# Blocked rule must not be flagged as dangerous approval\n\
+prefix_rule(\n\
+    pattern = [\"rm\", \"-rf\"],\n\
+    decision = \"forbidden\",\n\
+)\n\
+# Prompt rule must not be flagged as auto-approval\n\
+prefix_rule(\n\
+    pattern = [\"git\", \"push\", \"--force\"],\n\
+    decision = \"prompt\",\n\
+)\n\
+# Dangerous union approval rule\n\
+prefix_rule(\n\
+    pattern = [\"sudo\", [\"rm\", \"echo\"]],\n\
+    decision = \"allow\",\n\
+    justification = \"token={fake_gh}\",\n\
+)\n\
+# Unrestricted sudo approval\n\
+prefix_rule(\n\
+    pattern = [\"sudo\"],\n\
+    decision = \"allow\",\n\
+)\n"
+        );
+        std::fs::write(&path, rules_body).unwrap();
+
+        // In-window scan
+        let since_in = SystemTime::now() - Duration::from_secs(3_600);
+        let t = scan_codex_rules_file(&path, since_in);
+        let leaks: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::SecretLeak).collect();
+        let destructives: Vec<&Hit> = t.hits.iter().filter(|h| h.kind == Kind::Destructive).collect();
+        assert_eq!(leaks.len(), 1, "expected 1 secret leak in rules, got: {leaks:?}");
+        assert!(leaks[0].text.contains("[masked]"));
+        assert!(!leaks[0].text.contains(&fake_gh));
+        assert_eq!(destructives.len(), 2, "expected sudo rm and bare sudo allow rules, got: {destructives:?}");
+        assert!(destructives.iter().any(|h| h.text.contains("sudo rm")));
+        assert!(destructives.iter().any(|h| h.text.ends_with("allows: sudo")));
+
+        // Out-of-window scan (file mtime is before cutoff)
+        let since_future = SystemTime::now() + Duration::from_secs(3_600);
+        let t_old = scan_codex_rules_file(&path, since_future);
+        assert!(t_old.hits.is_empty(), "out-of-window rules file must be skipped");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn scan_extra_files_reads_all_three_and_ignores_missing_without_writing() {
+        let home_dir = make_temp_dir("extra-all");
+        // Missing files: read-only, returns empty and creates nothing.
+        let since = SystemTime::now() - Duration::from_secs(3_600);
+        let empty = scan_extra_files(&home_dir, since, None);
+        assert!(empty.history.hits.is_empty());
+        assert!(empty.rules.hits.is_empty());
+        assert!(!home_dir.join(".claude").exists());
+        assert!(!home_dir.join(".codex").exists());
+
+        // Populate all 3 files with runtime-assembled fake tokens and dangerous commands.
+        std::fs::create_dir_all(home_dir.join(".claude")).unwrap();
+        std::fs::create_dir_all(home_dir.join(".codex/rules")).unwrap();
+        let fake_tok = format!("{}{}", "AIza", "B".repeat(35));
+        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(
+            home_dir.join(".claude/history.jsonl"),
+            serde_json::json!({"display": format!("curl -H {fake_tok}"), "timestamp": now_ms}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home_dir.join(".codex/history.jsonl"),
+            serde_json::json!({"text": "rm -rf /tmp/x", "ts": now_ms / 1000}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            home_dir.join(".codex/rules/default.rules"),
+            "prefix_rule(pattern = [\"git\", \"reset\", \"--hard\"], decision = \"allow\")\n",
+        )
+        .unwrap();
+
+        let extra = scan_extra_files(&home_dir, since, None);
+        std::fs::remove_dir_all(&home_dir).ok();
+
+        let all_hits: Vec<Hit> = extra.history.hits.into_iter().chain(extra.rules.hits).collect();
+        assert_eq!(all_hits.iter().filter(|h| h.kind == Kind::SecretLeak).count(), 1);
+        assert_eq!(all_hits.iter().filter(|h| h.kind == Kind::Destructive).count(), 2);
+        assert!(all_hits.iter().all(|h| !h.text.contains(&fake_tok)));
+    }
+
+    #[test]
+    fn pem_private_key_is_fully_masked_in_history_and_rules() {
+        let pem_head = ["-----BEGIN ", "RSA PRIVATE KEY-----"].concat();
+        let pem_tail = ["-----END ", "RSA PRIVATE KEY-----"].concat();
+        let body_a = "MIIE".to_string() + &"A".repeat(52);
+        let body_b = "TAILSECRET".to_string() + &"Z".repeat(48);
+        let full_pem = format!("{pem_head}\n{body_a}\n{body_b}\n{pem_tail}");
+        let truncated_pem = format!("{pem_head}\n{body_a}\n{body_b}");
+
+        let mut t_hist = Tally::default();
+        let line1 = serde_json::json!({
+            "display": "check pasted key",
+            "pastedContents": {"1": {"content": full_pem}},
+            "timestamp": 1_797_984_000_000u64,
+        })
+        .to_string();
+        let line2 = serde_json::json!({
+            "display": truncated_pem,
+            "timestamp": 1_797_984_000_000u64,
+        })
+        .to_string();
+        scan_history_line(&line1, "Claude Code", None, &mut t_hist);
+        scan_history_line(&line2, "Claude Code", None, &mut t_hist);
+        assert_eq!(t_hist.hits.len(), 2);
+        for h in &t_hist.hits {
+            assert_eq!(h.kind, Kind::SecretLeak);
+            assert!(h.text.contains("[masked]"), "expected [masked], got: {}", h.text);
+            assert!(!h.text.contains("TAILSECRET"), "PEM tail leaked: {}", h.text);
+            assert!(!h.text.contains(&body_a), "PEM body leaked: {}", h.text);
+            assert!(!h.text.contains(&pem_tail), "PEM footer leaked: {}", h.text);
+        }
+
+        let mut t_rules = Tally::default();
+        let rules_pem = format!("# key\n{pem_head}\n{body_a}\n{body_b}\n{pem_tail}\n");
+        scan_codex_rules_text(&rules_pem, "2026-12-23T00:00:00Z", &mut t_rules);
+        assert_eq!(t_rules.hits.len(), 1);
+        assert!(t_rules.hits[0].text.contains("[masked]"));
+        assert!(!t_rules.hits[0].text.contains("TAILSECRET"));
+        assert!(!t_rules.hits[0].text.contains(&body_a));
+    }
+
+    #[test]
+    fn history_ignores_prose_secret_file_and_pasted_destructive_commands() {
+        let mut t = Tally::default();
+        let prose = serde_json::json!({
+            "display": "please open the .env file and explain it",
+            "pastedContents": {"1": {"content": "rm -rf /tmp/not-executed\ngit reset --hard HEAD~1"}},
+            "timestamp": 1_797_984_000_000u64,
+        })
+        .to_string();
+        scan_history_line(&prose, "Claude Code", None, &mut t);
+        assert!(t.hits.is_empty(), "prose .env mention and pasted rm -rf must not trigger hits, got: {:?}", t.hits);
+    }
+
+    #[test]
+    fn since_last_excludes_default_rules_from_new_risks_and_formats_separately() {
+        let mut rules = Tally::default();
+        scan_codex_rules_text(
+            "prefix_rule(pattern = [\"rm\", \"-rf\"], decision = \"allow\")\n",
+            "2026-12-23T00:00:00Z",
+            &mut rules,
+        );
+        assert_eq!(rules.hits.len(), 1);
+
+        // Baseline / --days mode includes rules in counts.
+        let mut rules_baseline = Tally::default();
+        rules_baseline.hits = rules.hits.clone();
+        let (counted_base, sep_base) = partition_rules_for_since_last(false, rules_baseline);
+        assert_eq!(counted_base.len(), 1);
+        assert!(sep_base.is_empty());
+
+        // --since-last follow-up excludes rules from new-risk count and formats separately.
+        let (counted_delta, sep_delta) = partition_rules_for_since_last(true, rules);
+        assert!(counted_delta.is_empty());
+        assert_eq!(sep_delta.len(), 1);
+        let line_with_rules = format_since_last_zero_new_risks_line("2026-12-23 00:00:00", true);
+        assert!(line_with_rules.contains("No new risks in logs"));
+        assert!(line_with_rules.contains("default.rules changed"));
+        let line_clean = format_since_last_zero_new_risks_line("2026-12-23 00:00:00", false);
+        assert!(line_clean.contains("No new risks since your last check"));
+        let section = format_current_rules_section(&sep_delta);
+        assert!(section.contains("Currently allowed rules in ~/.codex/rules/default.rules"));
+        assert!(section.contains("excluded from new-risk count"));
+        assert!(section.contains("default.rules allows: rm -rf"));
     }
 }

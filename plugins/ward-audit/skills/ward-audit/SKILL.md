@@ -10,11 +10,11 @@ description: >-
 
 # ward-audit
 
-Audit local AI coding agent session logs (`~/.claude/projects/**/*.jsonl` for Claude Code and `~/.codex/sessions/**/*.jsonl` for OpenAI Codex CLI) using `ward audit`.
+Audit local AI coding agent files (`~/.claude/projects/**/*.jsonl` and `~/.claude/history.jsonl` for Claude Code; `~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, and `~/.codex/rules/default.rules` for OpenAI Codex CLI) using `ward audit`.
 
 ## Privacy & local scan guarantees
 
-- **Local read-only scan:** `ward audit` only reads local session JSONL logs. It never modifies logs, repositories, or agent settings, and never executes commands recorded in the logs.
+- **Local read-only scan:** `ward audit` only reads those local session logs, history files, and Codex approval rules when present. It never modifies logs, repositories, or agent settings, and never executes commands recorded in the logs.
 - **Nothing leaves your machine during `ward audit`:** `ward` makes zero network calls and sends zero telemetry. Matched API keys and private keys are always printed as `[masked]` — never echo or paste raw secret values.
 - **Truthful local write disclosure:** Apart from installing the `ward` binary (via Homebrew into your Homebrew prefix, or built from source via Cargo into `~/.cargo/bin/ward` and Cargo's build cache), the only local file written by `ward` is a small checkpoint at `~/.local/state/ward/last-audit.json` (timestamp, counts, and recent check dates — no file paths or secrets) when running `ward audit --since-last`.
 - **AI chat output disclosure:** When you run `ward` from an AI agent tool call, the command's stdout enters the current chat session with your AI provider. If the user wants strictly offline output, tell them to run `ward audit` directly in their terminal.

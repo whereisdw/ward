@@ -152,10 +152,16 @@ class SeoGuideTests(unittest.TestCase):
     def test_secret_leak_check_guide_meta_content_and_rules(self) -> None:
         html = self._assert_guide_meta_and_json_ld(SECRET_LEAK_GUIDE_HTML, SECRET_LEAK_GUIDE_URL, "Secret")
         self._assert_guide_content_and_rules(SECRET_LEAK_GUIDE_HTML, html)
-        self.assertIn("cloud credentials", html)
-        self.assertIn("Apple Silicon", html)
-        self.assertIn("Intel Mac", html)
-        self.assertIn("Linux", html)
+        for expected in (
+            "cloud credentials",
+            "~/.claude/history.jsonl",
+            "~/.codex/history.jsonl",
+            "~/.codex/rules/default.rules",
+            "Apple Silicon",
+            "Intel Mac",
+            "Linux",
+        ):
+            self.assertIn(expected, html, msg=f"{SECRET_LEAK_GUIDE_HTML} missing expected detail: {expected!r}")
 
     def test_claude_code_plugin_guide_meta_content_and_rules(self) -> None:
         html = self._assert_guide_meta_and_json_ld(PLUGIN_GUIDE_HTML, PLUGIN_GUIDE_URL, "Claude Code Plugin")
@@ -260,12 +266,21 @@ class SeoGuideTests(unittest.TestCase):
             "Apple Silicon",
             "Intel Mac",
             "Linux",
+            "~/.claude/history.jsonl",
+            "~/.codex/history.jsonl",
+            "~/.codex/rules/default.rules",
+            "Every scan reads only <code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>, <code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>, and <code>~/.codex/rules/default.rules</code>",
         ):
             self.assertIn(
                 expected,
                 html,
                 msg=f"{PRIVACY_READ_ONLY_GUIDE_HTML} missing privacy/read-only detail: {expected!r}",
             )
+        self.assertNotIn(
+            "Every scan reads only <code>~/.claude/projects/**/*.jsonl</code> and <code>~/.codex/sessions/**/*.jsonl</code>",
+            html,
+            msg=f"{PRIVACY_READ_ONLY_GUIDE_HTML} still has stale two-path 'Every scan reads only' claim",
+        )
 
     def test_linux_intel_mac_cargo_audit_guide_meta_content_and_rules(self) -> None:
         html = self._assert_guide_meta_and_json_ld(
@@ -377,7 +392,10 @@ class SeoGuideTests(unittest.TestCase):
             "ward audit --share --markdown",
             "ward audit --json",
             "~/.claude/projects/**/*.jsonl",
+            "~/.claude/history.jsonl",
             "~/.codex/sessions/**/*.jsonl",
+            "~/.codex/history.jsonl",
+            "~/.codex/rules/default.rules",
             "~/.ssh",
             ".env",
             "[masked]",
@@ -451,6 +469,7 @@ class SeoGuideTests(unittest.TestCase):
             "PreToolUse",
             "does <strong>not</strong> inspect static config files",
             "does <strong>not</strong> block commands at runtime",
+            "~/.codex/rules/default.rules",
             "~/.local/bin/ward",
             "~/.cargo/bin/ward",
             "Anthropic",

@@ -2,7 +2,7 @@
 
 > See what your AI coding agents (Claude Code, Codex) already did on your Mac.
 
-`ward audit` is a fast, read-only local CLI (~2.5 MB Rust binary, MIT license) for macOS that scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs in seconds.
+`ward audit` is a fast, read-only local CLI (~2.5 MB Rust binary, MIT license) for macOS that scans local Claude Code (`~/.claude/projects/**/*.jsonl`, `~/.claude/history.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`) files in seconds.
 
 ## What it counts
 
@@ -72,7 +72,7 @@ No. `ward audit` itself is read-only during a scan with zero network calls and z
 
 ### Which AI coding agents and log files does ward audit?
 
-`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs on your machine. Nothing else is read.
+`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`, `~/.claude/history.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`) files on your machine when present. Nothing else is read.
 
 ### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
 

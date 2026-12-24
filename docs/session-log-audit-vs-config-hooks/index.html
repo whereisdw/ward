@@ -78,7 +78,7 @@
         "name": "Does ward inspect Claude Code hooks, .claude/settings.json, or CLAUDE.md config files?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. ward does not inspect static configuration files, .claude/settings.json, CLAUDE.md instructions, or PreToolUse/PostToolUse hooks, and it does not block commands at runtime. It performs static, read-only analysis of recorded Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) session logs to show what agents attempted in recorded tool calls (including calls that may have been blocked or rejected)."
+          "text": "No. ward does not inspect Claude Code static configuration files (.claude/settings.json, CLAUDE.md instructions) or PreToolUse/PostToolUse hooks, and it does not block commands at runtime. It performs static, read-only analysis of local Claude Code (~/.claude/projects/**/*.jsonl, ~/.claude/history.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl, ~/.codex/history.jsonl, and ~/.codex/rules/default.rules approval rules when present) to show what agents attempted and what Codex rules allow."
         }
       },
       {
@@ -325,7 +325,7 @@
       <section id="comparison">
         <h2>Side-by-side comparison</h2>
         <p>
-          <strong>Important scope boundary:</strong> <code>ward</code> does <strong>not</strong> inspect static config files (<code>.claude/settings.json</code>, <code>CLAUDE.md</code>, or <code>PreToolUse</code>/<code>PostToolUse</code> hook scripts) and does <strong>not</strong> block commands at runtime. It is a dedicated, read-only session log auditor.
+          <strong>Important scope boundary:</strong> <code>ward</code> does <strong>not</strong> inspect static config files (<code>.claude/settings.json</code>, <code>CLAUDE.md</code>, or <code>PreToolUse</code>/<code>PostToolUse</code> hook scripts) and does <strong>not</strong> block commands at runtime. Alongside session logs and history files, it reads Codex approval rules at <code>~/.codex/rules/default.rules</code> when present.
         </p>
         <div class="table-wrap">
           <table>
@@ -345,7 +345,7 @@
               <tr>
                 <td><strong>Inputs inspected</strong></td>
                 <td>Static config files, allow/deny lists, <code>CLAUDE.md</code>, and hook scripts.</td>
-                <td>Recorded JSONL transcripts only: <code>~/.claude/projects/**/*.jsonl</code> and <code>~/.codex/sessions/**/*.jsonl</code> (does not inspect hooks or config files).</td>
+                <td>Local session &amp; history JSONL (<code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>, <code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>) plus Codex approval rules (<code>~/.codex/rules/default.rules</code>) when present; does not inspect Claude Code hooks or <code>.claude/settings.json</code>.</td>
               </tr>
               <tr>
                 <td><strong>Runtime blocking</strong></td>
@@ -407,7 +407,7 @@ ward audit --share --markdown | pbcopy</code></pre>
         <h2 id="faq-heading">Frequently asked questions</h2>
         <dl class="faq-list">
           <dt>Does ward inspect Claude Code hooks, .claude/settings.json, or CLAUDE.md config files?</dt>
-          <dd>No. <code>ward</code> does not inspect static configuration files, <code>.claude/settings.json</code>, <code>CLAUDE.md</code> instructions, or <code>PreToolUse</code>/<code>PostToolUse</code> hooks, and it does not block commands at runtime. It performs static, read-only analysis of recorded Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) session logs to show what agents attempted in recorded tool calls (including calls that may have been blocked or rejected).</dd>
+          <dd>No. <code>ward</code> does not inspect Claude Code static configuration files (<code>.claude/settings.json</code>, <code>CLAUDE.md</code> instructions) or <code>PreToolUse</code>/<code>PostToolUse</code> hooks, and it does not block commands at runtime. It performs static, read-only analysis of local Claude Code (<code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>, and <code>~/.codex/rules/default.rules</code> approval rules when present) to show what agents attempted and what Codex rules allow.</dd>
           <dt>Why audit recorded session logs if I already use hooks or static config checks?</dt>
           <dd>Static config checks and hooks define intended rules before a run, but rules can be misconfigured, bypassed by compound shell commands (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>) or <code>bash -c</code> subshells, or absent in other agents such as Codex. Session log auditing shows what agents attempted across real sessions (including blocked or rejected tool calls) — secret-file hits (<code>~/.ssh</code>, <code>.env</code>), <code>[masked]</code> keys sent to the model, destructive commands, and outbound network calls.</dd>
           <dt>Is ward audit read-only, and what local writes happen during install or --since-last?</dt>

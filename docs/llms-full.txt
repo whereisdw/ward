@@ -2,7 +2,7 @@
 
 > See what your AI coding agents (Claude Code, OpenAI Codex CLI) already did on your machine.
 
-`ward` is a free, MIT-licensed, single-binary Rust CLI (~2.5 MB) that performs fast, read-only local audits of AI coding agent session logs — Claude Code (`~/.claude/projects/**/*.jsonl`) and OpenAI Codex CLI (`~/.codex/sessions/**/*.jsonl`) — in seconds, with zero network calls and zero telemetry.
+`ward` is a free, MIT-licensed, single-binary Rust CLI (~2.5 MB) that performs fast, read-only local audits of AI coding agent files — Claude Code (`~/.claude/projects/**/*.jsonl`, `~/.claude/history.jsonl`) and OpenAI Codex CLI (`~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`) — in seconds, with zero network calls and zero telemetry.
 
 ## Install (3 methods)
 
@@ -58,7 +58,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ## Detection scope & static analysis boundaries
 
-`ward` reads only local session transcripts at `~/.claude/projects/**/*.jsonl` (Claude Code) and `~/.codex/sessions/**/*.jsonl` (OpenAI Codex CLI), counting four risk categories:
+`ward` reads only local files at `~/.claude/projects/**/*.jsonl` and `~/.claude/history.jsonl` (Claude Code) and `~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, and `~/.codex/rules/default.rules` (OpenAI Codex CLI) when present, counting four risk categories:
 
 1. **Secret-file reads and writes:** agent actions touching `~/.ssh` private keys, `.env` files, cloud credentials, or macOS Keychain dumps. Public keys (`*.pub`), `~/.ssh/config`, agent prose/prompts, and heredoc bodies are excluded.
 2. **Live-looking secrets sent to the model:** API keys and private keys appearing in tool input or output. Raw secret values are never printed — every matched secret is rendered as `[masked]`.
@@ -99,7 +99,7 @@ No. `ward audit` itself is read-only during a scan with zero network calls and z
 
 ### Which AI coding agents and log files does ward audit?
 
-`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs on your machine. Nothing else is read.
+`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`, `~/.claude/history.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`) files on your machine when present. Nothing else is read.
 
 ### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
 
