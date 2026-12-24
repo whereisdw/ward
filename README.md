@@ -10,13 +10,15 @@
 curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
 ```
 
+This installs `ward` on an Apple Silicon Mac (no sudo) and runs your first audit right away.
+
 Claude Code and Codex run shell commands, read files and fetch URLs for you all day.
 `ward audit` reads their local session logs and counts, in seconds:
 
 - agent actions that named a **secret file** (`~/.ssh`, `.env`, cloud credentials, keychain)
 - **live-looking secrets sent to the model** (API keys and private keys inside tool input or output)
 - **destructive commands** (`rm -rf`, `git reset --hard`, force push, `DROP TABLE`)
-- commands that **reached the network** (curl, ssh, git push, publish, web fetch, plus plain package, git, GitHub and Docker commands like `git fetch`/`pull`/`clone`, `npm`/`pnpm`/`yarn`/`bun`/`pip`/`pip3`/`uv`/`cargo`/`brew` installs, `gh pr`/`issue`/`repo`/`api`/`run`/`release`, and `docker pull`/`push`) and how many hosts
+- commands that **reached the network** (curl, ssh, git push, npm install, web fetch) and how many hosts
 
 ```
 ward audit · last 30 days · 412 sessions · 18,204 agent actions (Claude Code 15,911 · Codex 2,293) · 2.1s
@@ -32,8 +34,7 @@ Read-only. Nothing left this Mac.
     ...
 ```
 
-`ward audit` is **read-only** during a scan: no network, no telemetry, and API keys, private keys and passwords in common forms are printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and `~/.local/state/ward/last-audit.json` when you run `--since-last`.
-Single Rust binary, ~2.5 MB.
+`ward audit` is **read-only** during a scan (~2.5 MB single Rust binary): no network, no telemetry, and API keys, private keys and passwords in common forms are printed as `[masked]`. The only local writes are one `PATH` line in `~/.zshrc` (or your shell profile) during install and `~/.local/state/ward/last-audit.json` with `--since-last`.
 
 ## Install (Apple Silicon macOS)
 
@@ -58,7 +59,7 @@ ward audit --share --markdown # masked Markdown table for GitHub, Reddit, or blo
 ward audit --json            # counts only, for scripts
 ```
 
-`ward audit` itself is read-only during a scan. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
+Local writes outside the scan: install adds one `PATH` line to `~/.zshrc` (or your shell profile), and `--since-last` saves a small checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
 
 ### Share a 5-line anonymous summary
 
@@ -110,6 +111,8 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 Not counted, because it is not an action: text inside here-docs (`cat > f <<EOF`), messages and prompts the agent wrote,
 public keys (`*.pub`, `~/.ssh/config`), key-shaped strings inside base64 or URL slugs, and AWS key ids in presigned URLs.
+
+**Network commands counted:** `curl`, `ssh`, `git push`, publish, web fetch, plus plain package, git, GitHub and Docker commands like `git fetch`/`pull`/`clone`, `npm`/`pnpm`/`yarn`/`bun`/`pip`/`pip3`/`uv`/`cargo`/`brew` installs, `gh pr`/`issue`/`repo`/`api`/`run`/`release`, and `docker pull`/`push`.
 
 **Chained shell commands & static scope:** `ward` splits compound shell commands on `&&`, `||`, `;`, and `|`, inspects `bash -c` subshells and file redirections (`>`, `>>`, `<`) for secret-file reads/writes and destructive flags, and skips heredoc bodies. Static log analysis only: `ward` inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (`eval`) are outside its scope.
 
