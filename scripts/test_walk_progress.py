@@ -319,7 +319,7 @@ for a in sys.argv[1:]:
             self.assertNotIn("Scanning", lines["value"])
             self.assertNotIn("\x1b", lines["value"])
 
-        # 3) End-to-end walk rejects >10 newline-separated Scanning lines as spam (all-0010).
+        # 3) End-to-end walk rejects a burst of newline-separated Scanning lines as spam (all-0010).
         spam_script = (
             'printf "Checking local Claude Code and Codex session logs...\\n" >&2\n'
             'i=1\n'
@@ -339,7 +339,9 @@ for a in sys.argv[1:]:
             self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
             self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"), msg=lines["value"])
             self.assertIn("Scanning", lines["value"])
-            self.assertIn("15 > 10", lines["value"])
+            m_limit = re.search(r"\(15 > (\d+)\)", lines["value"])
+            self.assertIsNotNone(m_limit, msg=lines["value"])
+            self.assertLess(int(m_limit.group(1)), 10, msg=lines["value"])
 
 
 class WalkInstallBudgetTests(unittest.TestCase):

@@ -29,7 +29,8 @@ UA = "ward-walk/1.0"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS = 2000
 DEFAULT_MAX_AUDIT_FIRST_OUTPUT_MS = 100
-DEFAULT_MAX_SCANNING_LINES = 10
+# Must equal NON_TTY_PROGRESS_INTERVAL_MS in src/main.rs (checked by test_walk_scan_rate.py).
+NON_TTY_PROGRESS_INTERVAL_MS = 2000
 DEFAULT_SHOT_TIMEOUT = 30.0
 DEFAULT_AUDIT_TIMEOUT = 120.0
 ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -355,6 +356,13 @@ def count_scanning_lines(lines: list[str]) -> int:
     return sum(1 for ln in lines if re.match(r"^Scanning\b", ln))
 
 
+def scanning_line_limit(audit_elapsed_ms: int, override: str | None = None) -> int:
+    """One line per non-TTY interval, plus the first and final lines. 0 or less disables."""
+    if override:
+        return int(override)
+    return audit_elapsed_ms // NON_TTY_PROGRESS_INTERVAL_MS + 2
+
+
 def capture_value_wait_screenshot(
     title: str,
     progress_lines: list[str],
@@ -476,11 +484,16 @@ def main() -> None:
         progress_stderr = ""
         install_first_output_ms: int | None = None
         audit_first_output_ms: int | None = None
+        audit_elapsed_ms = 0
         ver: subprocess.CompletedProcess[str] | None = None
 
         def run_audit_or_fail(target_bin: pathlib.Path, touches: int) -> tuple[int, str, str, int]:
+            nonlocal audit_elapsed_ms
+            t_audit = time.monotonic()
             try:
-                return run_with_first_output([str(target_bin), "audit"], audit_env, audit_timeout)
+                result = run_with_first_output([str(target_bin), "audit"], audit_env, audit_timeout)
+                audit_elapsed_ms += int((time.monotonic() - t_audit) * 1000)
+                return result
             except subprocess.TimeoutExpired:
                 ms_timeout = int((time.monotonic() - t0) * 1000)
                 emit("value", ms_timeout, touches, f"ward audit timed out after {audit_timeout:g}s", ok=False)
@@ -503,11 +516,15 @@ def main() -> None:
             install_env = dict(env)
             if use_real:
                 install_env["WARD_SKIP_AUDIT"] = "1"
+            t_install = time.monotonic()
             inst_rc, inst_out, inst_err, install_first_output_ms = run_with_first_output(
                 ["sh", "-c", f"curl -fsSL {INSTALL_URL} | sh"],
                 install_env,
                 60,
             )
+            if not use_real:
+                # install.sh runs the audit itself here, so its progress lines span this call.
+                audit_elapsed_ms += int((time.monotonic() - t_install) * 1000)
             ms = int((time.monotonic() - t0) * 1000)
             if inst_rc != 0:
                 emit("value", ms, 1, f"install.sh failed: {inst_err.strip()[:120]}", ok=False)
@@ -574,7 +591,7 @@ def main() -> None:
         if os.environ.get("WARD_WALK_REQUIRE_PROGRESS") == "1" and not has_progress:
             emit("value", ms, value_touches, "missing progress output on stderr while waiting", ok=False)
         max_scanning_raw = os.environ.get("WARD_WALK_MAX_SCANNING_LINES")
-        max_scanning_lines = int(max_scanning_raw) if max_scanning_raw else DEFAULT_MAX_SCANNING_LINES
+        max_scanning_lines = scanning_line_limit(audit_elapsed_ms, max_scanning_raw)
         scanning_lines = count_scanning_lines(progress_lines)
         if max_scanning_lines > 0 and scanning_lines > max_scanning_lines:
             emit(
