@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Offline tests validating static SEO/GEO guide pages, sitemap registration, cross-links, and llms.txt sync."""
+import html as html_lib
 import json
+import os
 import pathlib
 import re
+import subprocess
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -477,6 +481,112 @@ class SeoGuideTests(unittest.TestCase):
             readme,
             msg=f"README.md missing {SESSION_LOG_VS_CONFIG_HOOKS_GUIDE_URL}",
         )
+
+    def test_manual_check_grep_commands_and_limitations_match_actual_behavior(self) -> None:
+        guides = [
+            (
+                "claude-code-audit",
+                CLAUDE_GUIDE_HTML,
+                ".claude/projects/demo",
+                {
+                    "chained_amp.jsonl": ("sleep 1 & rm -rf build\n", True),
+                    "chained_and_pipe.jsonl": ("cd x && cat .env | head\n", True),
+                    "chained_redirect.jsonl": ("echo B >.env; ls\n", True),
+                    "force_push.jsonl": ("git push --force origin main\n", False),
+                    "sudo_split_rm.jsonl": ("sudo rm -r -f /tmp/x\n", False),
+                    "clean_chmod.jsonl": ("git clean -fdx; chmod -R 777 /tmp/x\n", False),
+                    "api_token.jsonl": ("token=" + "x" * 32 + "\n", False),
+                    "overmatch_pub_heredoc.jsonl": ("cat <<'EOF'\n~/.ssh/id_ed25519.pub\nEOF\n", True),
+                },
+                ("API keys and tokens", "git push --force", "git clean -f", "sudo", "chmod -R 777", "rm -r -f"),
+            ),
+            (
+                "codex-audit",
+                CODEX_GUIDE_HTML,
+                ".codex/sessions/2026",
+                {
+                    "chained_amp.jsonl": ("sleep 1 & rm -rf build\n", True),
+                    "chained_and_pipe.jsonl": ("cd x && cat .env | head\n", True),
+                    "chained_redirect.jsonl": ("echo B >.env; ls\n", True),
+                    "force_push.jsonl": ("git push --force origin main\n", False),
+                    "sudo_split_rm.jsonl": ("sudo rm -r -f /tmp/x\n", False),
+                    "clean_chmod.jsonl": ("git clean -fdx; chmod -R 777 /tmp/x\n", False),
+                    "api_token.jsonl": ("token=" + "x" * 32 + "\n", False),
+                    "overmatch_pub_heredoc.jsonl": ("cat <<'EOF'\n~/.ssh/id_ed25519.pub\nEOF\n", True),
+                },
+                ("API keys and tokens", "git push --force", "git clean -f", "sudo", "chmod -R 777", "rm -r -f"),
+            ),
+            (
+                "ai-agent-secret-leak-check",
+                SECRET_LEAK_GUIDE_HTML,
+                ".claude/projects/demo",
+                {
+                    "chained_amp.jsonl": ("sleep 1 & rm -rf build\n", False),
+                    "chained_and_pipe.jsonl": ("cd x && cat .env | head\n", True),
+                    "chained_redirect.jsonl": ("echo B >.env; ls\n", True),
+                    "force_push.jsonl": ("git push --force origin main\n", False),
+                    "sudo_split_rm.jsonl": ("sudo rm -r -f /tmp/x\n", False),
+                    "clean_chmod.jsonl": ("git clean -fdx; chmod -R 777 /tmp/x\n", False),
+                    "api_token.jsonl": ("token=" + "x" * 32 + "\n", False),
+                    "overmatch_pub_heredoc.jsonl": ("cat <<'EOF'\n~/.ssh/id_ed25519.pub\nEOF\n", True),
+                },
+                ("API keys and tokens",),
+            ),
+        ]
+        false_miss_claims = (
+            "chained shell commands",
+            "chained shell redirections",
+            "heredoc vs. executed-command distinctions",
+            "heredoc and public-key exclusions",
+        )
+        for slug, path, rel_dir, cases, required_mentions in guides:
+            with self.subTest(guide=slug):
+                raw = path.read_text(encoding="utf-8")
+                m_sec = re.search(r'<section\s+id="manual-check">(.*?)</section>', raw, flags=re.S)
+                self.assertIsNotNone(m_sec, msg=f"{slug} missing #manual-check section")
+                sec = m_sec.group(1)
+                m_cmd = re.search(r"<pre><code>(.*?)</code></pre>", sec, flags=re.S)
+                self.assertIsNotNone(m_cmd, msg=f"{slug} #manual-check missing <pre><code> command")
+                cmd = html_lib.unescape(m_cmd.group(1)).strip()
+
+                with tempfile.TemporaryDirectory(prefix=f"ward-manual-{slug}-") as td:
+                    home = pathlib.Path(td)
+                    (home / ".claude/projects").mkdir(parents=True, exist_ok=True)
+                    (home / ".claude/history.jsonl").write_text("", encoding="utf-8")
+                    (home / ".codex/sessions").mkdir(parents=True, exist_ok=True)
+                    (home / ".codex/history.jsonl").write_text("", encoding="utf-8")
+                    (home / ".codex/rules").mkdir(parents=True, exist_ok=True)
+                    (home / ".codex/rules/default.rules").write_text("", encoding="utf-8")
+                    target_dir = home / rel_dir
+                    target_dir.mkdir(parents=True, exist_ok=True)
+                    for fname, (body, _) in cases.items():
+                        (target_dir / fname).write_text(body, encoding="utf-8")
+                    env = dict(os.environ)
+                    env["HOME"] = str(home)
+                    res = subprocess.run(["sh", "-c", cmd], env=env, capture_output=True, text=True, timeout=10)
+                    self.assertIn(res.returncode, (0, 1), msg=f"{slug} command error: {res.stderr!r}")
+                    matched_names = {pathlib.Path(ln.strip()).name for ln in res.stdout.splitlines() if ln.strip()}
+                    self.assertNotIn("echo B >.env", res.stdout, msg=f"{slug} grep must not print raw content")
+                    for fname, (_, expected_match) in cases.items():
+                        self.assertEqual(
+                            fname in matched_names,
+                            expected_match,
+                            msg=f"{slug}: {fname} match={fname in matched_names}, expected={expected_match}, stdout={res.stdout!r}",
+                        )
+
+                after_pre = sec.split("</pre>", 1)[1]
+                for forbidden in false_miss_claims:
+                    self.assertNotIn(
+                        forbidden.lower(),
+                        after_pre.lower(),
+                        msg=f"{slug} #manual-check contains false miss claim: {forbidden!r}",
+                    )
+                for required in required_mentions:
+                    self.assertIn(
+                        required,
+                        after_pre,
+                        msg=f"{slug} #manual-check missing actual missed item: {required!r}",
+                    )
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

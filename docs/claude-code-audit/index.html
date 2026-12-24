@@ -287,7 +287,7 @@
         </p>
         <pre><code>grep -rEl --include='*.jsonl' '(\.env|\.ssh/id_|BEGIN [A-Z ]*PRIVATE KEY|rm -rf|git reset --hard)' ~/.claude/projects ~/.claude/history.jsonl 2&gt;/dev/null</code></pre>
         <p>
-          Plain <code>grep</code> misses chained shell commands, heredoc vs. executed-command distinctions, allow-rules inside <code>.claude/settings.local.json</code>, and <code>--days</code> / <code>--since-last</code> date filtering.
+          This command misses API keys and tokens, other destructive commands (<code>git push --force</code>, <code>git clean -f</code>, <code>sudo</code>, <code>chmod -R 777</code>, <code>rm -r -f</code>), allow-rules inside <code>.claude/settings.local.json</code>, and <code>--days</code> / <code>--since-last</code> date filtering; it can also match text that was never executed (such as heredoc bodies) or public keys like <code>~/.ssh/id_*.pub</code>.
         </p>
       </section>
 
