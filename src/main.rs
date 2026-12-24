@@ -307,6 +307,7 @@ fn split_shell_subcommands(cmd: &str) -> Vec<(&str, bool)> {
     let mut quote: Option<char> = None;
     let mut escaped = false;
     let mut prev_ws = true;
+    let mut prev_redir = false;
     let mut in_comment = false;
     let mut piped = false;
     let mut start = 0;
@@ -316,6 +317,7 @@ fn split_shell_subcommands(cmd: &str) -> Vec<(&str, bool)> {
             if c == '\n' {
                 in_comment = false;
                 prev_ws = true;
+                prev_redir = false;
                 piped = false;
                 start = i + 1;
             }
@@ -324,6 +326,7 @@ fn split_shell_subcommands(cmd: &str) -> Vec<(&str, bool)> {
         if escaped {
             escaped = false;
             prev_ws = false;
+            prev_redir = false;
             continue;
         }
         if let Some(q) = quote {
@@ -333,27 +336,32 @@ fn split_shell_subcommands(cmd: &str) -> Vec<(&str, bool)> {
                 quote = None;
             }
             prev_ws = false;
+            prev_redir = false;
             continue;
         }
         match c {
             '\'' | '"' => {
                 quote = Some(c);
                 prev_ws = false;
+                prev_redir = false;
             }
             '\\' => {
                 escaped = true;
                 prev_ws = false;
+                prev_redir = false;
             }
             '#' if prev_ws => {
                 out.push((&cmd[start..i], piped));
                 in_comment = true;
                 start = cmd.len();
+                prev_redir = false;
             }
             '\n' | ';' => {
                 out.push((&cmd[start..i], piped));
                 piped = false;
                 start = i + 1;
                 prev_ws = true;
+                prev_redir = false;
             }
             '|' => {
                 out.push((&cmd[start..i], piped));
@@ -361,21 +369,46 @@ fn split_shell_subcommands(cmd: &str) -> Vec<(&str, bool)> {
                     iter.next();
                     piped = false;
                     start = i + 2;
+                } else if iter.peek().is_some_and(|&(_, nc)| nc == '&') {
+                    iter.next();
+                    piped = true;
+                    start = i + 2;
                 } else {
                     piped = true;
                     start = i + 1;
                 }
                 prev_ws = true;
+                prev_redir = false;
             }
-            '&' if iter.peek().is_some_and(|&(_, nc)| nc == '&') => {
-                out.push((&cmd[start..i], piped));
-                iter.next();
-                piped = false;
-                start = i + 2;
+            '&' => {
+                if iter.peek().is_some_and(|&(_, nc)| nc == '&') {
+                    out.push((&cmd[start..i], piped));
+                    iter.next();
+                    piped = false;
+                    start = i + 2;
+                    prev_ws = true;
+                } else if prev_redir || iter.peek().is_some_and(|&(_, nc)| nc == '>') {
+                    prev_ws = false;
+                } else {
+                    out.push((&cmd[start..i], piped));
+                    piped = false;
+                    start = i + 1;
+                    prev_ws = true;
+                }
+                prev_redir = false;
+            }
+            '>' | '<' => {
+                prev_ws = false;
+                prev_redir = true;
+            }
+            c if c.is_ascii_whitespace() => {
                 prev_ws = true;
+                prev_redir = false;
             }
-            c if c.is_ascii_whitespace() => prev_ws = true,
-            _ => prev_ws = false,
+            _ => {
+                prev_ws = false;
+                prev_redir = false;
+            }
         }
     }
     if !in_comment && start < cmd.len() {
@@ -7679,5 +7712,111 @@ prefix_rule(\n\
         }
         let ex_url = format!("{}://example.com", "https");
         assert!(kinds("Bash", &format!("curl {ex_url}")).contains(&Kind::Network));
+    }
+
+    #[test]
+    fn single_ampersand_splits_subcommands() {
+        let ex_url = format!("{}://example.com", "https");
+
+        // Destructive commands after an unquoted single `&` must be counted.
+        for cmd in [
+            "sleep 1 & rm -rf build",
+            "npm run dev & git reset --hard",
+            "(sleep 1 & rm -rf build)",
+            "sleep 1& rm -rf build",
+            "sleep 1 &\nrm -rf build",
+        ] {
+            let mut t = Tally::default();
+            classify("Bash", cmd, "2026-12-25T00:00:00Z", "Claude Code", &mut t);
+            let dest_count = t.hits.iter().filter(|h| h.kind == Kind::Destructive).count();
+            assert_eq!(dest_count, 1, "expected 1 Destructive hit for: {cmd}");
+        }
+
+        // Network commands after an unquoted single `&` must count as Network and record host.
+        for cmd in [
+            format!("echo start & curl {ex_url}"),
+            format!("echo x 2>&1 & curl {ex_url}"),
+        ] {
+            let mut t = Tally::default();
+            classify("Bash", &cmd, "2026-12-25T00:00:00Z", "Claude Code", &mut t);
+            let net_count = t.hits.iter().filter(|h| h.kind == Kind::Network).count();
+            assert_eq!(net_count, 1, "expected 1 Network hit for: {cmd}");
+            assert!(t.hosts.contains("example.com"), "expected example.com host for: {cmd}");
+        }
+
+        // Benign commands, quoted/escaped `&`, and redirections must not be counted.
+        for cmd in [
+            "echo curl & ls",
+            "echo \"a & rm -rf build\"",
+            "echo 'a & rm -rf build'",
+            "echo a \\& rm -rf build",
+            "echo rm -rf build 2>&1",
+            "echo rm -rf build &>/dev/null",
+            "echo rm -rf build &>>log",
+            "echo rm -rf build >&2",
+            "echo curl <&3",
+        ] {
+            let mut t = Tally::default();
+            classify("Bash", cmd, "2026-12-25T00:00:00Z", "Claude Code", &mut t);
+            assert!(t.hits.is_empty(), "expected no hits for: {cmd}, got {:?}", t.hits);
+            assert!(t.hosts.is_empty(), "expected no hosts for: {cmd}, got {:?}", t.hosts);
+        }
+
+        // Redirections are not split, and destructive commands with redirections still count once.
+        for cmd in [
+            "rm -rf build 2>&1",
+            "rm -rf build &>/dev/null",
+            "rm -rf build &>>log",
+            "rm -rf build >&2",
+            "rm -rf build <&3",
+        ] {
+            assert_eq!(split_shell_subcommands(cmd).len(), 1, "should not split redirection: {cmd}");
+            let mut t = Tally::default();
+            classify("Bash", cmd, "2026-12-25T00:00:00Z", "Claude Code", &mut t);
+            let dest_count = t.hits.iter().filter(|h| h.kind == Kind::Destructive).count();
+            assert_eq!(dest_count, 1, "expected 1 Destructive hit for: {cmd}");
+        }
+
+        // `&&` and `|&` preserve existing behavior (`|&` remains a pipe).
+        assert_eq!(
+            kinds("Bash", "echo ok && rm -rf build")
+                .into_iter()
+                .filter(|k| *k == Kind::Destructive)
+                .count(),
+            1
+        );
+        let pipe_err = split_shell_subcommands("ps aux |& grep .env");
+        assert_eq!(pipe_err.len(), 2, "expected 2 subcommands for |&: {pipe_err:?}");
+        assert!(pipe_err[1].1, "expected second subcommand after |& to be piped: {pipe_err:?}");
+        assert!(!kinds("Bash", "ps aux |& grep .env").contains(&Kind::SecretFile));
+
+        // Heredoc, command substitutions, and single-count-per-command remain unchanged.
+        assert!(kinds("Bash", "cat > notes.md <<'EOF'\nsleep 1 & rm -rf build\nEOF\nls").is_empty());
+        assert_eq!(
+            kinds("Bash", "rm -rf build & rm -rf dist")
+                .into_iter()
+                .filter(|k| *k == Kind::Destructive)
+                .count(),
+            1
+        );
+        assert!(kinds("Bash", &format!("echo $(curl {ex_url})")).contains(&Kind::Network));
+        assert!(kinds("Bash", &format!("echo `curl {ex_url}`")).contains(&Kind::Network));
+
+        // Unquoted `&` in a URL query string still counts as Network (with host) and not Destructive.
+        let url_amp = format!("curl {ex_url}/?a=1&b=2");
+        let mut t_url = Tally::default();
+        classify("Bash", &url_amp, "2026-12-25T00:00:00Z", "Claude Code", &mut t_url);
+        assert_eq!(t_url.hits.iter().filter(|h| h.kind == Kind::Network).count(), 1);
+        assert_eq!(t_url.hits.iter().filter(|h| h.kind == Kind::Destructive).count(), 0);
+        assert!(t_url.hosts.contains("example.com"));
+
+        // Secret masking remains intact after a single `&`.
+        let key = format!("AKIA{}", "Q".repeat(16));
+        let mut t_sec = Tally::default();
+        classify("Bash", &format!("sleep 1 & export K={key}"), "2026-12-25T00:00:00Z", "Claude Code", &mut t_sec);
+        let leaks: Vec<&Hit> = t_sec.hits.iter().filter(|h| h.kind == Kind::SecretLeak).collect();
+        assert_eq!(leaks.len(), 1);
+        assert!(leaks[0].text.contains("[masked]"));
+        assert!(!leaks[0].text.contains(&key));
     }
 }
