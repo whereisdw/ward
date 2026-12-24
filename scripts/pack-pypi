@@ -52,10 +52,11 @@ def load_cargo_package(cargo_toml: pathlib.Path) -> dict[str, object]:
 
 
 def verify_binary_version(binary_path: pathlib.Path, expected_version: str) -> None:
-    if not binary_path.is_file():
+    resolved = binary_path.resolve()
+    if not resolved.is_file():
         raise RuntimeError(f"binary not found: {binary_path}")
     proc = subprocess.run(
-        [str(binary_path), "--version"],
+        [str(resolved), "--version"],
         capture_output=True,
         text=True,
         timeout=15,
@@ -112,7 +113,7 @@ def download_release_binary(
     with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz") as tf:
         ward_member = None
         for member in tf.getmembers():
-            norm = pathlib.PurePosixPath(member.name.lstrip("./")).as_posix()
+            norm = pathlib.PurePosixPath(_strip_leading_dot_slash(member.name)).as_posix()
             if norm == "ward" and member.isfile():
                 ward_member = member
                 break
@@ -144,13 +145,20 @@ def _github_raw_base(repo_url: str, version: str) -> str:
     return f"{clean}/raw/v{version}"
 
 
+def _strip_leading_dot_slash(path_str: str) -> str:
+    rel = path_str
+    while rel.startswith("./"):
+        rel = rel.removeprefix("./")
+    return rel.lstrip("/")
+
+
 def _rewrite_target(target: str, is_image: bool, repo_url: str, raw_base: str, version: str) -> str:
     if not target or _ABS_SCHEME_RE.match(target):
         return target
     clean_repo = repo_url.rstrip("/")
     if target.startswith("#"):
         return f"{clean_repo}{target}"
-    rel = target.lstrip("./") if target.startswith("./") else target.lstrip("/")
+    rel = _strip_leading_dot_slash(target)
     if is_image:
         return f"{raw_base}/{rel}"
     return f"{clean_repo}/blob/v{version}/{rel}"
@@ -271,8 +279,9 @@ def build_wheel(
     version = str(pkg["version"]).strip()
     dist_name = normalize_dist_name(name)
 
-    verify_binary_version(binary_path, version)
-    bin_bytes = binary_path.read_bytes()
+    resolved_binary = binary_path.resolve()
+    verify_binary_version(resolved_binary, version)
+    bin_bytes = resolved_binary.read_bytes()
     if not bin_bytes:
         raise RuntimeError(f"binary is empty: {binary_path}")
 
@@ -309,6 +318,7 @@ def build_wheel(
             for arcname, data, mode in entries:
                 _write_zip_entry(zf, arcname, data, mode)
             _write_zip_entry(zf, record_name, record_bytes, 0o644)
+        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, wheel_path)
     except Exception:
         tmp_path.unlink(missing_ok=True)

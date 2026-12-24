@@ -9,6 +9,7 @@ import io
 import os
 import pathlib
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -58,10 +59,16 @@ class PackPypiTests(unittest.TestCase):
         self.dist_name = re.sub(r"[-_.]+", "_", str(self.pkg["name"])).lower()
         self.expected_wheel_name = f"{self.dist_name}-{self.version}-{WHEEL_TAG}.whl"
 
-    def _run_pack(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def _run_pack(
+        self,
+        *args: str,
+        cwd: pathlib.Path | None = None,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(PACK_SCRIPT), *args],
-            cwd=str(ROOT),
+            cwd=str(cwd or ROOT),
+            env=env,
             capture_output=True,
             text=True,
             timeout=10,
@@ -79,6 +86,11 @@ class PackPypiTests(unittest.TestCase):
             wheel_path = out_dir / self.expected_wheel_name
             self.assertTrue(wheel_path.is_file(), msg=f"expected wheel at {wheel_path}")
             self.assertEqual(pathlib.Path(res.stdout.strip()).resolve(), wheel_path.resolve())
+            self.assertEqual(
+                stat.S_IMODE(wheel_path.stat().st_mode),
+                0o644,
+                msg="wheel file must be world-readable (0644), not mkstemp 0600",
+            )
 
             data_prefix = f"{self.dist_name}-{self.version}.data/scripts"
             dist_info = f"{self.dist_name}-{self.version}.dist-info"
@@ -235,6 +247,59 @@ class PackPypiTests(unittest.TestCase):
         for uses_ref in re.findall(r"uses:\s*([^\s#]+)", text):
             self.assertRegex(uses_ref, r"@[0-9a-f]{40}$", msg=f"unpinned action: {uses_ref}")
 
+    def test_binary_path_variants_do_not_fall_back_to_path(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-pack-relbin-") as td:
+            tmp = pathlib.Path(td)
+            # PATH directory containing a ward binary with the *matching* Cargo version
+            path_matching = tmp / "path-matching"
+            path_matching.mkdir()
+            _make_fake_binary(path_matching / "ward", self.version)
+            env_matching_path = os.environ.copy()
+            env_matching_path["PATH"] = f"{path_matching}{os.pathsep}{env_matching_path.get('PATH', '')}"
+
+            # PATH directory containing a ward binary with the *wrong* version
+            path_wrong = tmp / "path-wrong"
+            path_wrong.mkdir()
+            _make_fake_binary(path_wrong / "ward", "0.0.1")
+            env_wrong_path = os.environ.copy()
+            env_wrong_path["PATH"] = f"{path_wrong}{os.pathsep}{env_wrong_path.get('PATH', '')}"
+
+            # Local binaries in cwd (tmp) and subdirectory
+            _make_fake_binary(tmp / "ward", "0.0.1")
+            sub = tmp / "sub"
+            sub.mkdir()
+            _make_fake_binary(sub / "ward", "0.0.1")
+            (tmp / "ward-link").symlink_to(tmp / "ward")
+            good_local = _make_fake_binary(tmp / "ward-ok", self.version)
+            good_local.write_text(good_local.read_text(encoding="utf-8") + "# local-ok\n", encoding="utf-8")
+            os.chmod(good_local, 0o755)
+
+            cases = [
+                ("dot-slash wrong vs matching PATH", "./ward", env_matching_path, False),
+                ("bare filename wrong vs matching PATH", "ward", env_matching_path, False),
+                ("subdir relative wrong vs matching PATH", "sub/ward", env_matching_path, False),
+                ("parent-relative wrong vs matching PATH", f"../{tmp.name}/ward", env_matching_path, False),
+                ("relative symlink wrong vs matching PATH", "./ward-link", env_matching_path, False),
+                ("dot-slash matching vs wrong PATH", "./ward-ok", env_wrong_path, True),
+            ]
+            for idx, (label, bin_arg, env, expect_ok) in enumerate(cases):
+                with self.subTest(case=label):
+                    out_dir = tmp / f"out-{idx}"
+                    res = self._run_pack("--binary", bin_arg, "--out", str(out_dir), cwd=tmp, env=env)
+                    wheel_path = out_dir / self.expected_wheel_name
+                    if expect_ok:
+                        self.assertEqual(res.returncode, 0, msg=res.stderr)
+                        self.assertTrue(wheel_path.is_file())
+                        with zipfile.ZipFile(wheel_path, "r") as zf:
+                            self.assertEqual(
+                                zf.read(f"{self.dist_name}-{self.version}.data/scripts/ward"),
+                                good_local.read_bytes(),
+                            )
+                    else:
+                        self.assertNotEqual(res.returncode, 0, msg=f"{label} should have failed")
+                        self.assertIn("version mismatch", res.stderr.lower())
+                        self.assertFalse(wheel_path.exists())
+
     def test_rewrite_readme_links_handles_relative_cases_and_preserves_code_fences(self) -> None:
         import importlib.machinery
         import importlib.util
@@ -253,8 +318,12 @@ class PackPypiTests(unittest.TestCase):
         cases = [
             ("relative image", "![card](docs/og-card.png)", f"![card]({raw}/docs/og-card.png)"),
             ("dot-slash image with title", '![pic](./img/a.png "hi")', f'![pic]({raw}/img/a.png "hi")'),
+            ("dot-slash dotfile image", "![icon](./.github/logo.png)", f"![icon]({raw}/.github/logo.png)"),
             ("relative file", "[`src/main.rs`](src/main.rs)", f"[`src/main.rs`]({repo}/blob/v{ver}/src/main.rs)"),
             ("dot-slash file with frag", "[fn](./src/main.rs#L10)", f"[fn]({repo}/blob/v{ver}/src/main.rs#L10)"),
+            ("dot-slash dotfile link", "[plugin](./.claude-plugin/plugin.json)", f"[plugin]({repo}/blob/v{ver}/.claude-plugin/plugin.json)"),
+            ("repeated dot-slash dotfile", "[ci](././.github/workflows/pypi.yml)", f"[ci]({repo}/blob/v{ver}/.github/workflows/pypi.yml)"),
+            ("leading slash dotfile", "[meta](/.claude-plugin/x)", f"[meta]({repo}/blob/v{ver}/.claude-plugin/x)"),
             ("anchor link", "[Install](#install-apple-silicon-macos)", f"[Install]({repo}#install-apple-silicon-macos)"),
             ("ref-style def", "[code]: src/main.rs", f"[code]: {repo}/blob/v{ver}/src/main.rs"),
             ("absolute and mailto preserved", f"[ok]({ext_site}) [m](mailto:a@b.c)", f"[ok]({ext_site}) [m](mailto:a@b.c)"),
