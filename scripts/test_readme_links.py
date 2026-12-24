@@ -9,7 +9,7 @@ SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
-LIDNIGHT_BUY_URL = f"{SCHEME}lidnight.app/en/buy/?from=ward"
+LIDNIGHT_BUY_URL = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
 GUIDE_SLUGS = (
     "claude-code-audit",
     "codex-audit",

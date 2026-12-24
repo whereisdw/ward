@@ -100,10 +100,12 @@ shutil.copyfile(src, out)
     def test_main_rs_and_readme_point_directly_to_buy_url(self) -> None:
         main_text = MAIN_RS.read_text(encoding="utf-8")
         readme_text = README_MD.read_text(encoding="utf-8")
-        self.assertIn("lidnight.app/en/buy/?from=ward", main_text)
+        self.assertIn("https://lidnight.app/en/buy/?from=ward-audit", main_text)
         self.assertNotIn("lidnight.app/en/?from=ward", main_text)
-        self.assertIn("lidnight.app/en/buy/?from=ward", readme_text)
+        self.assertNotRegex(main_text, r"\?from=ward(?!-audit)")
+        self.assertIn("https://lidnight.app/en/buy/?from=ward-audit", readme_text)
         self.assertNotIn("lidnight.app/en/?from=ward", readme_text)
+        self.assertNotRegex(readme_text, r"\?from=ward(?!-audit)")
 
     def test_walk_landing_to_pre_checkout_touches_at_most_3(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-test-touches-") as td:

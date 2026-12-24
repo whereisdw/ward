@@ -4864,7 +4864,7 @@ fn main() {
         print!("{rules_block}");
     }
     println!("\nDaily check: run `ward audit --since-last` tomorrow to see only new risks since today.");
-    println!("ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase): https://lidnight.app/en/buy/?from=ward\n");
+    println!("ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase): https://lidnight.app/en/buy/?from=ward-audit\n");
 }
 
 #[cfg(test)]
