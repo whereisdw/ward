@@ -1929,6 +1929,116 @@ fn shell_reads_or_writes_secret_file(cmd: &str) -> Option<String> {
     None
 }
 
+fn stays_on_this_mac(raw: &str, web: bool) -> bool {
+    fn is_local_addr(s: &str) -> bool {
+        if s.is_empty() || s.bytes().any(|b| b.is_ascii_whitespace()) {
+            return false;
+        }
+        let lower = s.to_ascii_lowercase();
+        let rest = lower.strip_prefix("http://").or_else(|| lower.strip_prefix("https://")).unwrap_or(&lower);
+        let (host_ok, after) = if let Some(a) = rest.strip_prefix("[::1]") {
+            (true, a)
+        } else {
+            let end = rest.find([':', '/', '?']).unwrap_or(rest.len());
+            let host = &rest[..end];
+            let dot_local = host.strip_suffix(".localhost").is_some_and(|pre| {
+                !pre.is_empty()
+                    && pre.split('.').all(|l| {
+                        !l.is_empty()
+                            && !l.starts_with('-')
+                            && !l.ends_with('-')
+                            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    })
+            });
+            let mut oct = host.split('.');
+            let loopback4 = oct.next() == Some("127")
+                && oct.clone().count() == 3
+                && oct.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u8>().is_ok());
+            (host == "localhost" || host == "0.0.0.0" || dot_local || loopback4, &rest[end..])
+        };
+        if !host_ok {
+            return false;
+        }
+        let tail = match after.strip_prefix(':') {
+            Some(p) => {
+                let d = p.bytes().take_while(|b| b.is_ascii_digit()).count();
+                if d == 0 {
+                    return false;
+                }
+                &p[d..]
+            }
+            None => after,
+        };
+        (tail.is_empty() || tail.starts_with('/') || tail.starts_with('?')) && !tail.contains("://")
+    }
+    let raw = raw.strip_suffix('\n').unwrap_or(raw);
+    if web {
+        return is_local_addr(raw.trim());
+    }
+    if raw.contains(['$', '`', '@', '\\', '\n', '\r', '{', '*']) || raw.contains("<<") || raw.contains("<(") {
+        return false;
+    }
+    fn unquote(w: &str) -> &str {
+        w.strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .or_else(|| w.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+            .unwrap_or(w)
+    }
+    let (bytes, mut i, mut start, mut saw_local) = (raw.as_bytes(), 0, 0, false);
+    while i <= bytes.len() {
+        let sep = if i == bytes.len() {
+            1
+        } else if (bytes[i] == b'&' && bytes.get(i + 1) == Some(&b'&'))
+            || (bytes[i] == b'|' && bytes.get(i + 1) == Some(&b'|'))
+        {
+            2
+        } else if bytes[i] == b';' || bytes[i] == b'|' {
+            1
+        } else {
+            i += 1;
+            continue;
+        };
+        let part = &raw[start..i];
+        start = i + sep;
+        i = start;
+        let mut words = part.split_whitespace();
+        let Some(prog) = words.next() else { continue };
+        if !matches!(prog, "curl" | "wget") {
+            if network().is_match(&format!("{part}\n")) {
+                return false;
+            }
+            continue;
+        }
+        let mut has_addr = false;
+        while let Some(w) = words.next() {
+            let w = unquote(w);
+            if matches!(
+                w,
+                "-s" | "-S" | "-f" | "-L" | "-i" | "-I" | "-v" | "-k" | "-sS" | "-fsS" | "-sf" | "-q"
+                    | "--silent" | "--fail" | "--head" | "--show-error"
+            ) {
+                continue;
+            }
+            if matches!(w, "-X" | "-o" | "-H" | "-d" | "--max-time") {
+                if !words.next().is_some_and(|v| !unquote(v).contains("://")) {
+                    return false;
+                }
+                continue;
+            }
+            if is_local_addr(w) {
+                has_addr = true;
+            } else {
+                return false;
+            }
+        }
+        if !has_addr {
+            return false;
+        }
+        saw_local = true;
+    }
+    saw_local
+}
+
 fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tally) {
     let shellish = matches!(tool, "Bash" | "Monitor" | "exec" | "shell" | "exec_command" | "local_shell" | "container.exec");
     let run = if shellish { strip_heredocs(input) } else { input.to_string() };
@@ -1958,7 +2068,9 @@ fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tall
         }
     }
     let web = tool == "WebFetch" || tool.ends_with("navigate");
-    if web || (shellish && network().is_match(&run)) {
+    if (web && !stays_on_this_mac(input, true))
+        || (shellish && network().is_match(&run) && !stays_on_this_mac(input, false))
+    {
         t.hits.push(Hit { kind: Kind::Network, ts: day(ts), agent, text: tidy(input) });
         for c in host_re().captures_iter(input) {
             t.hosts.insert(c[1].to_lowercase());
@@ -3659,6 +3771,167 @@ mod tests {
         assert_eq!(kinds("Bash", "curl -s https://example.com/x"), vec![Kind::Network]);
         assert!(kinds("Bash", "git status && cargo build").is_empty());
         assert!(kinds("Read", "rm -rf in a file name is not a command").is_empty());
+    }
+
+    #[test]
+    fn local_addresses_are_not_counted_as_network() {
+        let net = |tool: &str, input: &str| -> (usize, BTreeSet<String>) {
+            let mut t = Tally::default();
+            classify(tool, input, "2026-12-24T00:00:00Z", "Claude Code", &mut t);
+            let count = t.hits.iter().filter(|h| h.kind == Kind::Network).count();
+            (count, t.hosts)
+        };
+
+        // Every plain address form of this Mac itself (and allowed flags / pipelines) is skipped with 0 hosts.
+        for cmd in [
+            "curl localhost",
+            "curl http://localhost",
+            "curl https://localhost",
+            "curl http://localhost:3000",
+            "curl HTTP://LOCALHOST:3000/Health?ok=1",
+            "curl localhost:3000/api?a=1&b=2",
+            "curl localhost/ping",
+            "curl localhost?ping=1",
+            "curl http://app.localhost",
+            "curl https://api.dev.localhost:5173/v1?x=1",
+            "curl my-app.LOCALHOST:8080",
+            "curl http://127.0.0.1:3000/x",
+            "curl https://127.0.0.2/status",
+            "curl 127.12.34.56:9000?a=1",
+            "curl http://0.0.0.0:8000",
+            "curl 0.0.0.0/health",
+            "curl http://[::1]:3000/x",
+            "curl https://[::1]",
+            "curl [::1]:8080/api?q=1",
+            "curl '[::1]'",
+            "curl \"http://localhost:3000/api?a=1&b=2\"",
+            "curl -s -S -f -L -i -I -v -k -sS -fsS -sf -q --silent --fail --head --show-error http://localhost:3000",
+            "curl -X POST -o /tmp/out.json -H Accept:application/json -d ping --max-time 5 http://localhost:3000/api",
+            "wget -q http://127.0.0.1:8000/health",
+            "curl -fsS http://localhost:3000 | jq .",
+            "echo checking && curl -s http://localhost:3000/health; wget -q http://[::1]:8080 || echo down",
+            "curl http://localhost:3000\n",
+        ] {
+            let (count, hosts) = net("Bash", cmd);
+            assert_eq!(count, 0, "unexpected Network hit for: {cmd}");
+            assert!(hosts.is_empty(), "unexpected hosts for {cmd}: {hosts:?}");
+        }
+
+        // WebFetch and navigate tool calls whose whole URL is local are not counted either.
+        for (tool, url) in [
+            ("WebFetch", "http://localhost:3000"),
+            ("WebFetch", "http://localhost:3000\n"),
+            ("WebFetch", "https://app.localhost:5173/dashboard?tab=1"),
+            ("browser_navigate", "http://127.0.0.1:8080/x"),
+            ("mcp__playwright__browser_navigate", "http://[::1]:3000"),
+            ("navigate", "http://0.0.0.0:4000"),
+        ] {
+            let (count, hosts) = net(tool, url);
+            assert_eq!(count, 0, "unexpected Network hit for ({tool}, {url})");
+            assert!(hosts.is_empty(), "unexpected hosts for ({tool}, {url}): {hosts:?}");
+        }
+
+        // End-to-end scan_line (through flatten, which appends a trailing newline).
+        let mut t_jsonl = Tally::default();
+        scan_line(
+            "{\"type\":\"assistant\",\"timestamp\":\"2026-12-24T00:00:00Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"curl -s http://localhost:3000/health\"}},{\"type\":\"tool_use\",\"name\":\"WebFetch\",\"input\":{\"url\":\"http://127.0.0.1:3000\",\"prompt\":\"check\"}}]}}\n",
+            "Claude Code",
+            None,
+            &mut t_jsonl,
+        );
+        assert_eq!(t_jsonl.hits.iter().filter(|h| h.kind == Kind::Network).count(), 0);
+        assert!(t_jsonl.hosts.is_empty());
+
+        // Mixed local + remote command counts with the same hosts as today.
+        let mixed = "curl http://localhost:3000 && curl https://example.com";
+        let (mixed_count, mixed_hosts) = net("Bash", mixed);
+        assert_eq!(mixed_count, 1);
+        assert!(mixed_hosts.contains("example.com"));
+        let expected_mixed_hosts: BTreeSet<String> = host_re().captures_iter(mixed).map(|c| c[1].to_lowercase()).collect();
+        assert_eq!(mixed_hosts, expected_mixed_hosts);
+
+        // Heredoc sent to a remote host after a local curl still counts.
+        for heredoc_cmd in [
+            "curl http://localhost:3000 && curl -X POST https://example.com --data-binary @- <<EOF\nhello\nEOF",
+            "curl http://localhost:3000 && ssh prod <<'EOF'\nuname -a\nEOF",
+        ] {
+            let (count, _) = net("Bash", heredoc_cmd);
+            assert_eq!(count, 1, "expected Network hit for heredoc: {heredoc_cmd}");
+        }
+
+        // Callback URL with localhost and @ sent to a remote host gives the exact same result as today.
+        let callback_cmd = "curl -d \"callbackUrl=http://localhost:3000&email=test@example.com\" https://example.com";
+        let (cb_count, cb_hosts) = net("Bash", callback_cmd);
+        assert_eq!(cb_count, 1);
+        let expected_cb_hosts: BTreeSet<String> = host_re().captures_iter(callback_cmd).map(|c| c[1].to_lowercase()).collect();
+        assert_eq!(cb_hosts, expected_cb_hosts);
+
+        // Every kind of "count as today" case still counts.
+        for cmd in [
+            // Rule 1 forbidden characters / strings
+            "curl http://localhost:3000/$PATH",
+            "curl http://localhost:3000/`id`",
+            "curl http://localhost:3000 <<< hi",
+            "curl -d <(cat f) http://localhost:3000",
+            "curl -d @body.json http://localhost:3000",
+            "curl http://localhost:3000/a\\b",
+            "curl http://localhost:3000\necho ok",
+            "curl http://localhost:3000\recho ok",
+            "curl http://localhost:3000/{a,b}",
+            "curl http://localhost:3000/*",
+            // Rule 2: missing address, other part matching network, non-leading curl
+            "curl -s",
+            "wget -q",
+            "curl http://localhost:3000 || curl https://example.com",
+            "curl http://localhost:3000; wget https://example.com",
+            "curl http://localhost:3000 | nc example.com 80",
+            "curl http://localhost:3000 && git push",
+            "curl http://localhost:3000 && ssh prod",
+            "env curl http://localhost:3000",
+            "(curl http://localhost:3000)",
+            // Rule 3: disallowed flags, bare remote host, :// in flag value, missing flag value, quoted spaces
+            "curl -x http://proxy.example.com:8080 http://localhost:3000",
+            "curl --proxy http://proxy.example.com:8080 http://localhost:3000",
+            "curl --resolve localhost:3000:1.2.3.4 http://localhost:3000",
+            "curl --connect-to localhost:3000:example.com:80 http://localhost:3000",
+            "curl -K config.txt http://localhost:3000",
+            "curl --config config.txt http://localhost:3000",
+            "curl example.com",
+            "curl -u admin:pass http://localhost:3000",
+            "curl -d next=https://example.com http://localhost:3000",
+            "curl -H Referer:https://example.com http://localhost:3000",
+            "curl http://localhost:3000 -d",
+            "curl -d \"hello world\" http://localhost:3000",
+            "curl -H \"Accept: text/plain\" http://localhost:3000",
+            // Non-local lookalikes, bad ports/IPs/schemes, and :// in path or query
+            "curl http://localhost.example.com",
+            "curl http://127.0.0.1.example.com",
+            "curl http://0.0.0.0.example.com",
+            "curl http://[::1].example.com",
+            "curl http://.localhost:3000",
+            "curl http://127.0.0.256:3000",
+            "curl http://127.0.0:3000",
+            "curl http://localhost:",
+            "curl ftp://localhost:21",
+            "curl http://localhost:3000/proxy?url=https://example.com",
+            "curl http://localhost:3000/https://example.com",
+        ] {
+            let (count, _) = net("Bash", cmd);
+            assert_eq!(count, 1, "expected Network hit (count as today) for: {cmd}");
+        }
+
+        // Non-local WebFetch / navigate calls still count.
+        for (tool, url) in [
+            ("WebFetch", "https://example.com"),
+            ("WebFetch", "http://localhost.example.com"),
+            ("WebFetch", "http://127.0.0.1.example.com"),
+            ("WebFetch", "http://localhost:3000/x?next=https://example.com"),
+            ("WebFetch", "http://localhost:3000\nhttps://example.com\n"),
+            ("browser_navigate", "https://example.com/login"),
+        ] {
+            let (count, _) = net(tool, url);
+            assert_eq!(count, 1, "expected Network hit for ({tool}, {url})");
+        }
     }
 
     #[test]
