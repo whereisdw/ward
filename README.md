@@ -16,7 +16,7 @@ Claude Code and Codex run shell commands, read files and fetch URLs for you all 
 - agent actions that named a **secret file** (`~/.ssh`, `.env`, cloud credentials, keychain)
 - **live-looking secrets sent to the model** (API keys and private keys inside tool input or output)
 - **destructive commands** (`rm -rf`, `git reset --hard`, force push, `DROP TABLE`)
-- commands that **reached the network** (curl, ssh, git push, publish, web fetch) and how many hosts
+- commands that **reached the network** (curl, ssh, git push, publish, web fetch, plus plain package, git, GitHub and Docker commands like `git fetch`/`pull`/`clone`, `npm`/`pnpm`/`yarn`/`bun`/`pip`/`pip3`/`uv`/`cargo`/`brew` installs, `gh pr`/`issue`/`repo`/`api`/`run`/`release`, and `docker pull`/`push`) and how many hosts
 
 ```
 ward audit · last 30 days · 412 sessions · 18,204 agent actions (Claude Code 15,911 · Codex 2,293) · 2.1s

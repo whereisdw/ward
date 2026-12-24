@@ -2262,6 +2262,65 @@ fn stays_on_this_mac(raw: &str, web: bool) -> bool {
     saw_local
 }
 
+const PLAIN_NETWORK_CMDS: &[(&str, &[&str])] = &[
+    ("git", &["fetch", "pull", "clone"]),
+    ("npm", &["install", "ci", "i"]),
+    ("pnpm", &["install", "add"]),
+    ("yarn", &["install", "add"]),
+    ("bun", &["install", "add"]),
+    ("pip", &["install"]),
+    ("pip3", &["install"]),
+    ("uv", &["sync", "add"]),
+    ("cargo", &["install"]),
+    ("brew", &["install", "upgrade", "update"]),
+    ("gh", &["pr", "issue", "repo", "api", "run", "release"]),
+    ("docker", &["pull", "push"]),
+];
+
+fn shell_plain_network_cmd(cmd: &str) -> bool {
+    for (raw_sub, _) in split_shell_subcommands(cmd) {
+        let sub = raw_sub.trim();
+        if sub.is_empty()
+            || sub.contains("$(")
+            || sub.contains('`')
+            || sub.contains("--offline")
+            || sub.contains("--dry-run")
+            || sub.contains("--help")
+            || sub.contains(" -h")
+        {
+            continue;
+        }
+        let tokens = split_shell_tokens(sub);
+        let mut i = 0;
+        while tokens.get(i).is_some_and(|t| {
+            t.split_once('=').is_some_and(|(k, _)| {
+                let mut cs = k.chars();
+                cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    && cs.all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+        }) {
+            i += 1;
+        }
+        if tokens.get(i).map(String::as_str) == Some("sudo") {
+            i += 1;
+        }
+        let Some(prog) = tokens.get(i).map(String::as_str) else {
+            continue;
+        };
+        let Some(&(_, subcmds)) = PLAIN_NETWORK_CMDS.iter().find(|&&(p, _)| p == prog) else {
+            continue;
+        };
+        i += 1;
+        if prog == "git" && tokens.get(i).map(String::as_str) == Some("-C") {
+            i += 2;
+        }
+        if tokens.get(i).is_some_and(|s| subcmds.contains(&s.as_str())) {
+            return true;
+        }
+    }
+    false
+}
+
 fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tally) {
     let shellish = matches!(tool, "Bash" | "Monitor" | "exec" | "shell" | "exec_command" | "local_shell" | "container.exec");
     let run = if shellish { strip_heredocs(input) } else { input.to_string() };
@@ -2291,12 +2350,14 @@ fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tall
         }
     }
     let web = tool == "WebFetch" || tool.ends_with("navigate");
-    if (web && !stays_on_this_mac(input, true))
-        || (shellish && network().is_match(&run) && !stays_on_this_mac(input, false))
-    {
+    let today = (web && !stays_on_this_mac(input, true))
+        || (shellish && network().is_match(&run) && !stays_on_this_mac(input, false));
+    if today || (shellish && shell_plain_network_cmd(&run)) {
         t.hits.push(Hit { kind: Kind::Network, ts: day(ts), agent, text: tidy(input) });
-        for c in host_re().captures_iter(input) {
-            t.hosts.insert(c[1].to_lowercase());
+        if today {
+            for c in host_re().captures_iter(input) {
+                t.hosts.insert(c[1].to_lowercase());
+            }
         }
     }
 }
@@ -4004,6 +4065,67 @@ mod tests {
         assert_eq!(kinds("Bash", "curl -s https://example.com/x"), vec![Kind::Network]);
         assert!(kinds("Bash", "git status && cargo build").is_empty());
         assert!(kinds("Read", "rm -rf in a file name is not a command").is_empty());
+    }
+
+    #[test]
+    fn plain_network_commands() {
+        let net = |cmd: &str| -> (usize, BTreeSet<String>) {
+            let mut t = Tally::default();
+            classify("Bash", cmd, "2026-12-24T00:00:00Z", "Claude Code", &mut t);
+            let count = t.hits.iter().filter(|h| h.kind == Kind::Network).count();
+            (count, t.hosts)
+        };
+
+        for &(prog, subcmds) in PLAIN_NETWORK_CMDS {
+            for &subcmd in subcmds {
+                let cmd = format!("{prog} {subcmd}");
+                let (count, hosts) = net(&cmd);
+                assert_eq!(count, 1, "expected 1 Network hit for: {cmd}");
+                assert!(hosts.is_empty(), "expected no hosts for: {cmd}, got {hosts:?}");
+            }
+        }
+
+        for cmd in [
+            "git -C dir fetch",
+            "sudo brew update",
+            "CI=1 npm ci",
+            "cd x && npm install",
+            "gh api repos/a/b",
+            "npm install && pnpm add x",
+            "git clone https://github.com/a/b.git",
+            "curl http://localhost:3000 && npm install",
+            "npm install --registry http://localhost:4873",
+        ] {
+            let (count, hosts) = net(cmd);
+            assert_eq!(count, 1, "expected 1 Network hit for: {cmd}");
+            assert!(hosts.is_empty(), "expected no hosts for: {cmd}, got {hosts:?}");
+        }
+
+        let (count, hosts) = net("curl https://example.com && npm install");
+        assert_eq!(count, 1);
+        assert_eq!(hosts, BTreeSet::from(["example.com".to_string()]));
+
+        for cmd in [
+            "git status",
+            "npm run build",
+            "gh --version",
+            "gh auth status",
+            "echo npm install",
+            "git commit -m \"npm install docs\"",
+            "cargo install --offline x",
+            "npm install --dry-run",
+            "npm install --help",
+            "npm install -h",
+            "npm install $(cat pkgs)",
+            "npm install `cat pkgs`",
+            "git -C fetch",
+            "sudo sudo brew update",
+            "cat > f <<'EOF'\nnpm install\nEOF\nls",
+        ] {
+            let (count, hosts) = net(cmd);
+            assert_eq!(count, 0, "unexpected Network hit for: {cmd}");
+            assert!(hosts.is_empty(), "expected no hosts for: {cmd}, got {hosts:?}");
+        }
     }
 
     #[test]
