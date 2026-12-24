@@ -813,6 +813,13 @@ class LandingPageTests(unittest.TestCase):
             msg="Inspect install.sh link must appear directly under curl command, before Homebrew",
         )
 
+    def test_public_repo_has_only_customer_files(self) -> None:
+        # Internal notes live in the private ops repo; docs/links/L2.md came back once after removal.
+        import subprocess
+        out = subprocess.run(["git", "ls-files", "docs"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        internal = [f for f in out.split() if f.startswith(("docs/links/", "docs/ai/")) or (f.endswith(".md"))]
+        self.assertEqual(internal, [], msg="move internal notes to the private ops repo")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
