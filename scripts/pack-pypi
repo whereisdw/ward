@@ -131,6 +131,75 @@ def download_release_binary(
     return bin_path
 
 
+_MD_LINK_RE = re.compile(r'(!?\[[^\]]*\]\()([^)\s]+)((?:\s+"[^"]*")?\))')
+_MD_REF_DEF_RE = re.compile(r'^(\[[^\]]+\]:\s*)(\S+)(.*)$')
+_ABS_SCHEME_RE = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)")
+
+
+def _github_raw_base(repo_url: str, version: str) -> str:
+    clean = repo_url.rstrip("/")
+    m = re.match(r"^(https?)://github\.com/([^/]+/[^/]+?)(?:\.git)?$", clean)
+    if m:
+        return f"{m.group(1)}://raw.githubusercontent.com/{m.group(2)}/v{version}"
+    return f"{clean}/raw/v{version}"
+
+
+def _rewrite_target(target: str, is_image: bool, repo_url: str, raw_base: str, version: str) -> str:
+    if not target or _ABS_SCHEME_RE.match(target):
+        return target
+    clean_repo = repo_url.rstrip("/")
+    if target.startswith("#"):
+        return f"{clean_repo}{target}"
+    rel = target.lstrip("./") if target.startswith("./") else target.lstrip("/")
+    if is_image:
+        return f"{raw_base}/{rel}"
+    return f"{clean_repo}/blob/v{version}/{rel}"
+
+
+def rewrite_readme_links(readme_text: str, repo_url: str, version: str) -> str:
+    raw_base = _github_raw_base(repo_url, version)
+    out_lines: list[str] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for line in readme_text.splitlines(keepends=True):
+        stripped = line.lstrip()
+        fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
+        if fence_match:
+            token = fence_match.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_char = token[0]
+                fence_len = len(token)
+            elif token[0] == fence_char and len(token) >= fence_len and stripped[len(token):].strip() == "":
+                in_fence = False
+            out_lines.append(line)
+            continue
+
+        if in_fence:
+            out_lines.append(line)
+            continue
+
+        def _replace_inline(match: re.Match[str]) -> str:
+            prefix, target, suffix = match.group(1), match.group(2), match.group(3)
+            is_image = prefix.startswith("!")
+            new_target = _rewrite_target(target, is_image, repo_url, raw_base, version)
+            return f"{prefix}{new_target}{suffix}"
+
+        rewritten = _MD_LINK_RE.sub(_replace_inline, line)
+        ref_match = _MD_REF_DEF_RE.match(rewritten.rstrip("\r\n"))
+        if ref_match:
+            eol = rewritten[len(rewritten.rstrip("\r\n")):]
+            target = ref_match.group(2)
+            is_img_ext = bool(re.search(r"\.(?:png|jpe?g|gif|svg|webp)(?:[?#].*)?$", target, re.I))
+            new_target = _rewrite_target(target, is_img_ext, repo_url, raw_base, version)
+            rewritten = f"{ref_match.group(1)}{new_target}{ref_match.group(3)}{eol}"
+        out_lines.append(rewritten)
+
+    return "".join(out_lines)
+
+
 def build_metadata(pkg: dict[str, object], readme_text: str) -> bytes:
     name = str(pkg["name"]).strip()
     version = str(pkg["version"]).strip()
@@ -138,6 +207,7 @@ def build_metadata(pkg: dict[str, object], readme_text: str) -> bytes:
     license_id = str(pkg["license"]).strip()
     repo_url = str(pkg["repository"]).strip()
     keywords = pkg.get("keywords")
+    long_desc = rewrite_readme_links(readme_text, repo_url, version)
 
     lines = [
         "Metadata-Version: 2.1",
@@ -157,7 +227,7 @@ def build_metadata(pkg: dict[str, object], readme_text: str) -> bytes:
             "Requires-Python: >=3.8",
             "Description-Content-Type: text/markdown",
             "",
-            readme_text,
+            long_desc,
         ]
     )
     return ("\n".join(lines)).encode("utf-8")

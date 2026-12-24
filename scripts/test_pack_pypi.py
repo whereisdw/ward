@@ -99,15 +99,37 @@ class PackPypiTests(unittest.TestCase):
                     self.assertEqual((info.external_attr >> 16) & 0o777, 0o755, msg=f"{script_name} must be 0755")
                     self.assertEqual(zf.read(script_name), bin_bytes)
 
-                # METADATA pulls from Cargo.toml + README.md without hardcoded values
+                # METADATA pulls from Cargo.toml + README.md with absolute PyPI links
                 metadata = zf.read(f"{dist_info}/METADATA").decode("utf-8")
+                repo_url = str(self.pkg['repository']).rstrip("/")
                 self.assertIn(f"Name: {self.pkg['name']}\n", metadata)
                 self.assertIn(f"Version: {self.version}\n", metadata)
                 self.assertIn(f"Summary: {' '.join(str(self.pkg['description']).split())}\n", metadata)
                 self.assertIn(f"License: {self.pkg['license']}\n", metadata)
-                self.assertIn(f"Project-URL: Repository, {self.pkg['repository']}\n", metadata)
+                self.assertIn(f"Project-URL: Repository, {repo_url}\n", metadata)
                 self.assertIn("Description-Content-Type: text/markdown\n", metadata)
-                self.assertTrue(metadata.endswith(README_MD.read_text(encoding="utf-8")))
+
+                long_desc = metadata.split("\n\n", 1)[1]
+                raw_prefix = repo_url.replace("://github.com/", "://raw.githubusercontent.com/") + f"/v{self.version}"
+                self.assertIn(f"({raw_prefix}/docs/og-card.png)", long_desc)
+                self.assertIn(f"({repo_url}/blob/v{self.version}/src/main.rs)", long_desc)
+                self.assertIn(f"({repo_url}#install-apple-silicon-macos)", long_desc)
+                self.assertIn(f"({repo_url}#claude-code-plugin)", long_desc)
+
+                # Zero relative Markdown links/images remain outside fenced code blocks
+                in_fence = False
+                for line in long_desc.splitlines():
+                    if re.match(r"^\s*(`{3,}|~{3,})", line):
+                        in_fence = not in_fence
+                        continue
+                    if in_fence:
+                        continue
+                    for target in re.findall(r"!?\[[^\]]*\]\(([^)\s]+)", line):
+                        self.assertRegex(
+                            target,
+                            r"^(?:https?://|mailto:)",
+                            msg=f"relative link left in METADATA long description: {target!r}",
+                        )
 
                 # WHEEL tag matches macOS arm64 platform wheel
                 wheel_meta = zf.read(f"{dist_info}/WHEEL").decode("utf-8")
@@ -212,6 +234,35 @@ class PackPypiTests(unittest.TestCase):
         # Every action in the workflow is pinned to a full 40-char commit SHA
         for uses_ref in re.findall(r"uses:\s*([^\s#]+)", text):
             self.assertRegex(uses_ref, r"@[0-9a-f]{40}$", msg=f"unpinned action: {uses_ref}")
+
+    def test_rewrite_readme_links_handles_relative_cases_and_preserves_code_fences(self) -> None:
+        import importlib.machinery
+        import importlib.util
+
+        loader = importlib.machinery.SourceFileLoader("pack_pypi_mod", str(PACK_SCRIPT))
+        spec = importlib.util.spec_from_loader("pack_pypi_mod", loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        repo = str(self.pkg["repository"]).rstrip("/")
+        ver = self.version
+        raw = repo.replace("://github.com/", "://raw.githubusercontent.com/") + f"/v{ver}"
+        ext_site = "https" + "://example.com/page"
+
+        cases = [
+            ("relative image", "![card](docs/og-card.png)", f"![card]({raw}/docs/og-card.png)"),
+            ("dot-slash image with title", '![pic](./img/a.png "hi")', f'![pic]({raw}/img/a.png "hi")'),
+            ("relative file", "[`src/main.rs`](src/main.rs)", f"[`src/main.rs`]({repo}/blob/v{ver}/src/main.rs)"),
+            ("dot-slash file with frag", "[fn](./src/main.rs#L10)", f"[fn]({repo}/blob/v{ver}/src/main.rs#L10)"),
+            ("anchor link", "[Install](#install-apple-silicon-macos)", f"[Install]({repo}#install-apple-silicon-macos)"),
+            ("ref-style def", "[code]: src/main.rs", f"[code]: {repo}/blob/v{ver}/src/main.rs"),
+            ("absolute and mailto preserved", f"[ok]({ext_site}) [m](mailto:a@b.c)", f"[ok]({ext_site}) [m](mailto:a@b.c)"),
+            ("code fence preserved", "```md\n![x](docs/a.png)\n[y](#z)\n```", "```md\n![x](docs/a.png)\n[y](#z)\n```"),
+        ]
+        for label, src, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(mod.rewrite_readme_links(src, repo, ver), expected)
 
 
 if __name__ == "__main__":
