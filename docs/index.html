@@ -70,7 +70,7 @@
         "name": "Does ward send my session logs or secrets anywhere?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. ward audit itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as [masked]. The only local writes are one PATH line added to ~/.zshrc (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to ~/.local/state/ward/last-audit.json when you run --since-last."
+          "text": "No. ward audit itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as [masked]. The only local writes are one PATH line added to ~/.zshrc (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to ~/.local/state/ward/last-audit.json when you run --since-last."
         }
       },
       {
@@ -78,7 +78,7 @@
         "name": "Which AI coding agents and log files does ward audit?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "ward scans local Claude Code (~/.claude/projects/**/*.jsonl) and Codex (~/.codex/sessions/**/*.jsonl) session logs on your machine. Nothing else is read."
+          "text": "ward reads Claude Code (~/.claude/projects/**/*.jsonl) and Codex (~/.codex/sessions/**/*.jsonl) session logs, ~/.claude/history.jsonl, ~/.codex/history.jsonl, ~/.codex/rules/default.rules, and .claude/settings.local.json in each working folder of the Claude Code sessions in the scan window. With --since-last it also reads its own checkpoint, ~/.local/state/ward/last-audit.json. Nothing else is read."
         }
       },
       {
@@ -536,11 +536,11 @@
       <dl class="faq-list">
         <div class="faq-item">
           <dt>Does ward send my session logs or secrets anywhere?</dt>
-          <dd>No. <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</dd>
+          <dd>No. <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</dd>
         </div>
         <div class="faq-item">
           <dt>Which AI coding agents and log files does ward audit?</dt>
-          <dd><code>ward</code> scans local <strong>Claude Code</strong> (<code>~/.claude/projects/**/*.jsonl</code>) and <strong>Codex</strong> (<code>~/.codex/sessions/**/*.jsonl</code>) session logs on your machine. Nothing else is read.</dd>
+          <dd><code>ward</code> reads Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and Codex (<code>~/.codex/sessions/**/*.jsonl</code>) session logs, <code>~/.claude/history.jsonl</code>, <code>~/.codex/history.jsonl</code>, <code>~/.codex/rules/default.rules</code>, and <code>.claude/settings.local.json</code> in each working folder of the Claude Code sessions in the scan window. With <code>--since-last</code> it also reads its own checkpoint, <code>~/.local/state/ward/last-audit.json</code>. Nothing else is read.</dd>
         </div>
         <div class="faq-item">
           <dt>How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?</dt>

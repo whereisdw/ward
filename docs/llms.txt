@@ -2,7 +2,7 @@
 
 > See what your AI coding agents (Claude Code, Codex) already did on your Mac.
 
-`ward audit` is a fast, read-only local CLI (~2.5 MB Rust binary, MIT license) for macOS that scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs in seconds.
+`ward audit` is a fast, read-only local CLI (~2.5 MB Rust binary, MIT license) for macOS that scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs in seconds. It also reads `~/.claude/history.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`, and `.claude/settings.local.json` in each working folder of the Claude Code sessions in the scan window.
 
 ## What it counts
 
@@ -19,7 +19,7 @@
 ## Read-only guarantee
 
 - `ward audit` itself is read-only during a scan with zero network calls and zero telemetry. Nothing leaves the Mac.
-- Secrets are never printed raw; every matched secret value is shown as `[masked]`.
+- API keys, private keys and passwords in common forms are shown as `[masked]`.
 - The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (`~/.local/state/ward/last-audit.json`) containing timestamp, counts, and recent check dates (no file paths or secrets) when running `ward audit --since-last`.
 
 ## Install
@@ -68,11 +68,11 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ### Does ward send my session logs or secrets anywhere?
 
-No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
+No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
 
 ### Which AI coding agents and log files does ward audit?
 
-`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs on your machine. Nothing else is read.
+`ward` reads Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs, `~/.claude/history.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`, and `.claude/settings.local.json` in each working folder of the Claude Code sessions in the scan window. With `--since-last` it also reads its own checkpoint, `~/.local/state/ward/last-audit.json`. Nothing else is read.
 
 ### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
 

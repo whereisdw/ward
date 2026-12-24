@@ -271,7 +271,7 @@
         <h2>What secret leaks and risky actions ward flags</h2>
         <ul>
           <li><strong>Secret-file reads &amp; writes:</strong> tool calls and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Azure, Docker, npm, PyPI), or macOS Keychain dumps (ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>).</li>
-          <li><strong>Live-looking secrets sent to the model:</strong> API keys, tokens, and private keys found in tool input or tool output — every matched value is always printed as <code>[masked]</code> so auditing never exposes raw secrets in terminal scrollback or shared reports.</li>
+          <li><strong>Live-looking secrets sent to the model:</strong> API keys, tokens, and private keys found in tool input or tool output — API keys, private keys and passwords in common forms are printed as <code>[masked]</code>.</li>
           <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound commands such as <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count so you can spot unexpected exfiltration targets.</li>
         </ul>

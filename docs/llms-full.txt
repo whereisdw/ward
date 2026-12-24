@@ -58,10 +58,10 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ## Detection scope & static analysis boundaries
 
-`ward` reads only local session transcripts at `~/.claude/projects/**/*.jsonl` (Claude Code) and `~/.codex/sessions/**/*.jsonl` (OpenAI Codex CLI), counting four risk categories:
+`ward` reads Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs, `~/.claude/history.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`, and `.claude/settings.local.json` in each working folder of the Claude Code sessions in the scan window. With `--since-last` it also reads its own checkpoint, `~/.local/state/ward/last-audit.json`. It counts four risk categories:
 
 1. **Secret-file reads and writes:** agent actions touching `~/.ssh` private keys, `.env` files, cloud credentials, or macOS Keychain dumps. Public keys (`*.pub`), `~/.ssh/config`, agent prose/prompts, and heredoc bodies are excluded.
-2. **Live-looking secrets sent to the model:** API keys and private keys appearing in tool input or output. Raw secret values are never printed — every matched secret is rendered as `[masked]`.
+2. **Live-looking secrets sent to the model:** API keys and private keys appearing in tool input or output. API keys, private keys and passwords in common forms are rendered as `[masked]`.
 3. **Destructive shell commands:** `rm -rf`, `git reset --hard`, force push, `git clean -f`, `chmod -R 777`, `sudo`, `dd if=`, and `DROP TABLE`.
 4. **Outbound network commands & contacted hosts:** `curl`, `wget`, `ssh`, `git push`, package publishes, and web fetches alongside the distinct host count.
 
@@ -71,7 +71,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ## Read-only guarantee, truthful local write disclosure & plugin privacy
 
-- **Read-only during scans:** `ward audit` itself is read-only during a scan with zero network calls and zero telemetry. Nothing leaves your machine when run directly in your terminal, and detected secrets are always printed as `[masked]`.
+- **Read-only during scans:** `ward audit` itself is read-only during a scan with zero network calls and zero telemetry. Nothing leaves your machine when run directly in your terminal, and API keys, private keys and passwords in common forms are printed as `[masked]`.
 - **Truthful local write disclosure:** Apart from installing the `ward` binary itself (`~/.local/bin/ward` with the `curl` installer, the Homebrew install directory, or `~/.cargo/bin/ward` and Cargo's build cache via `cargo install --git`), the only local writes are:
   1. One `PATH` line appended to `~/.zshrc` (or your shell profile) when needed by the Apple Silicon `curl` installer (`cargo install --git` does not modify your shell profile).
   2. A small local checkpoint at `~/.local/state/ward/last-audit.json` containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into `ward audit --since-last`.
@@ -95,11 +95,11 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ### Does ward send my session logs or secrets anywhere?
 
-No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. Detected API keys and private keys are always printed as `[masked]`. Apart from installing the `ward` binary itself (`~/.local/bin/ward`, Homebrew, or `~/.cargo/bin/ward`), the only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`. Note that if you run `ward` through the Claude Code plugin, the local scan output enters your Claude conversation and is sent to Anthropic.
+No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. Apart from installing the `ward` binary itself (`~/.local/bin/ward`, Homebrew, or `~/.cargo/bin/ward`), the only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`. Note that if you run `ward` through the Claude Code plugin, the local scan output enters your Claude conversation and is sent to Anthropic.
 
 ### Which AI coding agents and log files does ward audit?
 
-`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs on your machine. Nothing else is read.
+`ward` reads Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs, `~/.claude/history.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`, and `.claude/settings.local.json` in each working folder of the Claude Code sessions in the scan window. With `--since-last` it also reads its own checkpoint, `~/.local/state/ward/last-audit.json`. Nothing else is read.
 
 ### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
 

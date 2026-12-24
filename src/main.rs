@@ -99,17 +99,90 @@ fn home() -> String {
 
 /// One printable line: secrets masked, $HOME shortened, whitespace collapsed, truncated.
 fn tidy(s: &str) -> String {
-    let h = home();
-    let mut t = secret_value().replace_all(s, "[masked]").to_string();
-    if !h.is_empty() {
-        t = t.replace(&h, "~");
+    tidy_window(&tidy_normalize(s), None)
+}
+
+// Each of these matches what stands right before a credential value; the value itself is read by `mask_after`.
+regex!(cred_assign, r"(?i)(?:password|passwd|pwd|secret|token|api_key|apikey|access_key)=");
+regex!(cred_header, r"(?i)(?:\bauthorization:[ \t]*(?:bearer|basic|token)[ \t]+|\bx-api-key:[ \t]*)");
+regex!(cred_long_opt, r"(?:^|\s)--(?:password|token)[ \t]+");
+regex!(cred_url, r"://[^\s/:@?#'\x22]*:");
+regex!(cred_curl_user, r"\s(?:-[A-Za-z]*u[ \t]*|--user(?:[ \t]+|=))['\x22]?[^\s:'\x22]*:");
+regex!(cred_mysql_pass, r"[ \t]-p");
+regex!(curl_word, r"\bcurl\b");
+regex!(mysql_word, r"\b(?:mysql|mysqldump|mariadb)\b");
+
+/// Replaces the value following each `prefix` match with `[masked]`. Variable references stay.
+fn mask_after(t: String, prefix: &Regex, keep: impl Fn(&str, &regex::Match) -> bool) -> String {
+    let mut out = String::new();
+    let mut done = 0;
+    for m in prefix.find_iter(&t) {
+        if m.end() < done || keep(&t, &m) {
+            continue;
+        }
+        // A quote opened inside the prefix (`-u 'name:`) closes the value.
+        let mut quote = m.as_str().chars().find(|c| matches!(c, '\'' | '"'));
+        let mut start = m.end();
+        if quote.is_none() {
+            let dollar = usize::from(t[start..].starts_with("$'"));
+            if let Some(q) = t[start + dollar..].chars().next().filter(|c| matches!(c, '\'' | '"')) {
+                quote = Some(q);
+                start += dollar + 1;
+            }
+        }
+        let rest = &t[start..];
+        let end = if m.as_str().starts_with("://") {
+            // URL userinfo ends at the last `@` before the path.
+            let authority = rest.find(|c: char| c.is_whitespace() || "/?#'\"`".contains(c)).unwrap_or(rest.len());
+            rest[..authority].rfind('@').unwrap_or(0)
+        } else if let Some(q) = quote {
+            let mut escaped = false;
+            rest.find(|c: char| {
+                let stop = c == '\n' || (c == q && !escaped);
+                escaped = c == '\\' && !escaped && q == '"';
+                stop
+            })
+            .unwrap_or(rest.len())
+        } else {
+            rest.find(|c: char| c.is_whitespace() || "'\";|&<>()`".contains(c)).unwrap_or(rest.len())
+        };
+        let value = &rest[..end];
+        let is_reference = value.starts_with('`')
+            || value.strip_prefix('$').is_some_and(|v| {
+                // Unquoted `$(` is cut at the parenthesis, so look past the value.
+                v.chars().next().or_else(|| rest[1..].chars().next()).is_some_and(|c| c.is_ascii_alphabetic() || "_{(".contains(c))
+            });
+        if value.is_empty() || value.starts_with(char::is_whitespace) || value.starts_with("[masked]") || is_reference {
+            continue;
+        }
+        out.push_str(&t[done..start]);
+        out.push_str("[masked]");
+        done = start + end;
     }
-    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
-    if t.chars().count() > 96 {
-        format!("{}…", t.chars().take(95).collect::<String>())
-    } else {
-        t
+    if done == 0 {
+        return t;
     }
+    out.push_str(&t[done..]);
+    out
+}
+
+/// Masks passwords and tokens that have no recognizable key shape, keeping names and the rest of the command.
+fn mask_credentials(s: &str) -> String {
+    let mut t = mask_after(s.to_string(), cred_assign(), |t, m| {
+        let head = t[..m.start()].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').len();
+        // PWD and OLDPWD are directories.
+        matches!(&t[head..m.end() - 1], "PWD" | "OLDPWD") || t[m.end()..].starts_with('=')
+    });
+    t = mask_after(t, cred_header(), |_, _| false);
+    t = mask_after(t, cred_long_opt(), |t, m| t[m.end()..].starts_with('-'));
+    t = mask_after(t, cred_url(), |_, _| false);
+    if let Some(from) = curl_word().find(&t).map(|m| m.end()) {
+        t = mask_after(t, cred_curl_user(), |_, m| m.start() < from);
+    }
+    if let Some(from) = mysql_word().find(&t).map(|m| m.end()) {
+        t = mask_after(t, cred_mysql_pass(), |_, m| m.start() < from);
+    }
+    t
 }
 
 /// Tool input → text, skipping bulky free text (file bodies, prompts) that is not an action.
@@ -417,6 +490,7 @@ fn tidy_normalize(s: &str) -> String {
     let h = home();
     let mut t = pem_private_key().replace_all(s, "[masked]").to_string();
     t = secret_value().replace_all(&t, "[masked]").to_string();
+    t = mask_credentials(&t);
     if !h.is_empty() {
         t = t.replace(&h, "~");
     }
@@ -621,6 +695,23 @@ fn is_truncate_destructive_size(val: &str) -> bool {
     if explicit_shrink { !is_zero } else { is_zero }
 }
 
+const GIT_PUSH_VALUE_OPTS: [&str; 5] = ["-o", "--push-option", "--repo", "--receive-pack", "--exec"];
+
+/// `--help` / `-h` before `--`: git only prints usage.
+fn git_asks_help(subcmd: &str, args: &[String]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].trim_end_matches(')') {
+            "--" => break,
+            "--help" | "-h" => return true,
+            a if subcmd == "push" && GIT_PUSH_VALUE_OPTS.contains(&a) => i += 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
     match base {
         "rm" => {
@@ -667,10 +758,17 @@ fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
                 return false;
             };
             let subargs = &args[g + 1..];
+            if matches!(subcmd.as_str(), "reset" | "clean" | "push" | "checkout" | "restore" | "branch" | "stash")
+                && (git_help || git_asks_help(&subcmd, subargs))
+            {
+                return false;
+            }
             match subcmd.as_str() {
                 "reset" => subargs.iter().any(|a| a == "--hard"),
                 "push" => {
                     let mut after_dd = false;
+                    let mut hit = false;
+                    let mut dry = false;
                     let mut i = 0;
                     while i < subargs.len() {
                         let a = subargs[i].as_str();
@@ -680,29 +778,65 @@ fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
                             continue;
                         }
                         if !after_dd && a.starts_with('-') && a != "-" {
-                            if a == "--force" || a.starts_with("--force-") || a == "--delete" {
-                                return true;
-                            }
-                            if matches!(a, "-o" | "--push-option" | "--repo" | "--receive-pack" | "--exec") {
+                            if GIT_PUSH_VALUE_OPTS.contains(&a) {
                                 i += 2;
                                 continue;
                             }
-                            if !a.starts_with("--") && !a.starts_with("-o") && (a[1..].contains('f') || a[1..].contains('d')) {
-                                return true;
+                            if a == "--force" || a.starts_with("--force-") || a == "--delete" {
+                                hit = true;
+                            } else if a.trim_end_matches(')') == "--dry-run" {
+                                dry = true;
+                            } else if a == "--no-dry-run" {
+                                dry = false;
+                            } else if !a.starts_with("--") {
+                                // `-o` takes the rest of the bundle, or the next argument, as its value.
+                                let (flags, value) = a[1..].split_once('o').map_or((&a[1..], None), |(f, v)| (f, Some(v)));
+                                hit |= flags.contains('f') || flags.contains('d');
+                                dry |= flags.contains('n');
+                                if value == Some("") {
+                                    i += 1;
+                                }
                             }
                             i += 1;
                             continue;
                         }
                         if a.len() > 1 && (a.starts_with('+') || a.starts_with(':')) {
-                            return true;
+                            hit = true;
                         }
                         i += 1;
                     }
-                    false
+                    hit && !dry
                 }
-                "clean" => subargs.iter().take_while(|a| a.as_str() != "--").any(|a| {
-                    a == "--force" || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains('f'))
-                }),
+                "clean" => {
+                    let mut force = false;
+                    let mut dry = false;
+                    let mut i = 0;
+                    while i < subargs.len() {
+                        let a = subargs[i].trim_end_matches(')');
+                        if a == "--" {
+                            break;
+                        }
+                        if a == "--force" {
+                            force = true;
+                        } else if a == "--dry-run" {
+                            dry = true;
+                        } else if a == "--no-dry-run" {
+                            dry = false;
+                        } else if a == "--exclude" {
+                            i += 1;
+                        } else if a.starts_with('-') && !a.starts_with("--") {
+                            // `-e` takes the rest of the bundle, or the next argument, as its pattern.
+                            let (flags, value) = a[1..].split_once('e').map_or((&a[1..], None), |(f, v)| (f, Some(v)));
+                            force |= flags.contains('f');
+                            dry |= flags.contains('n');
+                            if value == Some("") {
+                                i += 1;
+                            }
+                        }
+                        i += 1;
+                    }
+                    force && !dry
+                }
                 "checkout" => {
                     let mut after_dd = false;
                     let mut i = 0;
@@ -7282,5 +7416,75 @@ prefix_rule(\n\
         assert!(!share_plain.contains(&fake_anthropic));
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn mask_credentials_hides_values_and_keeps_names() {
+        let pw = format!("hunter{}xyz", 2);
+        let cases = [
+            "PGPASSWORD={} psql -h db -c 'select 1'", "export DB_PASSWD='{}'", "MYSQL_PWD=\"{}\" mysqldump db", "client_secret={} run",
+            "GH_TOKEN={} gh pr list", "OPENAI_API_KEY={} x", "apikey={} x", "AWS_SECRET_ACCESS_KEY={} aws s3 ls",
+            "git push https://bob:{}@h.example/r", "psql postgres://u:{}@localhost/db",
+            "CURL -H 'Authorization: Bearer {}' u", "CURL -H \"Authorization: Basic {}\" u", "CURL -H 'authorization: token {}' u",
+            "CURL -H 'x-api-key: {}' u", "CURL -u bob:{} u", "CURL -su 'bob:{}' u", "CURL --user bob:{} u", "CURL --user=bob:{} u",
+            "tool --password {} go", "tool --password={} go", "tool --token {} go", "tool --token='{}' go",
+            "mysql -u root -p{} db", "mysqldump -p'{}' db", "mariadb -p{} -e 'select 1'",
+        ];
+        for case in cases {
+            let case = &case.replace("CURL", "curl");
+            let input = case.replace("{}", &pw);
+            let expected = case.replace("{}", "[masked]");
+            assert_eq!(mask_credentials(&input), expected);
+            assert!(!tidy(&input).contains(&pw), "tidy leaked: {case}");
+            assert!(!tidy_destructive_hit(&input).contains(&pw), "hit leaked: {case}");
+        }
+        let spaced = format!("PASSWORD=\"{pw} {pw}\" run");
+        assert_eq!(mask_credentials(&spaced), "PASSWORD=\"[masked]\" run");
+    }
+
+    #[test]
+    fn mask_credentials_leaves_references_and_plain_text() {
+        for text in [
+            "PGPASSWORD=$DB_PASS psql", "TOKEN=\"${T}\" x", "API_KEY=$(cat f) x", "SECRET=`cat f` x", "PASSWORD=[masked] x",
+            "PWD=/tmp/a OLDPWD=/tmp/b ls", "grep 'TOKEN=' .env", "CURL -H \"Authorization: Bearer $TOKEN\" u", "CURL -u \"$U:$P\" u",
+            "git clone https://u:$PASS@h.example/r", "mysql -p db", "mkdir -p build", "docker run -u 1000:1000 img",
+            "tool --password --help", "docker login --password-stdin", "CURL http://localhost:3000/a@b",
+        ] {
+            let text = &text.replace("CURL", "curl");
+            assert_eq!(&mask_credentials(text), text);
+        }
+    }
+
+    #[test]
+    fn mask_credentials_covers_network_tidy_pem() {
+        let body = "Q".repeat(64);
+        let pem = format!("-----BEGIN OPENSSH {0} KEY-----\n{body}\nZz9=\n-----END OPENSSH {0} KEY-----", "PRIVATE");
+        let out = tidy(&format!("curl -d '{pem}' https://h.example"));
+        assert!(!out.contains("QQQQ") && !out.contains("Zz9="), "{out}");
+        let pw = format!("hunter{}xyz", 2);
+        for cmd in [format!("curl -H 'Authorization: Basic {pw}' https://h.example"), format!("curl https://u:{pw}@h.example")] {
+            let mut t = Tally::default();
+            classify("Bash", &cmd, "2026-12-23T00:00:00Z", "Claude Code", &mut t);
+            let hit = t.hits.iter().find(|h| h.kind == Kind::Network).expect("network hit");
+            assert!(hit.text.contains("[masked]") && !hit.text.contains(&pw), "{}", hit.text);
+        }
+    }
+
+    #[test]
+    fn git_dry_run_is_not_destructive() {
+        for cmd in [
+            "git clean -nfd", "git clean -n -f", "git clean -fd --dry-run", "git push --dry-run --force origin main",
+            "git push -n -f", "git push -nf origin x", "git push --help", "git push --force -h", "git reset --hard --help",
+            "git clean -fd -h", "git checkout . --help", "git restore . -h", "git branch -D x --help", "git stash drop -h",
+        ] {
+            assert!(shell_destructive_cmd(cmd).is_none(), "counted: {cmd}");
+        }
+        for cmd in [
+            "git clean -fd", "git push -f", "git reset --hard", "git clean -fd -- -n", "git clean -f -e node",
+            "git clean -fenode", "git push -f -o -n", "git push --force --push-option --dry-run", "git push -f --repo -h",
+            "git push -f -- -n", "git push --dry-run --no-dry-run -f",
+        ] {
+            assert!(shell_destructive_cmd(cmd).is_some(), "missed: {cmd}");
+        }
     }
 }
