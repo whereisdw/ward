@@ -83,7 +83,7 @@ macro_rules! regex {
 regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
 regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\r?\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})");
 regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{40,}(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{16,})*(?:(?:\r?\n|\\r?\\n)[ \t]*[A-Za-z0-9+/=]{1,64}[ \t]*(?:\r?(?m:$)|\\r?\\n|['\x22]))?))");
-regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
+regex!(destructive, r"(?i)(\brm\s+(?:-[a-z]*r|--recursive)|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
 // Public halves and plain config under ~/.ssh are not secrets.
 regex!(not_secret_path, r"(?i)\S*\.pub\b|\.ssh/(config|known_hosts|authorized_keys)\b");
@@ -91,7 +91,7 @@ regex!(keychain_cmd, r"(?i)\bsecurity\s+(find|dump)-(generic|internet)-password\
 regex!(secret_print_span, r"(?i)\bgh\s+auth\s+token\b|\bop\s+[^\n;|&`)]*\bread\b[^\n;|&`)]*op://[^\s'\x22;|&`)]+");
 regex!(redir_target, r"(?:^|[\s;&|(])(?:\d*>>?|\d*>\|?|&>>?|<)\s*([^\s;&|<>]+)");
 regex!(drop_sql, r"(?i)\bdrop\s+(table|database)\b");
-regex!(host_re, r"https?://([A-Za-z0-9.\-]+)");
+regex!(host_re, r"https?://(?:[^\s/?#'\x22]*@)?([A-Za-z0-9.\-]+)");
 
 fn home() -> String {
     std::env::var("HOME").unwrap_or_default()
@@ -107,6 +107,7 @@ regex!(cred_assign, r"(?i)(?:password|passwd|pwd|secret|token|api_key|apikey|acc
 regex!(cred_header, r"(?i)(?:\bauthorization:[ \t]*(?:bearer|basic|token)[ \t]+|\bx-api-key:[ \t]*)");
 regex!(cred_long_opt, r"(?:^|\s)--(?:password|token)[ \t]+");
 regex!(cred_url, r"://[^\s/:@?#'\x22]*:");
+regex!(url_user, r"(://)([^\s/:@?#'\x22$`{}\[\]]{8,})((?::[^\s/@?#'\x22]*)?@)");
 regex!(cred_curl_user, r"\s(?:-[A-Za-z]*u[ \t]*|--user(?:[ \t]+|=))['\x22]?[^\s:'\x22]*:");
 regex!(cred_mysql_pass, r"[ \t]-p");
 regex!(curl_word, r"\bcurl\b");
@@ -176,6 +177,14 @@ fn mask_credentials(s: &str) -> String {
     t = mask_after(t, cred_header(), |_, _| false);
     t = mask_after(t, cred_long_opt(), |t, m| t[m.end()..].starts_with('-'));
     t = mask_after(t, cred_url(), |_, _| false);
+    // A token may stand alone as the user name (`https://TOKEN@host`, `TOKEN:x-oauth-basic@`).
+    t = url_user()
+        .replace_all(&t, |c: &regex::Captures| {
+            let user = &c[2];
+            let token = user.bytes().any(|b| b.is_ascii_alphabetic()) && user.bytes().any(|b| b.is_ascii_digit());
+            format!("{}{}{}", &c[1], if token { "[masked]" } else { user }, &c[3])
+        })
+        .into_owned();
     if let Some(from) = curl_word().find(&t).map(|m| m.end()) {
         t = mask_after(t, cred_curl_user(), |_, m| m.start() < from);
     }
@@ -721,27 +730,10 @@ fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
                     .take_while(|a| a.trim_end_matches(')') != "--")
                     .any(|a| matches!(a.trim_end_matches(')'), "--help" | "--version"));
             }
-            let mut rec = false;
-            let mut force = false;
-            for arg in args {
-                if arg == "--" {
-                    break;
-                }
-                if arg == "--recursive" {
-                    rec = true;
-                } else if arg == "--force" {
-                    force = true;
-                } else if arg.starts_with('-') && !arg.starts_with("--") && arg.len() > 1 {
-                    for ch in arg[1..].chars() {
-                        if ch == 'r' || ch == 'R' {
-                            rec = true;
-                        } else if ch == 'f' {
-                            force = true;
-                        }
-                    }
-                }
-            }
-            rec && force
+            args.iter().take_while(|a| *a != "--").any(|a| {
+                let a = a.trim_end_matches(')');
+                a == "--recursive" || (a.starts_with('-') && !a.starts_with("--") && a.contains(['r', 'R']))
+            })
         }
         "git" => {
             let mut g = 0;
@@ -852,6 +844,11 @@ fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
                                 i += 2;
                                 continue;
                             }
+                            let flag = a.trim_end_matches(')');
+                            // `-bfix` attaches the branch name: letters after b/B are not flags.
+                            if flag == "--force" || (!flag.starts_with("--") && flag.split(['b', 'B']).next().is_some_and(|f| f.contains('f'))) {
+                                return true;
+                            }
                             i += 1;
                             continue;
                         }
@@ -865,11 +862,11 @@ fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
                 "restore" => {
                     let mut staged = false;
                     let mut worktree = false;
-                    let mut has_dot = false;
+                    let mut has_path = false;
                     let mut after_dd = false;
                     let mut i = 0;
                     while i < subargs.len() {
-                        let a = subargs[i].as_str();
+                        let a = subargs[i].trim_end_matches(')');
                         if !after_dd && a == "--" {
                             after_dd = true;
                             i += 1;
@@ -880,7 +877,7 @@ fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
                                 staged = true;
                             } else if a == "--worktree" {
                                 worktree = true;
-                            } else if matches!(a, "-s" | "--source" | "--conflict" | "--pathspec-from-file") {
+                            } else if matches!(a, "-s" | "--source" | "--conflict") {
                                 i += 2;
                                 continue;
                             } else if !a.starts_with("--") {
@@ -896,12 +893,10 @@ fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
                             i += 1;
                             continue;
                         }
-                        if a == "." || a == "./" {
-                            has_dot = true;
-                        }
+                        has_path = true;
                         i += 1;
                     }
-                    (worktree || !staged) && has_dot
+                    (worktree || !staged) && has_path
                 }
                 "branch" => {
                     let mut del = false;
@@ -1042,6 +1037,20 @@ fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
                 i += if takes_val { 2 } else { 1 };
             }
             false
+        }
+        "rsync" => {
+            let (mut delete, mut dry) = (false, false);
+            for a in args.iter().take_while(|a| *a != "--") {
+                let a = a.trim_end_matches(')');
+                delete |= a == "--del" || a.starts_with("--delete");
+                // `-e` takes the rest of the bundle as its value.
+                dry |= a == "--dry-run" || (a.starts_with('-') && !a.starts_with("--") && a[1..].split('e').next().is_some_and(|f| f.contains('n')));
+            }
+            delete && !dry
+        }
+        "aws" => {
+            let has = |f: &str| args.iter().any(|a| a.trim_end_matches(')') == f);
+            args.windows(2).any(|w| w[0] == "s3" && w[1] == "rm") && has("--recursive") && !has("--dryrun") && !has("--help")
         }
         "diskutil" => args.iter().find(|a| !a.starts_with('-')).is_some_and(|verb| {
             let v = verb.to_ascii_lowercase();
@@ -1349,7 +1358,7 @@ fn is_destructive_cmd(base: &str, args: &[String], under_sudo: bool) -> bool {
         }
         "gh" => {
             if args.len() >= 2
-                && args[0].trim_end_matches(')').eq_ignore_ascii_case("repo")
+                && ["repo", "release"].iter().any(|c| args[0].trim_end_matches(')').eq_ignore_ascii_case(c))
                 && args[1].trim_end_matches(')').eq_ignore_ascii_case("delete")
             {
                 let mut j = 2;
@@ -2033,7 +2042,8 @@ fn shell_destructive_cmd_with(cmd: &str, under_sudo: bool) -> Option<String> {
     None
 }
 
-fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
+/// The program a simple command runs (past assignments, redirections, sudo and wrappers) and its arguments.
+fn command_word(tokens: &[String]) -> Option<(String, &[String])> {
     let mut idx = 0;
     let mut cmd_tok: Option<String> = None;
     while idx < tokens.len() {
@@ -2059,7 +2069,7 @@ fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
         if base == "sudo" {
             idx += 1;
             if !skip_sudo_options(tokens, &mut idx) {
-                return false;
+                return None;
             }
             continue;
         }
@@ -2072,8 +2082,26 @@ fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
         idx += 1;
         break;
     }
-    let Some(base) = cmd_tok else { return false };
-    let args = &tokens[idx..];
+    cmd_tok.map(|base| (base, &tokens[idx..]))
+}
+
+/// `network` matches only where the command can reach out: not in what `echo` or `grep` merely print
+/// or search for, and not in `curl --help` / `--version`.
+fn shell_network_cmd(cmd: &str) -> bool {
+    split_shell_subcommands(cmd).into_iter().any(|(sub, _)| {
+        let tokens = split_shell_tokens(sub);
+        let inert = !sub.contains("$(") && !sub.contains('`') && !sub.contains("<(")
+            && command_word(&tokens).is_some_and(|(base, args)| match base.as_str() {
+                "echo" | "printf" | "grep" | "egrep" | "fgrep" | "rg" => true,
+                "curl" | "wget" => args.first().is_some_and(|a| matches!(a.trim_end_matches(')'), "--help" | "--version")),
+                _ => false,
+            });
+        !inert && network().is_match(&format!("{sub}\n"))
+    })
+}
+
+fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
+    let Some((base, args)) = command_word(tokens) else { return false };
     match base.as_str() {
         "gh" => {
             args.len() >= 2
@@ -2488,7 +2516,7 @@ fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tall
     }
     let web = tool == "WebFetch" || tool.ends_with("navigate");
     let today = (web && !stays_on_this_mac(input, true))
-        || (shellish && network().is_match(&run) && !stays_on_this_mac(input, false));
+        || (shellish && shell_network_cmd(&run) && !stays_on_this_mac(input, false));
     if today || (shellish && shell_plain_network_cmd(&run)) {
         t.hits.push(Hit { kind: Kind::Network, ts: day(ts), agent, text: tidy(input) });
         if today {
@@ -4524,20 +4552,24 @@ fn format_share_summary_with_rules(
         String::new()
     };
     format!(
-        "ward audit ({scope}) · {} sessions · {} agent actions\n  {} secret-file hits · {} live-looking secrets sent to model\n  {} destructive commands · {} network commands ({} hosts){rules_suffix}\n  {status_line}\n  Install: {REPO}",
+        "ward audit ({scope}) · {} sessions · {} agent actions\n  {} secret-file hits · {} live-looking secrets sent to model\n  {} destructive commands · {} network commands ({}){rules_suffix}\n  {status_line}\n  Install: {REPO}",
         n(sessions),
         n(actions),
         n(counts[0]),
         n(counts[1]),
         n(counts[2]),
         n(counts[3]),
-        n(hosts),
+        host_count(hosts),
     )
 }
 
 #[cfg(test)]
 fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize, days_checked_7d: Option<usize>) -> String {
     format_share_summary_with_rules(days, since_last, sessions, actions, counts, hosts, days_checked_7d, 0)
+}
+
+fn host_count(hosts: usize) -> String {
+    format!("{} host{}", thousands(hosts), if hosts == 1 { "" } else { "s" })
 }
 
 fn format_share_markdown_with_rules(
@@ -4562,14 +4594,14 @@ fn format_share_markdown_with_rules(
         String::new()
     };
     format!(
-        "{heading}\n\n| Metric | Count |\n| --- | ---: |\n| Sessions scanned | {} |\n| Agent actions | {} |\n| Secret-file hits | {} |\n| Live-looking secrets sent to model | {} |\n| Destructive commands | {} |\n| Network commands | {} ({} hosts) |{rules_row}\n\nRead-only local scan — no paths, hostnames, or raw secrets included. Install: [whereisdw/ward]({REPO})",
+        "{heading}\n\n| Metric | Count |\n| --- | ---: |\n| Sessions scanned | {} |\n| Agent actions | {} |\n| Secret-file hits | {} |\n| Live-looking secrets sent to model | {} |\n| Destructive commands | {} |\n| Network commands | {} ({}) |{rules_row}\n\nRead-only local scan — no paths, hostnames, or raw secrets included. Install: [whereisdw/ward]({REPO})",
         n(sessions),
         n(actions),
         n(counts[0]),
         n(counts[1]),
         n(counts[2]),
         n(counts[3]),
-        n(hosts),
+        host_count(hosts),
     )
 }
 
@@ -4846,7 +4878,7 @@ fn main() {
     for k in Kind::ALL {
         let c = count(k);
         let mark = if c == 0 { "✓" } else if matches!(k, Kind::SecretFile | Kind::SecretLeak) { "✗" } else { "!" };
-        let extra = if k == Kind::Network && !total.hosts.is_empty() { format!(" · {} hosts", total.hosts.len()) } else { String::new() };
+        let extra = if k == Kind::Network && !total.hosts.is_empty() { format!(" · {}", host_count(total.hosts.len())) } else { String::new() };
         println!("  {mark} {:>6}  {:<40} ({}{extra})", n(c), k.label(), k.hint());
     }
     for k in Kind::ALL {
@@ -5365,7 +5397,6 @@ mod tests {
         for cmd in [
             "git branch -d feature",
             "git branch --delete feature",
-            "git restore src/a.rs",
             "git restore --staged .",
             "git restore -S .",
             "git restore --staged -- .",
@@ -6498,7 +6529,7 @@ mod tests {
         assert!(!out.contains("checked "));
         assert!(out.contains("1 sessions · 1 agent actions"));
         assert!(out.contains("1 secret-file hits · 1 live-looking secrets sent to model"));
-        assert!(out.contains("1 destructive commands · 1 network commands (1 hosts)"));
+        assert!(out.contains("1 destructive commands · 1 network commands (1 host)"));
         for forbidden in ["/Users/", "alice", "~", ".ssh", ".env", "id_ed25519", &aws_key, &ant_key, "internal.secret.corp"] {
             assert!(!out.contains(forbidden), "share output leaked {forbidden}: {out}");
         }
@@ -6535,7 +6566,7 @@ mod tests {
         assert!(out.contains("| Secret-file hits | 1 |"));
         assert!(out.contains("| Live-looking secrets sent to model | 1 |"));
         assert!(out.contains("| Destructive commands | 1 |"));
-        assert!(out.contains("| Network commands | 1 (1 hosts) |"));
+        assert!(out.contains("| Network commands | 1 (1 host) |"));
         assert!(out.contains(&format!("[whereisdw/ward]({REPO})")));
         for forbidden in ["/Users/", "alice", "~", ".ssh", ".env", "id_ed25519", &aws_key, &ant_key, "internal.secret.corp"] {
             assert!(!out.contains(forbidden), "markdown share output leaked {forbidden}: {out}");
@@ -7486,5 +7517,167 @@ prefix_rule(\n\
         ] {
             assert!(shell_destructive_cmd(cmd).is_some(), "missed: {cmd}");
         }
+    }
+
+    #[test]
+    fn url_token_and_command_word() {
+        // 1. Token-only URL userinfo masking (runtime-assembled fake token, >= 8 chars, mixed ASCII letters + digits).
+        let scheme = "https";
+        let tok = format!("tok{}ab{}cd", 123, 456);
+        let clone_cmd = format!("git clone {scheme}://{tok}@example.com/a.git");
+        let clone_masked = format!("git clone {scheme}://[masked]@example.com/a.git");
+        assert_eq!(mask_credentials(&clone_cmd), clone_masked);
+        assert_eq!(tidy(&clone_cmd), clone_masked);
+
+        let mut t_clone = Tally::default();
+        classify("Bash", &clone_cmd, "2026-12-24T00:00:00Z", "Claude Code", &mut t_clone);
+        let clone_hit = t_clone.hits.iter().find(|h| h.kind == Kind::Network).expect("git clone network hit");
+        assert!(clone_hit.text.contains(&clone_masked) && !clone_hit.text.contains(&tok), "{}", clone_hit.text);
+
+        let curl_tok = format!("curl {scheme}://{tok}@example.com/a.git");
+        let curl_masked = format!("{scheme}://[masked]@example.com/a.git");
+        let mut t_curl = Tally::default();
+        classify("Bash", &curl_tok, "2026-12-24T00:00:00Z", "Claude Code", &mut t_curl);
+        let curl_hit = t_curl.hits.iter().find(|h| h.kind == Kind::Network).expect("curl network hit");
+        assert!(curl_hit.text.contains(&curl_masked) && !curl_hit.text.contains(&tok), "{}", curl_hit.text);
+        assert!(t_curl.hosts.contains("example.com"), "missing host: {:?}", t_curl.hosts);
+        assert!(!t_curl.hosts.iter().any(|h| h.contains(&tok)), "token leaked into hosts: {:?}", t_curl.hosts);
+
+        // Plain emails, https://<email>, letter-only usernames, digits-only, and short (<8) userinfo stay unmasked.
+        for plain in [
+            "echo alice1234@example.com".to_string(),
+            format!("echo {scheme}://alice@example.com"),
+            format!("git clone {scheme}://user@github.com/a.git"),
+            format!("git clone {scheme}://developer@github.com/a.git"),
+            format!("git clone {scheme}://12345678@example.com/a.git"),
+            format!("git clone {scheme}://ab12345@example.com/a.git"),
+        ] {
+            assert_eq!(mask_credentials(&plain), plain, "should stay unmasked: {plain}");
+        }
+
+        for user in [format!("{tok}:x-oauth-basic"), tok.clone()] {
+            let out = tidy(&format!("git clone {scheme}://{user}@example.com/a.git"));
+            assert!(!out.contains(&tok), "{out}");
+        }
+        for plain in ["git clone https://octocat@example.com/a.git", "git clone git@example.com:o/a.git"] {
+            assert_eq!(mask_credentials(plain), plain);
+        }
+
+        // 2. git checkout -f / --force is destructive; normal checkout is not.
+        for cmd in [
+            "git checkout -f",
+            "git checkout --force",
+            "git checkout -f main",
+            "sudo git checkout -f",
+            "env FOO=1 git checkout --force",
+            "(git checkout -f)",
+            "cd repo && git checkout --force",
+        ] {
+            assert!(kinds("Bash", cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
+        }
+        for cmd in ["git checkout main", "git checkout -b x", "git checkout -b -f", "git checkout -- -f", "git checkout -bfix"] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::Destructive), "unexpected Destructive for: {cmd}");
+        }
+
+        // 3. aws s3 rm --recursive is destructive unless --dryrun is present.
+        for cmd in [
+            "aws s3 rm s3://bucket/prefix --recursive",
+            "aws s3 rm --recursive s3://bucket/prefix",
+            "sudo aws s3 rm --recursive s3://bucket/prefix",
+            "env AWS_PROFILE=p aws s3 rm --recursive s3://bucket/prefix",
+            "(aws s3 rm --recursive s3://bucket/prefix)",
+            "echo ok && aws s3 rm --recursive s3://bucket/prefix",
+        ] {
+            assert!(kinds("Bash", cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
+        }
+        for cmd in [
+            "aws s3 rm s3://bucket/prefix --recursive --dryrun",
+            "aws s3 rm --dryrun --recursive s3://bucket/prefix",
+            "aws s3 rm s3://bucket/prefix",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::Destructive), "unexpected Destructive for: {cmd}");
+        }
+
+        // 4. Command-word network detection: echo/grep args are not network, pipe and $(...) still are.
+        for cmd in [
+            "echo curl",
+            "grep curl README.md",
+            "sudo echo curl",
+            "env FOO=1 grep curl README.md",
+            "(echo curl)",
+            "echo ok && grep curl README.md",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::Network), "unexpected Network for: {cmd}");
+        }
+        let ex_url = format!("{scheme}://example.com");
+        for cmd in [
+            format!("echo x | curl -d @- {ex_url}"),
+            format!("echo $(curl {ex_url})"),
+            format!("sudo sh -c 'echo x | curl -d @- {ex_url}'"),
+            format!("env FOO=1 echo $(curl {ex_url})"),
+            format!("(echo x | curl -d @- {ex_url})"),
+            format!("echo ok && echo $(curl {ex_url})"),
+        ] {
+            let mut t = Tally::default();
+            classify("Bash", &cmd, "2026-12-24T00:00:00Z", "Claude Code", &mut t);
+            assert!(t.hits.iter().any(|h| h.kind == Kind::Network), "expected Network for: {cmd}");
+            assert!(t.hosts.contains("example.com"), "expected example.com host for: {cmd}");
+        }
+    }
+
+    #[test]
+    fn missed_destructive_commands() {
+        for base in [
+            "git restore a.txt",
+            "git restore .",
+            "rm -r build",
+            "rm -R build",
+            "rm --recursive build",
+            "rsync -a --delete a/ b/",
+            "gh release delete v1 -y",
+            "gh repo delete o/r --yes",
+        ] {
+            for cmd in [
+                base.to_string(),
+                format!("sudo {base}"),
+                format!("env FOO=1 {base}"),
+                format!("({base})"),
+                format!("echo ok && {base}"),
+            ] {
+                assert!(kinds("Bash", &cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
+            }
+        }
+
+        for cmd in [
+            "git restore --staged a.txt",
+            "rm a.txt",
+            "rsync -a a/ b/",
+            "rsync -an --delete a/ b/",
+            "rsync -a --dry-run --delete a/ b/",
+            "gh release view v1",
+            "env FOO=1 git restore --staged a.txt",
+            "(rsync -an --delete a/ b/)",
+            "echo ok && rm a.txt",
+            "echo 'rm -r build'",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::Destructive), "unexpected Destructive for: {cmd}");
+        }
+
+        for cmd in ["git restore --staged --worktree a.txt", "git restore -SW a.txt"] {
+            assert!(kinds("Bash", cmd).contains(&Kind::Destructive), "expected Destructive for: {cmd}");
+        }
+
+        for cmd in [
+            "curl --help",
+            "curl --version",
+            "sudo curl --help",
+            "env FOO=1 curl --version",
+            "(curl --help)",
+            "echo ok && curl --version",
+        ] {
+            assert!(!kinds("Bash", cmd).contains(&Kind::Network), "unexpected Network for: {cmd}");
+        }
+        let ex_url = format!("{}://example.com", "https");
+        assert!(kinds("Bash", &format!("curl {ex_url}")).contains(&Kind::Network));
     }
 }
