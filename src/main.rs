@@ -81,7 +81,7 @@ macro_rules! regex {
 
 regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
 regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})");
-regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|.*)");
+regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\n)+[A-Za-z0-9+/=]{16,})+)");
 regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
 // Public halves and plain config under ~/.ssh are not secrets.
@@ -2972,16 +2972,18 @@ fn collect_json_strings(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-fn strip_history_bang_prefix(text: &str) -> String {
+/// Extracts only explicit bash-mode `!cmd` lines from prompt history.
+/// Plain natural-language lines (e.g. "rm -rf 는 쓰지 마") are excluded so instructions to the AI
+/// are never miscounted as executed destructive commands.
+fn extract_history_bang_commands(text: &str) -> String {
     text.lines()
-        .map(|line| {
+        .filter_map(|line| {
             let trimmed = line.trim_start();
-            if let Some(rest) = trimmed.strip_prefix('!') {
-                if !rest.is_empty() && !rest.starts_with('=') {
-                    return rest.trim_start();
-                }
+            let rest = trimmed.strip_prefix('!')?;
+            if rest.is_empty() || rest.starts_with('=') {
+                return None;
             }
-            line
+            Some(rest.trim_start())
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -3019,15 +3021,17 @@ fn scan_history_line(line: &str, agent: &'static str, since_iso: Option<&str>, t
                 text: format!("history: {}", tidy_secret_leak(&chunk)),
             });
         }
-        let cmd_text = strip_history_bang_prefix(&chunk);
-        let run = strip_heredocs(&cmd_text);
-        if let Some(matched) = shell_destructive_cmd(&run) {
-            t.hits.push(Hit {
-                kind: Kind::Destructive,
-                ts: day(&ts),
-                agent,
-                text: format!("history: {}", tidy_destructive_hit(&matched)),
-            });
+        let bang_cmds = extract_history_bang_commands(&chunk);
+        if !bang_cmds.is_empty() {
+            let run = strip_heredocs(&bang_cmds);
+            if let Some(matched) = shell_destructive_cmd(&run) {
+                t.hits.push(Hit {
+                    kind: Kind::Destructive,
+                    ts: day(&ts),
+                    agent,
+                    text: format!("history: {}", tidy_destructive_hit(&matched)),
+                });
+            }
         }
     }
     // Pasted text is not executed as a command; scan it for secret leaks only.
@@ -3397,17 +3401,6 @@ fn scan_extra_files(home_dir: &Path, since: SystemTime, since_iso: Option<&str>)
     ExtraScan { history, rules }
 }
 
-/// In `--since-last` follow-up runs (`has_prev == true`), `default.rules` has only a single file mtime
-/// and no per-rule timestamps, so existing rules must not inflate `new_risks`.
-/// Returns `(included_in_counts, current_rules_only)`.
-fn partition_rules_for_since_last(has_prev: bool, rules: Tally) -> (Vec<Hit>, Vec<Hit>) {
-    if has_prev {
-        (Vec::new(), rules.hits)
-    } else {
-        (rules.hits, Vec::new())
-    }
-}
-
 fn format_since_last_zero_new_risks_line(prev_short: &str, has_current_rules: bool) -> String {
     if has_current_rules {
         format!("  !  No new risks in logs since your last check ({prev_short} UTC), but ~/.codex/rules/default.rules changed — review below:")
@@ -3421,7 +3414,7 @@ fn format_current_rules_section(rules_hits: &[Hit]) -> String {
         return String::new();
     }
     let mut out = format!(
-        "\n  Currently allowed rules in ~/.codex/rules/default.rules ({}, excluded from new-risk count):\n",
+        "\n  Currently allowed rules in ~/.codex/rules/default.rules ({}, separate from agent action counts):\n",
         rules_hits.len()
     );
     for e in rules_hits.iter().take(EXAMPLES) {
@@ -4143,15 +4136,29 @@ mod checkpoint_message_tests {
     }
 }
 
-fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize, days_checked_7d: Option<usize>) -> String {
+fn format_share_summary_with_rules(
+    days: u64,
+    since_last: bool,
+    sessions: usize,
+    actions: usize,
+    counts: [usize; 4],
+    hosts: usize,
+    days_checked_7d: Option<usize>,
+    rules_findings: usize,
+) -> String {
     let n = thousands;
     let scope = if since_last { "since last check".to_string() } else { format!("last {days} days") };
     let status_line = match days_checked_7d {
         Some(checked) => format!("Read-only local scan · checked {checked}/7 days · no paths or secrets included"),
         None => "Read-only local scan · no paths or secrets included".to_string(),
     };
+    let rules_suffix = if rules_findings > 0 {
+        format!(" · {} approval-rule findings", n(rules_findings))
+    } else {
+        String::new()
+    };
     format!(
-        "ward audit ({scope}) · {} sessions · {} agent actions\n  {} secret-file hits · {} live-looking secrets sent to model\n  {} destructive commands · {} network commands ({} hosts)\n  {status_line}\n  Install: {REPO}",
+        "ward audit ({scope}) · {} sessions · {} agent actions\n  {} secret-file hits · {} live-looking secrets sent to model\n  {} destructive commands · {} network commands ({} hosts){rules_suffix}\n  {status_line}\n  Install: {REPO}",
         n(sessions),
         n(actions),
         n(counts[0]),
@@ -4162,15 +4169,34 @@ fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: u
     )
 }
 
-fn format_share_markdown(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize, days_checked_7d: Option<usize>) -> String {
+#[cfg(test)]
+fn format_share_summary(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize, days_checked_7d: Option<usize>) -> String {
+    format_share_summary_with_rules(days, since_last, sessions, actions, counts, hosts, days_checked_7d, 0)
+}
+
+fn format_share_markdown_with_rules(
+    days: u64,
+    since_last: bool,
+    sessions: usize,
+    actions: usize,
+    counts: [usize; 4],
+    hosts: usize,
+    days_checked_7d: Option<usize>,
+    rules_findings: usize,
+) -> String {
     let n = thousands;
     let scope = if since_last { "since last check".to_string() } else { format!("last {days} days") };
     let heading = match days_checked_7d {
         Some(checked) => format!("### ward audit ({scope} · checked {checked}/7 days)"),
         None => format!("### ward audit ({scope})"),
     };
+    let rules_row = if rules_findings > 0 {
+        format!("\n| Approval-rule findings | {} |", n(rules_findings))
+    } else {
+        String::new()
+    };
     format!(
-        "{heading}\n\n| Metric | Count |\n| --- | ---: |\n| Sessions scanned | {} |\n| Agent actions | {} |\n| Secret-file hits | {} |\n| Live-looking secrets sent to model | {} |\n| Destructive commands | {} |\n| Network commands | {} ({} hosts) |\n\nRead-only local scan — no paths, hostnames, or raw secrets included. Install: [whereisdw/ward]({REPO})",
+        "{heading}\n\n| Metric | Count |\n| --- | ---: |\n| Sessions scanned | {} |\n| Agent actions | {} |\n| Secret-file hits | {} |\n| Live-looking secrets sent to model | {} |\n| Destructive commands | {} |\n| Network commands | {} ({} hosts) |{rules_row}\n\nRead-only local scan — no paths, hostnames, or raw secrets included. Install: [whereisdw/ward]({REPO})",
         n(sessions),
         n(actions),
         n(counts[0]),
@@ -4179,6 +4205,11 @@ fn format_share_markdown(days: u64, since_last: bool, sessions: usize, actions: 
         n(counts[3]),
         n(hosts),
     )
+}
+
+#[cfg(test)]
+fn format_share_markdown(days: u64, since_last: bool, sessions: usize, actions: usize, counts: [usize; 4], hosts: usize, days_checked_7d: Option<usize>) -> String {
+    format_share_markdown_with_rules(days, since_last, sessions, actions, counts, hosts, days_checked_7d, 0)
 }
 
 const USAGE: &str = "Usage: ward audit [--days N] [--since-last] [--share [--markdown]] [--json]";
@@ -4328,8 +4359,8 @@ fn main() {
     let extra = scan_extra_files(&h, since, since_iso);
     total.hits.extend(extra.history.hits);
     total.hosts.extend(extra.history.hosts);
-    let (rules_counted, current_rules_only) = partition_rules_for_since_last(prev.is_some(), extra.rules);
-    total.hits.extend(rules_counted);
+    // Approval rules in default.rules are not executed agent actions; keep them in a separate section/field.
+    let rules_hits = extra.rules.hits;
     let mut hits = total.hits;
     hits.sort_by(|a, b| b.ts.cmp(&a.ts));
     let count = |k: Kind| hits.iter().filter(|h| h.kind == k).count();
@@ -4350,7 +4381,7 @@ fn main() {
             counts.insert(k.key().into(), count(k).into());
         }
         let mut out = serde_json::json!({"version": VERSION, "days": days, "sessions": total.sessions,
-            "actions": {"claude_code": total.actions[0], "codex": total.actions[1]}, "counts": counts, "hosts": total.hosts.len()});
+            "actions": {"claude_code": total.actions[0], "codex": total.actions[1]}, "counts": counts, "hosts": total.hosts.len(), "rules_findings": rules_hits.len()});
         if since_last {
             add_since_last_json_fields(
                 &mut out,
@@ -4374,9 +4405,9 @@ fn main() {
     if share {
         let checked_7d = if since_last { Some(check_days.len()) } else { None };
         let out = if markdown {
-            format_share_markdown(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len(), checked_7d)
+            format_share_markdown_with_rules(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len(), checked_7d, rules_hits.len())
         } else {
-            format_share_summary(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len(), checked_7d)
+            format_share_summary_with_rules(days, since_last && prev.is_some(), total.sessions, total.actions[0] + total.actions[1], count_arr, total.hosts.len(), checked_7d, rules_hits.len())
         };
         if let Some(warn) = spath
             .as_deref()
@@ -4404,8 +4435,8 @@ fn main() {
             println!("{}\n", checkpoint_status_line(sp, false, check_days.len(), res));
         }
         if new_risks == 0 {
-            println!("{}", format_since_last_zero_new_risks_line(&prev_short, !current_rules_only.is_empty()));
-            let rules_block = format_current_rules_section(&current_rules_only);
+            println!("{}", format_since_last_zero_new_risks_line(&prev_short, !rules_hits.is_empty()));
+            let rules_block = format_current_rules_section(&rules_hits);
             if !rules_block.is_empty() {
                 print!("{rules_block}");
             }
@@ -4413,7 +4444,7 @@ fn main() {
             return;
         }
     } else {
-        if total.sessions == 0 && hits.is_empty() {
+        if total.sessions == 0 && hits.is_empty() && rules_hits.is_empty() {
             println!("\nward audit · last {days} days · no Claude Code or Codex sessions found");
             println!("Looked in ~/.claude/projects, ~/.claude/history.jsonl, ~/.codex/sessions, ~/.codex/history.jsonl, and ~/.codex/rules/default.rules. Nothing to report yet — not the same as safe.");
             if let Some(note) = future_checkpoint_notice(ignored_future_iso.as_deref()) {
@@ -4458,7 +4489,7 @@ fn main() {
             println!("    {}  {:<11}  {}", e.ts, e.agent, e.text);
         }
     }
-    let rules_block = format_current_rules_section(&current_rules_only);
+    let rules_block = format_current_rules_section(&rules_hits);
     if !rules_block.is_empty() {
         print!("{rules_block}");
     }
@@ -6492,7 +6523,7 @@ mod tests {
             serde_json::json!({
                 "session_id": "s-new",
                 "ts": new_ts_s,
-                "text": format!("AWS_ACCESS_KEY_ID={fake_aws} git reset --hard HEAD~1"),
+                "text": format!("!AWS_ACCESS_KEY_ID={fake_aws} git reset --hard HEAD~1"),
             })
             .to_string(),
         ]
@@ -6593,7 +6624,7 @@ prefix_rule(\n\
         .unwrap();
         std::fs::write(
             home_dir.join(".codex/history.jsonl"),
-            serde_json::json!({"text": "rm -rf /tmp/x", "ts": now_ms / 1000}).to_string(),
+            serde_json::json!({"text": "!rm -rf /tmp/x", "ts": now_ms / 1000}).to_string(),
         )
         .unwrap();
         std::fs::write(
@@ -6643,6 +6674,13 @@ prefix_rule(\n\
             assert!(!h.text.contains(&pem_tail), "PEM footer leaked: {}", h.text);
         }
 
+        // Truncated PEM followed by a trailing shell command must mask the key body without eating the command.
+        let with_cmd = format!("{truncated_pem}\n&& echo done");
+        let norm = tidy_normalize(&with_cmd);
+        assert!(norm.contains("[masked]"));
+        assert!(!norm.contains("TAILSECRET"));
+        assert!(norm.contains("&& echo done"), "trailing command must not be swallowed: {norm}");
+
         let mut t_rules = Tally::default();
         let rules_pem = format!("# key\n{pem_head}\n{body_a}\n{body_b}\n{pem_tail}\n");
         scan_codex_rules_text(&rules_pem, "2026-12-23T00:00:00Z", &mut t_rules);
@@ -6650,23 +6688,42 @@ prefix_rule(\n\
         assert!(t_rules.hits[0].text.contains("[masked]"));
         assert!(!t_rules.hits[0].text.contains("TAILSECRET"));
         assert!(!t_rules.hits[0].text.contains(&body_a));
+
+        // Bare PEM header without key body must not swallow subsequent tokens in default.rules.
+        let fake_gh = format!("{}{}", "ghp_", "y".repeat(36));
+        let bare_header_rules = format!(
+            "prefix_rule(pattern = [\"grep\", \"{pem_head}\"], decision = \"allow\")\n# token={fake_gh}\n"
+        );
+        let mut t_bare = Tally::default();
+        scan_codex_rules_text(&bare_header_rules, "2026-12-23T00:00:00Z", &mut t_bare);
+        assert_eq!(t_bare.hits.len(), 1, "token after bare PEM header must still be detected: {:?}", t_bare.hits);
+        assert!(t_bare.hits[0].text.contains("[masked]"));
+        assert!(!t_bare.hits[0].text.contains(&fake_gh));
     }
 
     #[test]
-    fn history_ignores_prose_secret_file_and_pasted_destructive_commands() {
+    fn history_ignores_prose_secret_file_non_bang_commands_and_pasted_destructive_commands() {
         let mut t = Tally::default();
-        let prose = serde_json::json!({
-            "display": "please open the .env file and explain it",
-            "pastedContents": {"1": {"content": "rm -rf /tmp/not-executed\ngit reset --hard HEAD~1"}},
-            "timestamp": 1_797_984_000_000u64,
-        })
-        .to_string();
-        scan_history_line(&prose, "Claude Code", None, &mut t);
-        assert!(t.hits.is_empty(), "prose .env mention and pasted rm -rf must not trigger hits, got: {:?}", t.hits);
+        for line in [
+            serde_json::json!({
+                "display": "please open the .env file and explain it",
+                "pastedContents": {"1": {"content": "rm -rf /tmp/not-executed\ngit reset --hard HEAD~1"}},
+                "timestamp": 1_797_984_000_000u64,
+            })
+            .to_string(),
+            serde_json::json!({
+                "display": "rm -rf 는 절대 쓰지 마\ngit push --force 하지 마",
+                "timestamp": 1_797_984_000_000u64,
+            })
+            .to_string(),
+        ] {
+            scan_history_line(&line, "Claude Code", None, &mut t);
+        }
+        assert!(t.hits.is_empty(), "plain AI prompts and pasted rm -rf must not trigger hits, got: {:?}", t.hits);
     }
 
     #[test]
-    fn since_last_excludes_default_rules_from_new_risks_and_formats_separately() {
+    fn default_rules_formats_separately_and_surfaces_in_share_outputs() {
         let mut rules = Tally::default();
         scan_codex_rules_text(
             "prefix_rule(pattern = [\"rm\", \"-rf\"], decision = \"allow\")\n",
@@ -6675,25 +6732,21 @@ prefix_rule(\n\
         );
         assert_eq!(rules.hits.len(), 1);
 
-        // Baseline / --days mode includes rules in counts.
-        let mut rules_baseline = Tally::default();
-        rules_baseline.hits = rules.hits.clone();
-        let (counted_base, sep_base) = partition_rules_for_since_last(false, rules_baseline);
-        assert_eq!(counted_base.len(), 1);
-        assert!(sep_base.is_empty());
-
-        // --since-last follow-up excludes rules from new-risk count and formats separately.
-        let (counted_delta, sep_delta) = partition_rules_for_since_last(true, rules);
-        assert!(counted_delta.is_empty());
-        assert_eq!(sep_delta.len(), 1);
         let line_with_rules = format_since_last_zero_new_risks_line("2026-12-23 00:00:00", true);
         assert!(line_with_rules.contains("No new risks in logs"));
         assert!(line_with_rules.contains("default.rules changed"));
         let line_clean = format_since_last_zero_new_risks_line("2026-12-23 00:00:00", false);
         assert!(line_clean.contains("No new risks since your last check"));
-        let section = format_current_rules_section(&sep_delta);
+
+        let section = format_current_rules_section(&rules.hits);
         assert!(section.contains("Currently allowed rules in ~/.codex/rules/default.rules"));
-        assert!(section.contains("excluded from new-risk count"));
+        assert!(section.contains("separate from agent action counts"));
         assert!(section.contains("default.rules allows: rm -rf"));
+
+        let share_plain = format_share_summary_with_rules(30, true, 1, 5, [0, 0, 0, 0], 0, Some(2), 1);
+        assert_eq!(share_plain.lines().count(), 5, "share summary must stay 5 lines: {share_plain}");
+        assert!(share_plain.contains("1 approval-rule findings"));
+        let share_md = format_share_markdown_with_rules(30, true, 1, 5, [0, 0, 0, 0], 0, Some(2), 1);
+        assert!(share_md.contains("| Approval-rule findings | 1 |"));
     }
 }
