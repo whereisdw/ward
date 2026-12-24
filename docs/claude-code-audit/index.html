@@ -255,13 +255,15 @@
       </p>
 
       <section id="log-paths">
-        <h2>Where Claude Code stores session logs</h2>
+        <h2>Where Claude Code stores session logs and related files</h2>
         <p>
-          <code>ward</code> reads local session transcripts directly from disk and never modifies them:
+          <code>ward</code> reads local transcripts, prompt history, and project allow-rules directly from disk and never modifies them:
         </p>
         <ul>
-          <li><strong>Claude Code:</strong> <code>~/.claude/projects/**/*.jsonl</code></li>
-          <li><strong>Codex (also scanned automatically):</strong> <code>~/.codex/sessions/**/*.jsonl</code> — see the <a href="../codex-audit/">OpenAI Codex CLI session log audit guide</a>.</li>
+          <li><strong>Claude Code sessions:</strong> <code>~/.claude/projects/**/*.jsonl</code> — tool calls and tool outputs, filtered by each session's timestamps within <code>--days</code> or <code>--since-last</code>.</li>
+          <li><strong>Claude Code prompt history:</strong> <code>~/.claude/history.jsonl</code> — entered prompts, pasted snippets (<code>pastedContents</code>), and <code>!</code>-prefixed shell commands. <code>ward</code> checks prompts and pasted text for live-looking secrets and <code>!</code> commands for destructive flags; it skips the file if its modification time is older than the scan window, then filters lines by each entry's timestamp (lines without a timestamp are kept).</li>
+          <li><strong>Claude Code project permissions:</strong> <code>.claude/settings.local.json</code> in each working folder (<code>cwd</code>) of the Claude Code sessions inside the scan window — stores local <code>permissions.allow</code> rules. <code>ward</code> scans the current file for embedded secrets and for <code>Bash</code>, <code>Read</code>, <code>Edit</code>, or <code>Write</code> allow-rules that permit destructive commands or secret-file access (selected by session window rather than the file's own modification time).</li>
+          <li><strong>Codex (also scanned automatically):</strong> <code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>, and <code>~/.codex/rules/default.rules</code> — see the <a href="../codex-audit/">OpenAI Codex CLI session log audit guide</a>.</li>
         </ul>
         <p class="note">
           <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
@@ -271,11 +273,22 @@
       <section id="four-categories">
         <h2>The 4 risk categories ward counts</h2>
         <ul>
-          <li><strong>Secret-file reads &amp; writes:</strong> tool calls that read, write, or redirect sensitive files such as <code>~/.ssh</code> private keys, <code>.env</code>, cloud credentials, or macOS Keychain dumps (ignoring public halves like <code>*.pub</code> and <code>~/.ssh/config</code>).</li>
-          <li><strong>Live-looking secrets sent to the model:</strong> API keys and private keys appearing in tool input or output — every detected secret value is always printed as <code>[masked]</code> and never echoed raw.</li>
+          <li><strong>Secret-file reads &amp; writes:</strong> tool calls and allow-rules that read, write, or redirect sensitive files such as <code>~/.ssh</code> private keys, <code>.env</code>, cloud credentials, or macOS Keychain dumps (ignoring public halves like <code>*.pub</code> and <code>~/.ssh/config</code>).</li>
+          <li><strong>Live-looking secrets sent to the model:</strong> API keys, private keys, and passwords in common forms appearing in tool input, tool output, prompt history, or local rules — every detected secret value is always printed as <code>[masked]</code> and never echoed raw.</li>
           <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound commands such as <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches, together with the total number of distinct hosts contacted.</li>
         </ul>
+      </section>
+
+      <section id="manual-check">
+        <h2>Quick check without installing ward</h2>
+        <p>
+          List local Claude Code log and history files that mention common secret paths or destructive commands — <code>-l</code> prints filenames only so raw secrets are not printed to your terminal:
+        </p>
+        <pre><code>grep -rEl --include='*.jsonl' '(\.env|\.ssh/id_|BEGIN [A-Z ]*PRIVATE KEY|rm -rf|git reset --hard)' ~/.claude/projects ~/.claude/history.jsonl 2&gt;/dev/null</code></pre>
+        <p>
+          Plain <code>grep</code> misses chained shell commands, heredoc vs. executed-command distinctions, allow-rules inside <code>.claude/settings.local.json</code>, and <code>--days</code> / <code>--since-last</code> date filtering.
+        </p>
       </section>
 
       <section id="shell-scope">
@@ -290,7 +303,7 @@
 
       <section id="install-and-daily">
         <h2>Install ward and run daily --since-last checks</h2>
-        <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified):</p>
+        <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified — runs your first audit right away):</p>
         <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
