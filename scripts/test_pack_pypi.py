@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Offline tests for scripts/pack-pypi and .github/workflows/pypi.yml."""
+from __future__ import annotations
+
+import base64
+import csv
+import hashlib
+import io
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+import unittest
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PACK_SCRIPT = ROOT / "scripts" / "pack-pypi"
+WORKFLOW_YML = ROOT / ".github" / "workflows" / "pypi.yml"
+CARGO_TOML = ROOT / "Cargo.toml"
+README_MD = ROOT / "README.md"
+WHEEL_TAG = "py3-none-macosx_11_0_arm64"
+
+
+def _load_cargo_pkg() -> dict[str, object]:
+    return tomllib.loads(CARGO_TOML.read_text(encoding="utf-8"))["package"]
+
+
+def _make_fake_binary(path: pathlib.Path, version_str: str) -> pathlib.Path:
+    script = f"#!/bin/sh\nif [ \"${{1:-}}\" = \"--version\" ]; then\n  echo \"ward {version_str}\"\n  exit 0\nfi\necho \"ok\"\n"
+    path.write_text(script, encoding="utf-8")
+    os.chmod(path, 0o755)
+    return path
+
+
+def _make_release_dir(base_dir: pathlib.Path, binary_path: pathlib.Path, corrupt_sha: bool = False) -> pathlib.Path:
+    base_dir.mkdir(parents=True, exist_ok=True)
+    tar_path = base_dir / "ward-darwin-arm64.tar.gz"
+    with tarfile.open(tar_path, "w:gz") as tf:
+        tf.add(binary_path, arcname="ward")
+    digest = hashlib.sha256(tar_path.read_bytes()).hexdigest()
+    if corrupt_sha:
+        digest = ("0" if digest[0] != "0" else "1") + digest[1:]
+    (base_dir / "ward-darwin-arm64.tar.gz.sha256").write_text(
+        f"{digest}  ward-darwin-arm64.tar.gz\n",
+        encoding="utf-8",
+    )
+    return base_dir
+
+
+class PackPypiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.pkg = _load_cargo_pkg()
+        self.version = str(self.pkg["version"])
+        self.dist_name = re.sub(r"[-_.]+", "_", str(self.pkg["name"])).lower()
+        self.expected_wheel_name = f"{self.dist_name}-{self.version}-{WHEEL_TAG}.whl"
+
+    def _run_pack(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(PACK_SCRIPT), *args],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def test_wheel_entries_permissions_metadata_and_record(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-pack-test-") as td:
+            tmp = pathlib.Path(td)
+            fake_bin = _make_fake_binary(tmp / "ward", self.version)
+            out_dir = tmp / "out"
+
+            res = self._run_pack("--binary", str(fake_bin), "--out", str(out_dir))
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+            wheel_path = out_dir / self.expected_wheel_name
+            self.assertTrue(wheel_path.is_file(), msg=f"expected wheel at {wheel_path}")
+            self.assertEqual(pathlib.Path(res.stdout.strip()).resolve(), wheel_path.resolve())
+
+            data_prefix = f"{self.dist_name}-{self.version}.data/scripts"
+            dist_info = f"{self.dist_name}-{self.version}.dist-info"
+            bin_bytes = fake_bin.read_bytes()
+
+            with zipfile.ZipFile(wheel_path, "r") as zf:
+                names = zf.namelist()
+                self.assertIn(f"{data_prefix}/ward", names)
+                self.assertIn(f"{data_prefix}/ward-audit", names)
+                self.assertIn(f"{dist_info}/METADATA", names)
+                self.assertIn(f"{dist_info}/WHEEL", names)
+                self.assertIn(f"{dist_info}/RECORD", names)
+
+                # Both script binaries have exact bytes and 0755 Unix permissions
+                for script_name in (f"{data_prefix}/ward", f"{data_prefix}/ward-audit"):
+                    info = zf.getinfo(script_name)
+                    self.assertEqual(info.create_system, 3, msg=f"{script_name} must use Unix create_system")
+                    self.assertEqual((info.external_attr >> 16) & 0o777, 0o755, msg=f"{script_name} must be 0755")
+                    self.assertEqual(zf.read(script_name), bin_bytes)
+
+                # METADATA pulls from Cargo.toml + README.md without hardcoded values
+                metadata = zf.read(f"{dist_info}/METADATA").decode("utf-8")
+                self.assertIn(f"Name: {self.pkg['name']}\n", metadata)
+                self.assertIn(f"Version: {self.version}\n", metadata)
+                self.assertIn(f"Summary: {' '.join(str(self.pkg['description']).split())}\n", metadata)
+                self.assertIn(f"License: {self.pkg['license']}\n", metadata)
+                self.assertIn(f"Project-URL: Repository, {self.pkg['repository']}\n", metadata)
+                self.assertIn("Description-Content-Type: text/markdown\n", metadata)
+                self.assertTrue(metadata.endswith(README_MD.read_text(encoding="utf-8")))
+
+                # WHEEL tag matches macOS arm64 platform wheel
+                wheel_meta = zf.read(f"{dist_info}/WHEEL").decode("utf-8")
+                self.assertIn("Root-Is-Purelib: false\n", wheel_meta)
+                self.assertIn(f"Tag: {WHEEL_TAG}\n", wheel_meta)
+
+                # RECORD hashes and sizes match every archive member
+                record_name = f"{dist_info}/RECORD"
+                rows = list(csv.reader(io.StringIO(zf.read(record_name).decode("utf-8"))))
+                self.assertEqual(len(rows), len(names))
+                record_map = {r[0]: (r[1], r[2]) for r in rows}
+                self.assertEqual(set(record_map.keys()), set(names))
+                self.assertEqual(record_map[record_name], ("", ""))
+
+                for member in names:
+                    if member == record_name:
+                        continue
+                    data = zf.read(member)
+                    expected_digest = (
+                        "sha256="
+                        + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
+                    )
+                    self.assertEqual(record_map[member], (expected_digest, str(len(data))))
+
+    def test_wheel_is_byte_for_byte_reproducible(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-pack-repro-") as td:
+            tmp = pathlib.Path(td)
+            fake_bin = _make_fake_binary(tmp / "ward", self.version)
+            out_a = tmp / "a"
+            out_b = tmp / "b"
+
+            res_a = self._run_pack("--binary", str(fake_bin), "--out", str(out_a))
+            res_b = self._run_pack("--binary", str(fake_bin), "--out", str(out_b))
+            self.assertEqual(res_a.returncode, 0, msg=res_a.stderr)
+            self.assertEqual(res_b.returncode, 0, msg=res_b.stderr)
+
+            bytes_a = (out_a / self.expected_wheel_name).read_bytes()
+            bytes_b = (out_b / self.expected_wheel_name).read_bytes()
+            self.assertEqual(bytes_a, bytes_b)
+
+    def test_rejects_version_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-pack-ver-") as td:
+            tmp = pathlib.Path(td)
+            wrong_bin = _make_fake_binary(tmp / "ward", "0.0.1")
+            out_dir = tmp / "out"
+
+            res = self._run_pack("--binary", str(wrong_bin), "--out", str(out_dir))
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("version mismatch", res.stderr.lower())
+            self.assertFalse((out_dir / self.expected_wheel_name).exists())
+
+    def test_release_download_verifies_sha256_and_rejects_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-pack-rel-") as td:
+            tmp = pathlib.Path(td)
+            fake_bin = _make_fake_binary(tmp / "ward", self.version)
+
+            good_rel = _make_release_dir(tmp / "rel-good", fake_bin, corrupt_sha=False)
+            good_out = tmp / "out-good"
+            res_ok = self._run_pack("--release-base-url", good_rel.as_uri(), "--out", str(good_out))
+            self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+            wheel_path = good_out / self.expected_wheel_name
+            self.assertTrue(wheel_path.is_file())
+            with zipfile.ZipFile(wheel_path, "r") as zf:
+                self.assertEqual(
+                    zf.read(f"{self.dist_name}-{self.version}.data/scripts/ward"),
+                    fake_bin.read_bytes(),
+                )
+
+            bad_rel = _make_release_dir(tmp / "rel-bad", fake_bin, corrupt_sha=True)
+            bad_out = tmp / "out-bad"
+            res_bad = self._run_pack("--release-base-url", bad_rel.as_uri(), "--out", str(bad_out))
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertIn("sha256 mismatch", res_bad.stderr.lower())
+            self.assertFalse((bad_out / self.expected_wheel_name).exists())
+
+    def test_workflow_dispatch_only_split_jobs_trusted_publishing_pinned_sha(self) -> None:
+        self.assertTrue(WORKFLOW_YML.is_file(), msg="missing .github/workflows/pypi.yml")
+        text = WORKFLOW_YML.read_text(encoding="utf-8")
+
+        # workflow_dispatch only (no push/release/pull_request triggers)
+        self.assertRegex(text, r"(?m)^on:\s*\n\s+workflow_dispatch:")
+        for forbidden_trigger in ("push:", "pull_request:", "release:", "schedule:"):
+            self.assertNotIn(forbidden_trigger, text)
+
+        # Split build & publish jobs, id-token: write only on publish job
+        self.assertRegex(text, r"(?m)^  build:\s*$")
+        self.assertRegex(text, r"(?m)^  publish:\s*$")
+        self.assertRegex(text, r"(?m)^\s+needs:\s*build\s*$")
+        self.assertEqual(len(re.findall(r"id-token:\s*write", text)), 1)
+        build_part, publish_part = text.split("  publish:", 1)
+        self.assertNotIn("id-token: write", build_part)
+        self.assertIn("id-token: write", publish_part)
+
+        # Trusted Publishing pinned to full 40-char commit SHA, no secret tokens
+        self.assertRegex(
+            publish_part,
+            r"uses:\s*pypa/gh-action-pypi-publish@[0-9a-f]{40}\b",
+        )
+        for forbidden_secret in ("PYPI_TOKEN", "TWINE_PASSWORD", "password:", "secrets."):
+            self.assertNotIn(forbidden_secret, text)
+
+        # Every action in the workflow is pinned to a full 40-char commit SHA
+        for uses_ref in re.findall(r"uses:\s*([^\s#]+)", text):
+            self.assertRegex(uses_ref, r"@[0-9a-f]{40}$", msg=f"unpinned action: {uses_ref}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
