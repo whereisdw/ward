@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Offline tests for scripts/walk landing screenshot capture and validation."""
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import os
 import pathlib
 import re
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WALK_SCRIPT = ROOT / "scripts" / "walk"
@@ -219,34 +222,42 @@ for a in sys.argv[1:]:
         self.assertEqual(mod.DEFAULT_SHOT_DIR.resolve(), (ROOT / ".walk-shots").resolve())
 
     def test_landing_ms_excludes_screenshot_capture_overhead(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="ward-test-walk-") as td:
-            tmp = pathlib.Path(td)
-            landing_url = self._write_landing_page(tmp)
-            shot_dir = tmp / "shots"
-            browser = _make_mock_browser(
-                tmp,
-                f"""
-import pathlib, sys, time
-time.sleep(0.35)
-for a in sys.argv[1:]:
-    if a.startswith("--screenshot="):
-        pathlib.Path(a.split("=", 1)[1]).write_bytes({VALID_PNG!r})
-""",
-            )
-            res = self._run_landing(
-                landing_url,
-                {
-                    "WARD_WALK_BROWSER": str(browser),
-                    "WARD_WALK_SHOT_DIR": str(shot_dir),
-                },
-            )
-            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
-            m = re.match(r"^OK\tlanding\t(\d+)ms\ttouches=1\t.*shot_ms=(\d+)ms", res.stdout.strip())
-            self.assertIsNotNone(m, msg=f"unexpected landing line: {res.stdout!r}")
-            fetch_ms = int(m.group(1))
-            shot_ms = int(m.group(2))
-            self.assertLess(fetch_ms, 250, msg=f"fetch_ms should exclude browser sleep: {res.stdout!r}")
-            self.assertGreaterEqual(shot_ms, 300, msg=f"shot_ms should record capture time: {res.stdout!r}")
+        mod = _load_walk_module()
+        now = [100.0]
+
+        def fake_monotonic() -> float:
+            return now[0]
+
+        def fake_fetch(url: str) -> tuple[int, str, str]:
+            now[0] += 0.125
+            return 200, url, LANDING_HTML
+
+        def fake_capture(url: str) -> pathlib.Path:
+            now[0] += 0.5
+            return pathlib.Path("/tmp/fake-landing.png")
+
+        buf = io.StringIO()
+        env_patch = {
+            "WARD_WALK_REPO_URL": "file:///tmp/landing.html",
+            "WARD_WALK_LANDING_ONLY": "1",
+        }
+        with (
+            mock.patch.dict(os.environ, env_patch),
+            mock.patch.object(mod.time, "monotonic", side_effect=fake_monotonic),
+            mock.patch.object(mod, "fetch", side_effect=fake_fetch),
+            mock.patch.object(mod, "capture_landing_screenshot", side_effect=fake_capture),
+            contextlib.redirect_stdout(buf),
+        ):
+            mod.main()
+
+        out = buf.getvalue().strip()
+        m = re.match(r"^OK\tlanding\t(\d+)ms\ttouches=1\t.*shot_ms=(\d+)ms", out)
+        self.assertIsNotNone(m, msg=f"unexpected landing line: {out!r}")
+        fetch_ms = int(m.group(1))
+        shot_ms = int(m.group(2))
+        self.assertEqual(fetch_ms, 125, msg=f"fetch_ms should equal fetch duration only: {out!r}")
+        self.assertEqual(shot_ms, 500, msg=f"shot_ms should equal capture duration: {out!r}")
+        self.assertIn("shot=/tmp/fake-landing.png", out)
 
 
 BUY_HTML = (
