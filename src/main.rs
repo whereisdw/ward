@@ -80,7 +80,7 @@ macro_rules! regex {
 }
 
 regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
-regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})");
+regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\r?\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})");
 regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{40,}(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{16,})*(?:(?:\r?\n|\\r?\\n)[ \t]*[A-Za-z0-9+/=]{1,64}[ \t]*(?:\r?(?m:$)|\\r?\\n|['\x22]))?))");
 regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
@@ -6789,5 +6789,130 @@ prefix_rule(\n\
         assert!(share_plain_plural.contains("2 approval-rule findings"));
         let share_md = format_share_markdown_with_rules(30, true, 1, 5, [0, 0, 0, 0], 0, Some(2), 1);
         assert!(share_md.contains("| Approval-rule findings | 1 |"));
+    }
+
+    #[test]
+    fn ward_0161_regression_pem_multiline_crlf_quotes_and_missing_end_masking() {
+        // Synthetic PEM assembled at runtime (ward-0082: no literal key-shaped strings in source).
+        let pem_head = ["-----BEGIN ", "EC PRIVATE KEY-----"].concat();
+        let pem_tail = ["-----END ", "EC PRIVATE KEY-----"].concat();
+        let body_a = ["MHcC", &"A".repeat(48)].concat();
+        let body_b = ["MIDLEAK", &"B".repeat(45)].concat();
+        let short_tail = ["END9", "=="].concat();
+
+        let crlf_full = format!("{pem_head}\r\n{body_a}\r\n{body_b}\r\n{pem_tail}");
+        let crlf_truncated = format!("{pem_head}\r\n{body_a}\r\n{body_b}\r\n{short_tail}");
+        let escaped_crlf_truncated =
+            format!("{pem_head}\\r\\n{body_a}\\r\\n{body_b}\\r\\n{short_tail}");
+        let double_quoted_truncated = format!("KEY=\"{crlf_truncated}\" && echo done");
+        let single_quoted_truncated = format!("KEY='{crlf_truncated}' && echo done");
+        let double_quoted_full = format!("KEY=\"{crlf_full}\" && echo done");
+        let single_quoted_full = format!("KEY='{crlf_full}' && echo done");
+
+        for sample in [
+            &crlf_full,
+            &crlf_truncated,
+            &escaped_crlf_truncated,
+            &double_quoted_truncated,
+            &single_quoted_truncated,
+            &double_quoted_full,
+            &single_quoted_full,
+        ] {
+            let norm = tidy_normalize(sample);
+            assert!(norm.contains("[masked]"), "expected [masked] for {sample:?}, got: {norm}");
+            assert!(!norm.contains(&body_a), "PEM body_a leaked: {norm}");
+            assert!(!norm.contains("MIDLEAK"), "PEM body_b leaked: {norm}");
+            assert!(!norm.contains(&short_tail), "PEM short tail leaked: {norm}");
+            assert!(!norm.contains(&pem_tail), "PEM footer leaked: {norm}");
+            if sample.contains("&& echo done") {
+                assert!(norm.contains("&& echo done"), "trailing command swallowed: {norm}");
+            }
+        }
+
+        // Verify history.jsonl scanning masks CRLF, quoted, escaped-CRLF, and END-missing PEMs.
+        for display in [
+            crlf_full.as_str(),
+            crlf_truncated.as_str(),
+            escaped_crlf_truncated.as_str(),
+            double_quoted_truncated.as_str(),
+            single_quoted_truncated.as_str(),
+        ] {
+            let mut t = Tally::default();
+            let line = serde_json::json!({
+                "display": display,
+                "timestamp": 1_797_984_000_000u64,
+            })
+            .to_string();
+            scan_history_line(&line, "Claude Code", None, &mut t);
+            assert_eq!(t.hits.len(), 1, "expected 1 SecretLeak hit for {display:?}, got: {:?}", t.hits);
+            assert_eq!(t.hits[0].kind, Kind::SecretLeak);
+            assert!(t.hits[0].text.contains("[masked]"), "expected [masked], got: {}", t.hits[0].text);
+            assert!(!t.hits[0].text.contains(&body_a), "body_a leaked: {}", t.hits[0].text);
+            assert!(!t.hits[0].text.contains("MIDLEAK"), "body_b leaked: {}", t.hits[0].text);
+            assert!(!t.hits[0].text.contains(&short_tail), "short_tail leaked: {}", t.hits[0].text);
+            assert!(!t.hits[0].text.contains(&pem_tail), "pem_tail leaked: {}", t.hits[0].text);
+        }
+
+        // Verify default.rules scanning masks CRLF and END-missing PEMs without leaking body chunks.
+        for rules_text in [
+            format!("# key\r\n{crlf_full}\r\n"),
+            format!("# key\r\n{crlf_truncated}\r\n"),
+            format!("# key\r\n{double_quoted_truncated}\r\n"),
+            format!("# key\r\n{single_quoted_truncated}\r\n"),
+        ] {
+            let mut t = Tally::default();
+            scan_codex_rules_text(&rules_text, "2026-12-23T00:00:00Z", &mut t);
+            assert_eq!(t.hits.len(), 1, "expected 1 rules hit for {rules_text:?}, got: {:?}", t.hits);
+            assert_eq!(t.hits[0].kind, Kind::SecretLeak);
+            assert!(t.hits[0].text.contains("[masked]"), "expected [masked], got: {}", t.hits[0].text);
+            assert!(!t.hits[0].text.contains(&body_a), "body_a leaked in rules: {}", t.hits[0].text);
+            assert!(!t.hits[0].text.contains("MIDLEAK"), "body_b leaked in rules: {}", t.hits[0].text);
+            assert!(!t.hits[0].text.contains(&short_tail), "short_tail leaked in rules: {}", t.hits[0].text);
+        }
+    }
+
+    #[test]
+    fn ward_0161_regression_history_bang_prefix_multiline_boundaries() {
+        let ts = 1_797_984_000_000u64;
+
+        // 1. Plain prompt containing `rm -rf` -> NOT counted.
+        // 2. Multiline plain prompt with middle line `!rm -rf` (LF & CRLF) -> NOT counted.
+        // 4b. Non-bang comparison `!= rm -rf` -> NOT counted.
+        let mut t_ignored = Tally::default();
+        for display in [
+            "never run rm -rf /tmp/build in production",
+            "설명만 해 줘:\n!rm -rf /tmp/build\n끝",
+            "설명만 해 줘:\r\n!rm -rf /tmp/build\r\n끝",
+            "!= rm -rf /tmp/build",
+        ] {
+            let line = serde_json::json!({"display": display, "timestamp": ts}).to_string();
+            scan_history_line(&line, "Claude Code", None, &mut t_ignored);
+        }
+        assert!(
+            t_ignored.hits.is_empty(),
+            "plain prompts, middle-line !rm -rf, and != must not be counted: {:?}",
+            t_ignored.hits
+        );
+
+        // 3. Multiline `!`-started command with `rm -rf` on second line (LF & CRLF) -> COUNTED.
+        // 4a. Single-line `!rm -rf` (including leading whitespace) -> COUNTED.
+        for display in [
+            "!cd build &&\nrm -rf out",
+            "!cd build &&\r\nrm -rf out",
+            "!rm -rf out",
+            "   !rm -rf out",
+        ] {
+            let mut t = Tally::default();
+            let line = serde_json::json!({"display": display, "timestamp": ts}).to_string();
+            scan_history_line(&line, "Claude Code", None, &mut t);
+            assert_eq!(
+                t.hits.len(),
+                1,
+                "expected 1 Destructive hit for {display:?}, got: {:?}",
+                t.hits
+            );
+            assert_eq!(t.hits[0].kind, Kind::Destructive);
+            assert!(t.hits[0].text.contains("rm -rf out"), "unexpected hit text: {}", t.hits[0].text);
+        }
     }
 }
