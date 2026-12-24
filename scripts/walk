@@ -9,6 +9,7 @@ broken, or gated by login / human verification. Never executes payment.
 import datetime as dt
 import html as html_lib
 import json
+import math
 import os
 import pathlib
 import re
@@ -29,6 +30,7 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS = 2000
 DEFAULT_MAX_AUDIT_FIRST_OUTPUT_MS = 100
 DEFAULT_MAX_SCANNING_LINES = 10
+DEFAULT_SHOT_TIMEOUT = 30.0
 ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_SHOT_DIR = REPO_ROOT / ".walk-shots"
@@ -154,6 +156,25 @@ def find_browser() -> str | None:
     return None
 
 
+def _screenshot_timeout() -> float:
+    raw = os.environ.get("WARD_WALK_SHOT_TIMEOUT", "").strip()
+    if raw:
+        try:
+            val = float(raw)
+            if math.isfinite(val) and val > 0:
+                return val
+        except ValueError:
+            pass
+    return DEFAULT_SHOT_TIMEOUT
+
+
+def _has_valid_png(path: pathlib.Path) -> bool:
+    if not path.is_file():
+        return False
+    data = path.read_bytes()
+    return bool(data) and data.startswith(PNG_MAGIC)
+
+
 def capture_screenshot(step: str, url: str) -> pathlib.Path:
     browser = find_browser()
     if not browser:
@@ -162,32 +183,49 @@ def capture_screenshot(step: str, url: str) -> pathlib.Path:
     shot_dir.mkdir(parents=True, exist_ok=True)
     ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     shot_path = shot_dir / f"{step}-{ts}.png"
-    with tempfile.TemporaryDirectory(prefix="ward-walk-chrome-") as profile_dir:
-        cmd = [
-            browser,
-            "--headless=new",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--no-first-run",
-            "--no-default-browser-check",
-            f"--user-data-dir={profile_dir}",
-            "--window-size=1280,900",
-            "--virtual-time-budget=5000",
-            f"--screenshot={shot_path}",
-            url,
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-    if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout).strip()[:160]
-        raise RuntimeError(f"browser exited {proc.returncode}: {err}")
-    if not shot_path.is_file():
-        raise RuntimeError(f"screenshot file not created: {shot_path}")
-    data = shot_path.read_bytes()
-    if not data:
-        raise RuntimeError(f"screenshot file is empty: {shot_path}")
-    if not data.startswith(PNG_MAGIC):
-        raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}")
-    return shot_path
+    timeout = _screenshot_timeout()
+    last_timeout: subprocess.TimeoutExpired | None = None
+    for use_virtual_time in (True, False):
+        with tempfile.TemporaryDirectory(prefix="ward-walk-chrome-") as profile_dir:
+            cmd = [
+                browser,
+                "--headless=new",
+                "--disable-gpu",
+                "--hide-scrollbars",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-background-networking",
+                "--disable-extensions",
+                "--disable-sync",
+                "--use-mock-keychain",
+                "--password-store=basic",
+                f"--user-data-dir={profile_dir}",
+                "--window-size=1280,900",
+            ]
+            if use_virtual_time:
+                cmd.append("--virtual-time-budget=5000")
+            cmd.extend([f"--screenshot={shot_path}", url])
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                if _has_valid_png(shot_path):
+                    return shot_path
+                shot_path.unlink(missing_ok=True)
+                last_timeout = exc
+                continue
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout).strip()[:160]
+            raise RuntimeError(f"browser exited {proc.returncode}: {err}")
+        if not shot_path.is_file():
+            raise RuntimeError(f"screenshot file not created: {shot_path}")
+        data = shot_path.read_bytes()
+        if not data:
+            raise RuntimeError(f"screenshot file is empty: {shot_path}")
+        if not data.startswith(PNG_MAGIC):
+            raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}")
+        return shot_path
+    assert last_timeout is not None
+    raise last_timeout
 
 
 def capture_landing_screenshot(url: str) -> pathlib.Path:
