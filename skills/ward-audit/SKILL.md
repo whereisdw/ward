@@ -5,11 +5,11 @@ description: Run a read-only local ward audit on Claude Code and OpenAI Codex CL
 
 # ward-audit
 
-Audit local AI coding agent files (`~/.claude/projects/**/*.jsonl`, `~/.claude/history.jsonl`, `~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, and `~/.codex/rules/default.rules`) using the read-only `ward` CLI.
+Audit recorded local AI coding agent session logs (`~/.claude/projects/**/*.jsonl` and `~/.codex/sessions/**/*.jsonl`) using the read-only `ward` CLI.
 
 ## Privacy & Read-Only Guarantees
 
-- **Read-only local scan**: `ward audit` only reads those local session logs, history files, and Codex approval rules when present. It performs zero writes, zero network calls, and zero telemetry during a scan.
+- **Read-only local scan**: `ward audit` only reads local session logs. It performs zero writes, zero network calls, and zero telemetry during a scan.
 - **Conversation visibility**: When you invoke `ward` through an AI assistant tool call, the scan stays local, but the printed summary enters that assistant conversation. For strictly offline output, run `ward audit` directly in your terminal.
 - **Masked secrets**: Any live-looking API key or private key matched in tool input or output is printed as `[masked]` — never echo raw secret values.
 - **Local checkpoint exception**: Passing `--since-last` writes a small local checkpoint at `~/.local/state/ward/last-audit.json` (timestamp, counts, and recent check dates — no file paths or secrets).

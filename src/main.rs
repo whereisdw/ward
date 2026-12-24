@@ -81,7 +81,7 @@ macro_rules! regex {
 
 regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
 regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})");
-regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\n)+[A-Za-z0-9+/=]{40,}(?:(?:\s|\\n)+[A-Za-z0-9+/=]{16,})*(?:(?:\r?\n|\\n)[ \t]*[A-Za-z0-9+/=]{1,64}[ \t]*(?:(?m:$)|\\n))?))");
+regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{40,}(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{16,})*(?:(?:\r?\n|\\r?\\n)[ \t]*[A-Za-z0-9+/=]{1,64}[ \t]*(?:\r?(?m:$)|\\r?\\n|['\x22]))?))");
 regex!(destructive, r"(?i)(\brm\s+-[a-z]*r[a-z]*f|\brm\s+-[a-z]*f[a-z]*r|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
 // Public halves and plain config under ~/.ssh are not secrets.
@@ -6682,6 +6682,20 @@ prefix_rule(\n\
         assert!(!norm.contains("TAILSECRET"));
         assert!(!norm.contains(short_tail), "short trailing base64 line leaked: {norm}");
         assert!(norm.contains("&& echo done"), "trailing command must not be swallowed: {norm}");
+
+        // CRLF line endings and trailing single/double quotes after a short (<16 char) final line.
+        for sample in [
+            format!("{truncated_pem}\r\n{short_tail}\r\n&& echo done"),
+            format!("key=\"{truncated_pem}\n{short_tail}\" && echo done"),
+            format!("key='{truncated_pem}\r\n{short_tail}' && echo done"),
+            format!("{pem_head}\\r\\n{body_a}\\r\\n{body_b}\\r\\n{short_tail}\\r\\n&& echo done"),
+        ] {
+            let norm_edge = tidy_normalize(&sample);
+            assert!(norm_edge.contains("[masked]"), "expected [masked] for {sample:?}, got: {norm_edge}");
+            assert!(!norm_edge.contains("TAILSECRET"), "PEM tail leaked: {norm_edge}");
+            assert!(!norm_edge.contains(short_tail), "short trailing base64 line leaked: {norm_edge}");
+            assert!(norm_edge.contains("&& echo done"), "trailing command must not be swallowed: {norm_edge}");
+        }
 
         let with_next_cmd = format!("{truncated_pem}\necho done");
         let norm_next = tidy_normalize(&with_next_cmd);

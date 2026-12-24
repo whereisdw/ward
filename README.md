@@ -101,8 +101,8 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ## What it reads
 
-- `~/.claude/projects/**/*.jsonl` and `~/.claude/history.jsonl` (Claude Code, when present)
-- `~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, and `~/.codex/rules/default.rules` (Codex, when present)
+- `~/.claude/projects/**/*.jsonl` (Claude Code)
+- `~/.codex/sessions/**/*.jsonl` (Codex)
 
 Not counted, because it is not an action: text inside here-docs (`cat > f <<EOF`), messages and prompts the agent wrote,
 public keys (`*.pub`, `~/.ssh/config`), key-shaped strings inside base64 or URL slugs, and AWS key ids in presigned URLs.
@@ -119,7 +119,7 @@ No. `ward audit` itself is read-only during a scan with zero network calls and z
 
 ### Which AI coding agents and log files does ward audit?
 
-`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`, `~/.claude/history.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`, `~/.codex/history.jsonl`, `~/.codex/rules/default.rules`) files on your machine when present. Nothing else is read.
+`ward` scans local Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session logs on your machine. Nothing else is read.
 
 ### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
 
