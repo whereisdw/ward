@@ -333,6 +333,100 @@ class PackPypiTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertEqual(mod.rewrite_readme_links(src, repo, ver), expected)
 
+    @staticmethod
+    def _load_pack_module():
+        import importlib.machinery
+        import importlib.util
+
+        loader = importlib.machinery.SourceFileLoader("pack_pypi_mod", str(PACK_SCRIPT))
+        spec = importlib.util.spec_from_loader("pack_pypi_mod", loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+
+    @staticmethod
+    def _make_macho_arm64_bytes(payload: bytes) -> bytes:
+        import struct
+
+        return b"\xcf\xfa\xed\xfe" + struct.pack("<I", 0x0100000C) + b"\x00" * 24 + payload
+
+    def test_non_mac_host_passes_macho_arm64_and_rejects_wrong_format_or_version(self) -> None:
+        import contextlib
+        import struct
+        from unittest import mock
+
+        mod = self._load_pack_module()
+
+        with (
+            mock.patch.object(mod.platform, "system", return_value="Linux"),
+            mock.patch.object(mod.platform, "machine", return_value="x86_64"),
+            mock.patch.object(
+                mod.subprocess,
+                "run",
+                side_effect=AssertionError("must not execute macOS binary on non-macOS host"),
+            ),
+        ):
+            with tempfile.TemporaryDirectory(prefix="ward-pack-nonmac-") as td:
+                tmp = pathlib.Path(td)
+
+                # 1. Valid Mach-O 64-bit arm64 binary with matching Cargo.toml version -> passes
+                good_bin = tmp / "ward-good"
+                good_bytes = self._make_macho_arm64_bytes(f"ward {self.version}\x00".encode("ascii"))
+                good_bin.write_bytes(good_bytes)
+                good_out = tmp / "out-good"
+                stderr_buf = io.StringIO()
+                with contextlib.redirect_stderr(stderr_buf):
+                    wheel_path = mod.build_wheel(good_bin, good_out, ROOT)
+                self.assertTrue(wheel_path.is_file())
+                self.assertIn("mach-o", stderr_buf.getvalue().lower())
+                with zipfile.ZipFile(wheel_path, "r") as zf:
+                    self.assertEqual(
+                        zf.read(f"{self.dist_name}-{self.version}.data/scripts/ward"),
+                        good_bytes,
+                    )
+
+                # 2. Non-Mach-O or non-arm64 binary -> fails even with matching version bytes
+                wrong_format_cases = [
+                    ("elf binary", b"\x7fELF\x02\x01\x01\x00" + f"ward {self.version}\x00".encode("ascii")),
+                    (
+                        "mach-o x86_64",
+                        b"\xcf\xfa\xed\xfe" + struct.pack("<I", 0x01000007) + f"ward {self.version}\x00".encode("ascii"),
+                    ),
+                    ("shell script", f"#!/bin/sh\necho ward {self.version}\n".encode("ascii")),
+                ]
+                for idx, (label, data) in enumerate(wrong_format_cases):
+                    with self.subTest(wrong_format=label):
+                        bad_bin = tmp / f"ward-badfmt-{idx}"
+                        bad_bin.write_bytes(data)
+                        bad_out = tmp / f"out-badfmt-{idx}"
+                        with self.assertRaisesRegex(RuntimeError, r"(?i)mach-o.*arm64"):
+                            mod.build_wheel(bad_bin, bad_out, ROOT)
+                        self.assertFalse((bad_out / self.expected_wheel_name).exists())
+
+                # 3. Valid Mach-O 64-bit arm64 header with wrong or boundary-polluted version -> fails
+                wrong_version_cases = [
+                    ("different version", b"ward 0.0.1\x00"),
+                    ("leading digit", f"ward 1{self.version}\x00".encode("ascii")),
+                    ("trailing digit", f"ward {self.version}0\x00".encode("ascii")),
+                    ("trailing dot", f"ward {self.version}.1\x00".encode("ascii")),
+                    ("leading dot", f"ward .{self.version}\x00".encode("ascii")),
+                ]
+                for idx, (label, payload) in enumerate(wrong_version_cases):
+                    with self.subTest(wrong_version=label):
+                        bad_bin = tmp / f"ward-badver-{idx}"
+                        bad_bin.write_bytes(self._make_macho_arm64_bytes(payload))
+                        bad_out = tmp / f"out-badver-{idx}"
+                        with self.assertRaisesRegex(RuntimeError, r"(?i)version mismatch"):
+                            mod.build_wheel(bad_bin, bad_out, ROOT)
+                        self.assertFalse((bad_out / self.expected_wheel_name).exists())
+
+        # 4. pypi.yml must not use any macOS runner
+        workflow_text = WORKFLOW_YML.read_text(encoding="utf-8")
+        self.assertNotRegex(workflow_text, r"runs-on:\s*macos")
+        build_part = workflow_text.split("  publish:", 1)[0]
+        self.assertRegex(build_part, r"runs-on:\s*ubuntu-latest")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -17,8 +17,10 @@ import hashlib
 import io
 import os
 import pathlib
+import platform
 import re
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -33,6 +35,12 @@ TARBALL_NAME = "ward-darwin-arm64.tar.gz"
 SHA256_NAME = f"{TARBALL_NAME}.sha256"
 UA = "ward-pack-pypi/1.0"
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+MACHO_64_MAGIC = b"\xcf\xfa\xed\xfe"  # MH_MAGIC_64 (0xfeedfacf little-endian)
+MACHO_CPU_TYPE_ARM64 = 0x0100000C  # CPU_TYPE_ARM64
+
+
+def is_macos_arm64_host() -> bool:
+    return platform.system() == "Darwin" and platform.machine().lower() in ("arm64", "aarch64")
 
 
 def normalize_dist_name(name: str) -> str:
@@ -51,24 +59,55 @@ def load_cargo_package(cargo_toml: pathlib.Path) -> dict[str, object]:
     return pkg
 
 
+def verify_macho_arm64_binary(binary_path: pathlib.Path, expected_version: str) -> None:
+    data = binary_path.read_bytes()
+    if len(data) < 8:
+        raise RuntimeError(f"not a Mach-O 64-bit arm64 binary (too small: {len(data)} bytes): {binary_path}")
+    magic = data[:4]
+    (cputype,) = struct.unpack("<I", data[4:8])
+    if magic != MACHO_64_MAGIC or cputype != MACHO_CPU_TYPE_ARM64:
+        raise RuntimeError(
+            f"not a Mach-O 64-bit arm64 binary: {binary_path} "
+            f"(magic={magic.hex()}, cputype=0x{cputype:08x})"
+        )
+    ver_bytes = expected_version.encode("ascii")
+    pattern = rb"(?<![0-9.])" + re.escape(ver_bytes) + rb"(?![0-9.])"
+    if not re.search(pattern, data):
+        raise RuntimeError(
+            f"version mismatch: Cargo.toml version {expected_version!r} not found in Mach-O binary {binary_path}"
+        )
+
+
 def verify_binary_version(binary_path: pathlib.Path, expected_version: str) -> None:
     resolved = binary_path.resolve()
     if not resolved.is_file():
         raise RuntimeError(f"binary not found: {binary_path}")
-    proc = subprocess.run(
-        [str(resolved), "--version"],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    output = (proc.stdout + "\n" + proc.stderr).strip()
-    if proc.returncode != 0:
-        raise RuntimeError(f"binary --version failed (rc={proc.returncode}): {output[:160]}")
-    pattern = rf"(?<![0-9A-Za-z._-]){re.escape(expected_version)}(?![0-9A-Za-z._-])"
-    if not re.search(pattern, output):
-        raise RuntimeError(
-            f"version mismatch: binary reported {output!r}, expected Cargo.toml version {expected_version!r}"
+    if is_macos_arm64_host():
+        proc = subprocess.run(
+            [str(resolved), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=15,
         )
+        output = (proc.stdout + "\n" + proc.stderr).strip()
+        if proc.returncode != 0:
+            raise RuntimeError(f"binary --version failed (rc={proc.returncode}): {output[:160]}")
+        pattern = rf"(?<![0-9A-Za-z._-]){re.escape(expected_version)}(?![0-9A-Za-z._-])"
+        if not re.search(pattern, output):
+            raise RuntimeError(
+                f"version mismatch: binary reported {output!r}, expected Cargo.toml version {expected_version!r}"
+            )
+        print(
+            f"pack-pypi: verified {resolved.name} via --version ({expected_version})",
+            file=sys.stderr,
+        )
+        return
+
+    verify_macho_arm64_binary(resolved, expected_version)
+    print(
+        f"pack-pypi: verified {resolved.name} via static Mach-O arm64 header + version bytes ({expected_version})",
+        file=sys.stderr,
+    )
 
 
 def _fetch_bytes(url: str) -> bytes:
