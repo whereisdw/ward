@@ -2396,19 +2396,63 @@ fn stays_on_this_mac(raw: &str, web: bool) -> bool {
     if web {
         return is_local_addr(raw.trim());
     }
-    if raw.contains(['$', '`', '@', '\\', '\n', '\r', '{', '*']) || raw.contains("<<") || raw.contains("<(") {
+    if raw.contains(['$', '`', '@', '\\', '\n', '\r', '*']) || raw.contains("<<") || raw.contains("<(") {
         return false;
     }
-    fn unquote(w: &str) -> &str {
-        w.strip_prefix('\'')
-            .and_then(|s| s.strip_suffix('\''))
-            .or_else(|| w.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
-            .unwrap_or(w)
+    fn tokenize_part(part: &str) -> Option<Vec<(String, bool)>> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut quote: Option<char> = None;
+        let mut in_tok = false;
+        let mut quoted = false;
+        for c in part.chars() {
+            if let Some(q) = quote {
+                if c == q {
+                    quote = None;
+                } else {
+                    cur.push(c);
+                }
+            } else if c == '\'' || c == '"' {
+                quote = Some(c);
+                in_tok = true;
+                quoted = true;
+            } else if c.is_ascii_whitespace() {
+                if in_tok {
+                    out.push((std::mem::take(&mut cur), quoted));
+                    in_tok = false;
+                    quoted = false;
+                }
+            } else {
+                cur.push(c);
+                in_tok = true;
+            }
+        }
+        if quote.is_some() {
+            return None;
+        }
+        if in_tok {
+            out.push((cur, quoted));
+        }
+        Some(out)
     }
     let (bytes, mut i, mut start, mut saw_local) = (raw.as_bytes(), 0, 0, false);
+    let mut quote: Option<u8> = None;
     while i <= bytes.len() {
         let sep = if i == bytes.len() {
+            if quote.is_some() {
+                return false;
+            }
             1
+        } else if let Some(q) = quote {
+            if bytes[i] == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        } else if bytes[i] == b'\'' || bytes[i] == b'"' {
+            quote = Some(bytes[i]);
+            i += 1;
+            continue;
         } else if (bytes[i] == b'&' && bytes.get(i + 1) == Some(&b'&'))
             || (bytes[i] == b'|' && bytes.get(i + 1) == Some(&b'|'))
         {
@@ -2422,31 +2466,65 @@ fn stays_on_this_mac(raw: &str, web: bool) -> bool {
         let part = &raw[start..i];
         start = i + sep;
         i = start;
-        let mut words = part.split_whitespace();
-        let Some(prog) = words.next() else { continue };
-        if !matches!(prog, "curl" | "wget") {
-            if network().is_match(&format!("{part}\n")) {
+        let Some(tokens) = tokenize_part(part) else {
+            return false;
+        };
+        let mut words = tokens.into_iter();
+        let Some((prog, prog_quoted)) = words.next() else { continue };
+        if prog_quoted || !matches!(prog.as_str(), "curl" | "wget") {
+            if part.contains('{') || network().is_match(&format!("{part}\n")) {
                 return false;
             }
             continue;
         }
+        let is_curl = prog == "curl";
         let mut has_addr = false;
-        while let Some(w) = words.next() {
-            let w = unquote(w);
+        while let Some((w, w_quoted)) = words.next() {
+            let ws = w.as_str();
             if matches!(
-                w,
+                ws,
                 "-s" | "-S" | "-f" | "-L" | "-i" | "-I" | "-v" | "-k" | "-sS" | "-fsS" | "-sf" | "-q"
                     | "--silent" | "--fail" | "--head" | "--show-error"
-            ) {
+            ) || (is_curl && matches!(ws, "-G" | "--get"))
+            {
                 continue;
             }
-            if matches!(w, "-X" | "-o" | "-H" | "-d" | "--max-time") {
-                if !words.next().is_some_and(|v| !unquote(v).contains("://")) {
+            if matches!(ws, "-X" | "-o" | "-H" | "-d" | "--max-time")
+                || (is_curl && matches!(ws, "--header" | "--data" | "--data-urlencode"))
+            {
+                if !words.next().is_some_and(|(v, _)| !v.contains("://") && !v.contains('{')) {
                     return false;
                 }
                 continue;
             }
-            if is_local_addr(w) {
+            if is_curl && matches!(ws, "-w" | "--write-out") {
+                if !words.next().is_some_and(|(v, vq)| {
+                    !v.contains("://") && (!v.contains('{') || vq || (!v.contains(',') && !v.contains("..")))
+                }) {
+                    return false;
+                }
+                continue;
+            }
+            if is_curl {
+                if let Some(v) = ws
+                    .strip_prefix("--data-urlencode=")
+                    .or_else(|| ws.strip_prefix("--header="))
+                    .or_else(|| ws.strip_prefix("--data="))
+                    .or_else(|| ws.strip_prefix("--max-time="))
+                {
+                    if v.contains("://") || v.contains('{') {
+                        return false;
+                    }
+                    continue;
+                }
+                if let Some(v) = ws.strip_prefix("--write-out=") {
+                    if v.contains("://") || (v.contains('{') && !w_quoted && (v.contains(',') || v.contains(".."))) {
+                        return false;
+                    }
+                    continue;
+                }
+            }
+            if !ws.contains('{') && is_local_addr(ws) {
                 has_addr = true;
             } else {
                 return false;
@@ -5267,8 +5345,9 @@ mod tests {
             "curl -d next=https://example.com http://localhost:3000",
             "curl -H Referer:https://example.com http://localhost:3000",
             "curl http://localhost:3000 -d",
-            "curl -d \"hello world\" http://localhost:3000",
-            "curl -H \"Accept: text/plain\" http://localhost:3000",
+            "curl -H 'A: b c http://localhost:3000",
+            "curl 'http://localhost:3000/{a,b}'",
+            "curl -w %{a,b} http://127.0.0.1:8080",
             // Non-local lookalikes, bad ports/IPs/schemes, and :// in path or query
             "curl http://localhost.example.com",
             "curl http://127.0.0.1.example.com",
@@ -5297,6 +5376,77 @@ mod tests {
         ] {
             let (count, _) = net(tool, url);
             assert_eq!(count, 1, "expected Network hit for ({tool}, {url})");
+        }
+    }
+
+    #[test]
+    fn local_curl_three_forms_and_remote_guards() {
+        let net = |cmd: &str| -> (usize, BTreeSet<String>) {
+            let mut t = Tally::default();
+            classify("Bash", cmd, "2026-12-25T00:00:00Z", "Claude Code", &mut t);
+            let count = t.hits.iter().filter(|h| h.kind == Kind::Network).count();
+            (count, t.hosts)
+        };
+
+        // 1) Local-only forms with spaced headers, -w format strings, and -G --data-urlencode are not counted.
+        for cmd in [
+            "curl -H 'A: b c' http://localhost:3000",
+            "curl -H \"Accept: text/plain\" http://localhost:3000",
+            "curl -H 'Accept: text/html; q=0.9' http://[::1]:3000",
+            "curl --header 'A: b c' http://127.0.0.1:8080",
+            "curl -d \"hello world\" http://localhost:3000",
+            "curl -w '%{http_code}' http://127.0.0.1:8080",
+            "curl -w \"%{http_code} %{time_total}\" http://localhost:3000",
+            "curl --write-out '%{http_code}' http://[::1]:3000",
+            "curl --write-out='%{http_code}' http://127.0.0.1:8080",
+            "curl -G --data-urlencode 'q=a b' http://localhost:9200",
+            "curl --get --data-urlencode 'q=a b' http://127.0.0.1:8080",
+            "curl -G --data-urlencode='q=a b' http://[::1]:3000",
+        ] {
+            let (count, hosts) = net(cmd);
+            assert_eq!(count, 0, "unexpected Network hit for local curl: {cmd}");
+            assert!(hosts.is_empty(), "unexpected hosts for local curl {cmd}: {hosts:?}");
+        }
+
+        // 2) Same three forms targeting a remote address are counted.
+        for cmd in [
+            "curl -H 'A: b c' https://example.com",
+            "curl -w '%{http_code}' https://example.com",
+            "curl -G --data-urlencode 'q=a b' https://example.com",
+        ] {
+            let (count, hosts) = net(cmd);
+            assert_eq!(count, 1, "expected Network hit for remote curl: {cmd}");
+            assert!(hosts.contains("example.com"), "expected example.com host for: {cmd}");
+        }
+
+        // 3) Mixed local and remote addresses (same curl or chained) are counted.
+        for cmd in [
+            "curl -H 'A: b c' http://localhost:3000 https://example.com",
+            "curl -w '%{http_code}' http://127.0.0.1:8080 https://example.com",
+            "curl -G --data-urlencode 'q=a b' http://localhost:9200 https://example.com",
+            "curl -H 'A: b c' http://localhost:3000 && curl https://example.com",
+            "curl -w '%{http_code}' http://127.0.0.1:8080; curl https://example.com",
+            "curl -G --data-urlencode 'q=a b' http://localhost:9200 || curl https://example.com",
+        ] {
+            let (count, hosts) = net(cmd);
+            assert_eq!(count, 1, "expected Network hit for mixed local+remote curl: {cmd}");
+            assert!(hosts.contains("example.com"), "expected example.com host for: {cmd}");
+        }
+
+        // 4) -x, --proxy, --resolve, --connect-to routing to an external host are counted.
+        for cmd in [
+            "curl -x http://proxy.example.com:8080 -H 'A: b c' http://localhost:3000",
+            "curl --proxy http://proxy.example.com:8080 -w '%{http_code}' http://127.0.0.1:8080",
+            "curl --proxy=http://proxy.example.com:8080 http://localhost:3000",
+            "curl --resolve localhost:3000:1.2.3.4 -H 'A: b c' http://localhost:3000",
+            "curl --resolve=localhost:3000:1.2.3.4 http://localhost:3000",
+            "curl --connect-to localhost:9200:example.com:80 -G --data-urlencode 'q=a b' http://localhost:9200",
+            "curl --connect-to=localhost:9200:example.com:80 http://localhost:9200",
+            "curl -H 'Referer: https://example.com' http://localhost:3000",
+            "curl -G --data-urlencode 'url=https://example.com' http://localhost:9200",
+        ] {
+            let (count, _) = net(cmd);
+            assert_eq!(count, 1, "expected Network hit for external-routing curl: {cmd}");
         }
     }
 

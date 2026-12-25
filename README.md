@@ -42,6 +42,8 @@ Read-only. Nothing left this Mac.
 brew install whereisdw/ward/ward
 ```
 
+Or with mise (mise 2026.12.18 or newer, Apple Silicon macOS): `mise use -g aqua:whereisdw/ward`
+
 Or without Homebrew (installs to `~/.local/bin/ward`, no sudo, checksum verified):
 
 ```sh
