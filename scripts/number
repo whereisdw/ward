@@ -2,13 +2,14 @@
 """users = downloads of the ward binary (GitHub release assets, outside source).
 Prints {"asof", "values": {"users": {"cur": last 7 days, "prev": the 7 days before}}}.
 GitHub only gives running totals, so each run appends a snapshot to
-~/.local/state/ward/downloads.tsv and windows are differences between snapshots.
-Our own checks (scripts/try-install logs them in self.tsv) are subtracted.
+~/.local/state/ward/downloads.tsv and downloads-by-tag.tsv; windows are differences
+between snapshots, minus our own checks (self.tsv) and old-release bot crawls.
 Exits non-zero when it cannot measure."""
 import datetime as dt, json, pathlib, subprocess, sys, urllib.request
 
 REPO = "whereisdw/ward"
 STATE = pathlib.Path.home() / ".local/state/ward/downloads.tsv"
+BY_TAG = STATE.with_name("downloads-by-tag.tsv")
 SELF = STATE.with_name("self.tsv")
 
 
@@ -24,20 +25,68 @@ def releases():
         return json.loads(out.stdout)
 
 
-now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
-rels = releases()
-if not rels:
-    sys.exit("unmeasurable: no release yet")
-total = sum(a["download_count"] for r in rels for a in r["assets"] if a["name"].endswith(".tar.gz"))
-first = min(dt.datetime.fromisoformat(r["published_at"].replace("Z", "+00:00")) for r in rels if r.get("published_at"))
-
-STATE.parent.mkdir(parents=True, exist_ok=True)
-with STATE.open("a") as f:
-    f.write(f"{now.isoformat()}\t{total}\n")
-snaps = [(dt.datetime.fromisoformat(t), int(n)) for t, n in (l.split("\t") for l in STATE.read_text().split("\n") if l)]
+def parse_ts(s):
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
-def at(when):
+def summarize_releases(rels):
+    """Return (total, first_published, latest_stable_tag, counts_by_tag)."""
+    by_tag = {
+        r["tag_name"]: sum(a["download_count"] for a in r.get("assets", []) if a["name"].endswith(".tar.gz"))
+        for r in rels if r.get("tag_name")
+    }
+    total = sum(a["download_count"] for r in rels for a in r.get("assets", []) if a["name"].endswith(".tar.gz"))
+    first = min(parse_ts(r["published_at"]) for r in rels if r.get("published_at"))
+    stable = [r for r in rels if not r.get("draft") and not r.get("prerelease") and r.get("published_at") and r.get("tag_name")]
+    latest = max(stable, key=lambda r: parse_ts(r["published_at"]))["tag_name"] if stable else ""
+    return total, first, latest, by_tag
+
+
+def format_tag_snapshot(now, latest, by_tag):
+    return f"{now.isoformat()}\t{latest}\t{json.dumps(by_tag, sort_keys=True)}\n"
+
+
+def parse_tag_snapshots(text):
+    """Parse downloads-by-tag.tsv into sorted (ts, latest, counts) tuples, skipping malformed lines."""
+    snaps = []
+    for line in text.splitlines():
+        if not line:
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        try:
+            ts = parse_ts(parts[0])
+            if ts.tzinfo is None:
+                continue
+            counts = json.loads(parts[2])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(counts, dict) or not all(
+            isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
+            for k, v in counts.items()
+        ):
+            continue
+        snaps.append((ts, parts[1], counts))
+    snaps.sort(key=lambda s: s[0])
+    return snaps
+
+
+def old_release_crawl(tag_snaps, start, end):
+    """Sum download increases of pre-existing non-latest tags whose later snapshot falls in (start, end]."""
+    ordered = sorted(tag_snaps, key=lambda s: s[0])
+    crawl = 0
+    for (_, prev_latest, prev_counts), (ts, cur_latest, cur_counts) in zip(ordered, ordered[1:]):
+        if not (start < ts <= end):
+            continue
+        for tag, count in cur_counts.items():
+            if tag == prev_latest or tag == cur_latest or tag not in prev_counts:
+                continue
+            crawl += max(0, count - prev_counts[tag])
+    return crawl
+
+
+def at(when, first, snaps):
     """Total downloads at `when`: latest snapshot not after it, or None if we have no history that old."""
     if when < first:
         return 0
@@ -45,18 +94,49 @@ def at(when):
     return max(older) if older else None
 
 
-w1, w2 = at(now - dt.timedelta(days=7)), at(now - dt.timedelta(days=14))
-if w1 is None:
-    sys.exit("unmeasurable: no snapshot 7 days back")
-if w2 is None:
-    sys.exit("unmeasurable: no snapshot 14 days back")
-mine = [dt.datetime.fromisoformat(l.split("\t")[0]) for l in (SELF.read_text().split("\n") if SELF.exists() else []) if l]
+def compute_users(now, total, first, snaps, self_times, tag_snaps):
+    """Compute (cur, prev, crawl_cur, crawl_prev) for the two 7-day windows ending at `now`."""
+    d7, d14 = now - dt.timedelta(days=7), now - dt.timedelta(days=14)
+    w1, w2 = at(d7, first, snaps), at(d14, first, snaps)
+    if w1 is None:
+        raise ValueError("unmeasurable: no snapshot 7 days back")
+    if w2 is None:
+        raise ValueError("unmeasurable: no snapshot 14 days back")
+    own_cur = sum(1 for t in self_times if d7 < t <= now)
+    own_prev = sum(1 for t in self_times if d14 < t <= d7)
+    crawl_cur = old_release_crawl(tag_snaps, d7, now)
+    crawl_prev = old_release_crawl(tag_snaps, d14, d7)
+    cur = max(0, total - w1 - own_cur - crawl_cur)
+    prev = max(0, w1 - w2 - own_prev - crawl_prev)
+    return cur, prev, crawl_cur, crawl_prev
 
 
-def own(a, b):
-    return sum(1 for t in mine if a < t <= b)
+def main(state_path=STATE, self_path=SELF, by_tag_path=BY_TAG, fetch_releases=releases, now=None):
+    if now is None:
+        now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    rels = fetch_releases()
+    if not rels:
+        sys.exit("unmeasurable: no release yet")
+    total, first, latest, by_tag = summarize_releases(rels)
+
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    with state_path.open("a") as f:
+        f.write(f"{now.isoformat()}\t{total}\n")
+    with by_tag_path.open("a") as f:
+        f.write(format_tag_snapshot(now, latest, by_tag))
+
+    snaps = [(parse_ts(t), int(n)) for t, n in (l.split("\t") for l in state_path.read_text().splitlines() if l)]
+    mine = [parse_ts(l.split("\t")[0]) for l in (self_path.read_text().splitlines() if self_path.exists() else []) if l]
+    tag_snaps = parse_tag_snapshots(by_tag_path.read_text()) if by_tag_path.exists() else []
+
+    try:
+        cur, prev, crawl_cur, crawl_prev = compute_users(now, total, first, snaps, mine, tag_snaps)
+    except ValueError as e:
+        sys.exit(str(e))
+
+    print(f"old-release crawl subtracted: cur={crawl_cur} prev={crawl_prev}", file=sys.stderr)
+    print(json.dumps({"asof": now.isoformat(), "values": {"users": {"cur": cur, "prev": prev}}}))
 
 
-cur = max(0, total - w1 - own(now - dt.timedelta(days=7), now))
-prev = max(0, w1 - w2 - own(now - dt.timedelta(days=14), now - dt.timedelta(days=7)))
-print(json.dumps({"asof": now.isoformat(), "values": {"users": {"cur": cur, "prev": prev}}}))
+if __name__ == "__main__":
+    main()
