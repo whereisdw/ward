@@ -17,6 +17,67 @@ export PATH
 
 start_ts=$(date +%s)
 passed=""
+step_timeout="${WARD_GATE_STEP_TIMEOUT:-300}"
+
+extract_last_test() {
+  log_path="$1"
+  PYTHONDONTWRITEBYTECODE=1 python3 - "$log_path" <<'PY'
+import pathlib
+import re
+import sys
+
+text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+lines = [line.strip() for line in text.splitlines() if line.strip()]
+
+for line in reversed(lines):
+    m = re.match(r"^test\s+(.+?)\s+has been running for over\b", line)
+    if m:
+        print(m.group(1))
+        sys.exit(0)
+
+for line in reversed(lines):
+    m = re.match(r"^test\s+(.+?)\s+\.\.\.", line)
+    if m:
+        print(m.group(1))
+        sys.exit(0)
+    m = re.match(r"^(test\S*\s+\([^)]+\))(?:\s+\.\.\.|$)", line)
+    if m:
+        print(m.group(1))
+        sys.exit(0)
+    m = re.match(r"^(test\S+)\s+\.\.\.", line)
+    if m:
+        print(m.group(1))
+        sys.exit(0)
+
+if lines:
+    print(lines[-1])
+else:
+    print("(no test output)")
+PY
+}
+
+fail_step() {
+  name="$1"
+  rc="$2"
+  tmp="$3"
+  if [ -s "$tmp" ]; then
+    cat "$tmp" >&2
+    case "$(tail -c 1 "$tmp" | wc -l)" in
+      *0*) printf '\n' >&2 ;;
+    esac
+  fi
+  elapsed=$(( $(date +%s) - start_ts ))
+  if [ "$rc" -eq 124 ]; then
+    last_test=$(extract_last_test "$tmp")
+    rm -f "$tmp"
+    echo "last test: $last_test"
+    echo "FAIL lane-gate: $name timeout (${step_timeout}s; rc=$rc; passed=[${passed:-none}]; ${elapsed}s)"
+  else
+    rm -f "$tmp"
+    echo "FAIL lane-gate: $name (rc=$rc; passed=[${passed:-none}]; ${elapsed}s)"
+  fi
+  exit "$rc"
+}
 
 run_step() {
   name="$1"
@@ -30,12 +91,87 @@ run_step() {
       passed="$passed, $name"
     fi
   else
-    rc=$?
-    cat "$tmp" >&2
+    fail_step "$name" "$?" "$tmp"
+  fi
+}
+
+run_with_timeout() {
+  timeout_sec="$1"
+  log_path="$2"
+  shift 2
+  PYTHONDONTWRITEBYTECODE=1 python3 - "$timeout_sec" "$log_path" "$@" <<'PY'
+import os
+import signal
+import subprocess
+import sys
+import time
+
+try:
+    timeout_sec = float(sys.argv[1])
+except ValueError:
+    sys.stderr.write(f"invalid WARD_GATE_STEP_TIMEOUT: {sys.argv[1]!r}\n")
+    sys.exit(2)
+if timeout_sec <= 0:
+    sys.stderr.write(f"invalid WARD_GATE_STEP_TIMEOUT: {sys.argv[1]!r}\n")
+    sys.exit(2)
+
+log_path = sys.argv[2]
+cmd = sys.argv[3:]
+
+with open(log_path, "wb") as log_file:
+    proc = subprocess.Popen(
+        cmd,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    try:
+        rc = proc.wait(timeout=timeout_sec)
+    except subprocess.TimeoutExpired:
+        pgid = proc.pid
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                break
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=0.05)
+                except subprocess.TimeoutExpired:
+                    pass
+            else:
+                time.sleep(0.05)
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        sys.exit(124)
+    sys.exit(128 - rc if rc < 0 else rc)
+PY
+}
+
+run_step_timed() {
+  name="$1"
+  shift
+  tmp=$(mktemp "${TMPDIR:-/tmp}/ward-lane-gate.XXXXXX")
+  if run_with_timeout "$step_timeout" "$tmp" "$@"; then
     rm -f "$tmp"
-    elapsed=$(( $(date +%s) - start_ts ))
-    echo "FAIL lane-gate: $name (rc=$rc; passed=[${passed:-none}]; ${elapsed}s)"
-    exit "$rc"
+    if [ -z "$passed" ]; then
+      passed="$name"
+    else
+      passed="$passed, $name"
+    fi
+  else
+    fail_step "$name" "$?" "$tmp"
   fi
 }
 
@@ -58,8 +194,18 @@ PY
 
 run_step "shell-syntax" check_shell_syntax
 run_step "python-syntax" check_python_syntax
-run_step "cargo-test" cargo test -q
-run_step "python-unittest" env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py'
+
+if [ -n "${WARD_GATE_CARGO_CMD:-}" ]; then
+  run_step_timed "cargo-test" sh -c "$WARD_GATE_CARGO_CMD"
+else
+  run_step_timed "cargo-test" cargo test
+fi
+
+if [ -n "${WARD_GATE_UNITTEST_CMD:-}" ]; then
+  run_step_timed "python-unittest" sh -c "$WARD_GATE_UNITTEST_CMD"
+else
+  run_step_timed "python-unittest" env PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 python3 -m unittest discover -v -s scripts -p 'test_*.py'
+fi
 
 elapsed=$(( $(date +%s) - start_ts ))
 echo "PASS lane-gate: $passed (${elapsed}s)"
