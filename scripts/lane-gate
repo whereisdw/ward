@@ -18,6 +18,7 @@ export PATH
 start_ts=$(date +%s)
 passed=""
 step_timeout="${WARD_GATE_STEP_TIMEOUT:-300}"
+fake_cmd=""
 
 extract_last_test() {
   log_path="$1"
@@ -100,6 +101,7 @@ run_with_timeout() {
   log_path="$2"
   shift 2
   PYTHONDONTWRITEBYTECODE=1 python3 - "$timeout_sec" "$log_path" "$@" <<'PY'
+import ctypes
 import os
 import signal
 import subprocess
@@ -118,42 +120,159 @@ if timeout_sec <= 0:
 log_path = sys.argv[2]
 cmd = sys.argv[3:]
 
+_darwin_libproc = None
+if sys.platform == "darwin":
+    try:
+        _darwin_libproc = ctypes.CDLL("libSystem.B.dylib")
+        _darwin_libproc.proc_listchildpids.argtypes = [
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        _darwin_libproc.proc_listchildpids.restype = ctypes.c_int
+    except OSError:
+        _darwin_libproc = None
+
+
+def _children_via_darwin_libproc(ppid: int):
+    if _darwin_libproc is None:
+        return None
+    cap = 64
+    while True:
+        buf = (ctypes.c_int * cap)()
+        count = _darwin_libproc.proc_listchildpids(ppid, buf, ctypes.sizeof(buf))
+        if count < 0:
+            return None
+        if count == 0:
+            return []
+        if count < cap:
+            return [buf[i] for i in range(count) if buf[i] > 0]
+        cap *= 2
+
+
+def _ppid_table_via_ps():
+    try:
+        out = subprocess.check_output(
+            ["ps", "-eo", "pid=,ppid="],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    table = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        try:
+            pid = int(parts[0])
+            ppid = int(parts[1])
+        except ValueError:
+            continue
+        table.setdefault(ppid, []).append(pid)
+    return table
+
+
+def collect_tree(root_pid: int):
+    """Return [root_pid, ...descendants] in BFS order."""
+    ordered = [root_pid]
+    seen = {root_pid}
+    ps_table = None
+    idx = 0
+    while idx < len(ordered):
+        cur = ordered[idx]
+        idx += 1
+        kids = _children_via_darwin_libproc(cur)
+        if kids is None:
+            if ps_table is None:
+                ps_table = _ppid_table_via_ps()
+            kids = ps_table.get(cur, [])
+        for kid in kids:
+            if kid not in seen:
+                seen.add(kid)
+                ordered.append(kid)
+    return ordered
+
+
+def is_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def kill_tree(proc: subprocess.Popen):
+    tracked = list(collect_tree(proc.pid))
+    tracked_set = set(tracked)
+
+    for pid in reversed(tracked):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        for pid in collect_tree(proc.pid):
+            if pid not in tracked_set:
+                tracked.append(pid)
+                tracked_set.add(pid)
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=0.05)
+            except subprocess.TimeoutExpired:
+                pass
+        else:
+            time.sleep(0.05)
+        if proc.poll() is not None and not any(
+            pid != proc.pid and is_alive(pid) for pid in tracked
+        ):
+            break
+
+    for pid in collect_tree(proc.pid):
+        if pid not in tracked_set:
+            tracked.append(pid)
+            tracked_set.add(pid)
+
+    for pid in reversed(tracked):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 with open(log_path, "wb") as log_file:
+    # Keep child in the same process group so external SIGTERM/SIGINT/SIGHUP/SIGKILL
+    # to the gate terminates test processes together.
     proc = subprocess.Popen(
         cmd,
         stdout=log_file,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
     )
+
+    def _forward_signal(signum, _frame):
+        kill_tree(proc)
+        sys.exit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, _forward_signal)
+
     try:
         rc = proc.wait(timeout=timeout_sec)
     except subprocess.TimeoutExpired:
-        pgid = proc.pid
-        try:
-            os.killpg(pgid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        deadline = time.monotonic() + 1.0
-        while time.monotonic() < deadline:
-            try:
-                os.killpg(pgid, 0)
-            except ProcessLookupError:
-                break
-            if proc.poll() is None:
-                try:
-                    proc.wait(timeout=0.05)
-                except subprocess.TimeoutExpired:
-                    pass
-            else:
-                time.sleep(0.05)
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
+        kill_tree(proc)
         sys.exit(124)
     sys.exit(128 - rc if rc < 0 else rc)
 PY
@@ -196,16 +315,22 @@ run_step "shell-syntax" check_shell_syntax
 run_step "python-syntax" check_python_syntax
 
 if [ -n "${WARD_GATE_CARGO_CMD:-}" ]; then
+  fake_cmd="1"
   run_step_timed "cargo-test" sh -c "$WARD_GATE_CARGO_CMD"
 else
   run_step_timed "cargo-test" cargo test
 fi
 
 if [ -n "${WARD_GATE_UNITTEST_CMD:-}" ]; then
+  fake_cmd="1"
   run_step_timed "python-unittest" sh -c "$WARD_GATE_UNITTEST_CMD"
 else
   run_step_timed "python-unittest" env PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 python3 -m unittest discover -v -s scripts -p 'test_*.py'
 fi
 
 elapsed=$(( $(date +%s) - start_ts ))
-echo "PASS lane-gate: $passed (${elapsed}s)"
+if [ -n "$fake_cmd" ]; then
+  echo "PASS lane-gate (fake cmd): $passed (${elapsed}s)"
+else
+  echo "PASS lane-gate: $passed (${elapsed}s)"
+fi
