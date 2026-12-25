@@ -7,6 +7,9 @@ set -eu
 cd "$(dirname "$0")/.."
 v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 [ -z "$(git status --porcelain)" ] || { echo "release: commit first" >&2; exit 1; }
+body=$(git log -1 --format=%b HEAD)
+changes=$(printf '%s\n' "$body" | tr -d '\r' | awk '/^- / { rest = substr($0, 3); if (rest !~ /^[[:space:]]*Internal:/ && rest ~ /[^[:space:]]/) print }')
+[ -n "$changes" ] || { echo "release: HEAD commit body needs at least one '- ' change line for What changed" >&2; exit 1; }
 cargo test --release -q
 cargo build --release -q
 out=dist; rm -rf "$out"; mkdir -p "$out"
@@ -17,7 +20,9 @@ cp install.sh "$out/install.sh"
 "$out/../target/release/ward" --version | grep -q "$v"
 before=$(scripts/ship-fingerprint 2>/dev/null || echo none)
 git push -q origin main
-gh release create "v$v" "$out"/* --title "ward v$v" --notes-file - <<NOTES
+{
+  printf '## What changed\n\n%s\n\n' "$changes"
+  cat <<NOTES
 Install (Apple Silicon macOS):
 
 \`\`\`sh
@@ -45,6 +50,7 @@ Daily check & anonymous share: \`ward audit --since-last\` (new risks since your
 
 Overview & live sample: https://whereisdw.github.io/ward/
 NOTES
+} | gh release create "v$v" "$out"/* --title "ward v$v" --notes-file -
 repo_url="https://github.com/whereisdw/ward"
 formula_sha=$(gh api repos/whereisdw/homebrew-ward/contents/Formula/ward.rb --jq '.sha')
 formula_b64=$(cat <<FORMULA | base64 | tr -d '\n'
