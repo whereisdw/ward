@@ -1,13 +1,61 @@
 #!/bin/sh
-# Customer-side fingerprint: latest public release tag + digest of its downloadable assets.
-# Changes only when what a customer can download changes. Non-zero exit if unmeasurable.
+# Customer-side fingerprint, one line: <latest release tag> <release assets digest> <public pages digest>.
+# The first two change only when what a customer can download changes; the third when the sitemap
+# or a page it lists changes. Non-zero exit and empty stdout if any part is unmeasurable.
 set -eu
 repo=whereisdw/ward
 json=$(curl -fsS --max-time 20 "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null || gh api "repos/$repo/releases/latest" 2>/dev/null) || { echo "unmeasurable: no public release" >&2; exit 1; }
-printf '%s' "$json" | python3 -I -c '
+release=$(printf '%s' "$json" | python3 -I -c '
 import hashlib, json, sys
 r = json.load(sys.stdin)
 assets = sorted((a["name"], a["size"], a["updated_at"]) for a in r.get("assets", []))
 if not r.get("tag_name") or not assets: sys.exit("unmeasurable: release has no assets")
 print(r["tag_name"], hashlib.sha256(json.dumps(assets).encode()).hexdigest()[:16])
-'
+')
+pages=$(python3 -I -c '
+import concurrent.futures, hashlib, json, os, sys, threading, urllib.request
+import xml.etree.ElementTree as ET
+
+BASE = "https://whereisdw.github.io/ward/"
+
+def expire():
+    os.write(2, b"unmeasurable: public pages timed out\n")
+    os._exit(1)
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+opener = urllib.request.build_opener(NoRedirect)
+
+def fetch(url):
+    for attempt in (1, 2):
+        try:
+            with opener.open(url, timeout=10) as r:
+                if r.status != 200:
+                    raise OSError("HTTP %s" % r.status)
+                return r.read()
+        except Exception as e:
+            if attempt == 2:
+                sys.exit("unmeasurable: %s: %s" % (url, e))
+
+# Hard limit for the whole step, retries included.
+timer = threading.Timer(19, expire)
+timer.daemon = True
+timer.start()
+sitemap = fetch(BASE + "sitemap.xml")
+try:
+    locs = [(e.text or "").strip() for e in ET.fromstring(sitemap).iter() if e.tag.split("}")[-1] == "loc"]
+except ET.ParseError as e:
+    sys.exit("unmeasurable: sitemap: %s" % e)
+urls = sorted({u for u in locs if u.startswith(BASE)})
+if not urls:
+    sys.exit("unmeasurable: sitemap lists no pages")
+with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+    bodies = list(pool.map(fetch, urls))
+timer.cancel()
+digests = [(u, hashlib.sha256(b).hexdigest()) for u, b in zip(urls, bodies)]
+seen = [hashlib.sha256(sitemap).hexdigest(), digests]
+print(hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:16])
+')
+printf '%s %s\n' "$release" "$pages"

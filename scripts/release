@@ -1,5 +1,7 @@
 #!/bin/sh
 # The one way to ship: test → build → package → GitHub release (customer side) → fingerprint check.
+# The check compares only the release fields (tag, assets) of scripts/ship-fingerprint: a page-only
+# change or an unmeasurable result never counts as shipped.
 # Usage: scripts/release            (version comes from Cargo.toml)
 set -eu
 cd "$(dirname "$0")/.."
@@ -75,12 +77,23 @@ gh api -X PUT repos/whereisdw/homebrew-ward/contents/Formula/ward.rb \
 formula_live=$(gh api repos/whereisdw/homebrew-ward/contents/Formula/ward.rb --jq '.content' | base64 -d)
 printf '%s\n' "$formula_live" | grep -q "version \"$v\"" || { echo "release: homebrew formula version mismatch" >&2; exit 1; }
 printf '%s\n' "$formula_live" | grep -q "sha256 \"$sha256\"" || { echo "release: homebrew formula sha256 mismatch" >&2; exit 1; }
+# wait:begin (scripts/test_ship_fingerprint.py runs this block)
 # The public API is CDN-cached (~1 min), so wait for the customer-side view to catch up.
+release_fields() { printf '%s\n' "$1" | cut -d' ' -f1,2; }
+shipped=
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-  after=$(scripts/ship-fingerprint 2>/dev/null || echo none)
-  [ "$before" = "$after" ] || break
+  after=$(scripts/ship-fingerprint 2>/dev/null) || after=
+  case $after in
+    ''|none) ;;
+    *)
+      now=$(release_fields "$after")
+      # The tag check covers a "before" that could not be measured.
+      if [ "$now" != "$(release_fields "$before")" ] && [ "${now%% *}" = "v$v" ]; then shipped=1; break; fi ;;
+  esac
   sleep 10
 done
-[ "$before" != "$after" ] || { echo "release: customer fingerprint did not change" >&2; exit 1; }
+case $after in ''|none) echo "release: customer fingerprint unmeasurable" >&2; exit 1 ;; esac
+[ -n "$shipped" ] || { echo "release: customer release did not change to v$v" >&2; exit 1; }
+# wait:end
 scripts/try-install | grep -q "$v" || { echo "release: install.sh did not deliver $v" >&2; exit 1; }
 echo "shipped: $after"
