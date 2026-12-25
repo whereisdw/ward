@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -44,6 +45,7 @@ GUIDE_SLUGS = (
     "linux-intel-mac-cargo-audit",
 )
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+CHROME_PROBE_TIMEOUT = 60
 
 
 def _load_walk_module():
@@ -95,11 +97,6 @@ class LandingPageTests(unittest.TestCase):
         for elem_id in required_ids:
             self.assertIn(f'id="{elem_id}"', html, msg=f"missing required hero element id={elem_id}")
 
-        walk_mod = _load_walk_module()
-        browser = walk_mod.find_browser()
-        if not browser:
-            self.skipTest("no headless Chrome/Chromium available for viewport geometry check")
-
         probe_script = (
             "<script>"
             "(function () {"
@@ -122,73 +119,37 @@ class LandingPageTests(unittest.TestCase):
             "})();"
             "</script>"
         )
-        with tempfile.TemporaryDirectory(prefix="ward-landing-geom-") as tmp:
-            tmp_path = pathlib.Path(tmp)
-            probe_page = tmp_path / "index.html"
-            profile_dir = tmp_path / "chrome-profile"
-            injected = html.replace("</body>", f"{probe_script}</body>")
-            self.assertIn("ward-layout-probe", injected)
-            probe_page.write_text(injected, encoding="utf-8")
-
-            proc = subprocess.run(
-                [
-                    browser,
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--disable-extensions",
-                    "--disable-background-networking",
-                    "--disable-sync",
-                    "--disable-component-update",
-                    "--metrics-recording-only",
-                    "--use-mock-keychain",
-                    "--password-store=basic",
-                    "--hide-scrollbars",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={profile_dir}",
-                    "--window-size=1280,900",
-                    "--virtual-time-budget=2000",
-                    "--dump-dom",
-                    probe_page.as_uri(),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            m = re.search(r'<pre id="ward-layout-probe">([^<]+)</pre>', proc.stdout)
-            if m is None:
-                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-            self.assertIsNotNone(m, msg="layout probe output missing from rendered DOM")
-            assert m is not None
-            metrics = json.loads(m.group(1))
-            self.assertFalse(metrics.get("_overflowX"), msg=f"horizontal overflow at 1280x900: {metrics}")
-            for elem_id in required_ids:
-                box = metrics.get(elem_id)
-                self.assertIsNotNone(box, msg=f"element {elem_id} not found in DOM")
-                self.assertGreater(box["width"], 0, msg=f"{elem_id} has zero width: {box}")
-                self.assertGreater(box["height"], 0, msg=f"{elem_id} has zero height: {box}")
-                self.assertGreaterEqual(box["top"], 0, msg=f"{elem_id} starts above viewport: {box}")
-                self.assertLessEqual(box["bottom"], 900, msg=f"{elem_id} pushed below 900px fold: {box}")
-                self.assertLessEqual(box["right"], 1280, msg=f"{elem_id} overflows 1280px width: {box}")
-                self.assertLessEqual(
-                    box["scrollWidth"],
-                    box["clientWidth"],
-                    msg=f"{elem_id} horizontally clipped at 1280x900: {box}",
-                )
-            sample_pre = metrics.get("_samplePre")
-            self.assertIsNotNone(sample_pre, msg="#hero-sample pre missing in DOM")
+        metrics = self._run_chrome_probe(html, probe_script, "ward-layout-probe", "1280,900")
+        if metrics is None:
+            self.skipTest("no headless Chrome/Chromium available for viewport geometry check")
+        self.assertFalse(metrics.get("_overflowX"), msg=f"horizontal overflow at 1280x900: {metrics}")
+        for elem_id in required_ids:
+            box = metrics.get(elem_id)
+            self.assertIsNotNone(box, msg=f"element {elem_id} not found in DOM")
+            self.assertGreater(box["width"], 0, msg=f"{elem_id} has zero width: {box}")
+            self.assertGreater(box["height"], 0, msg=f"{elem_id} has zero height: {box}")
+            self.assertGreaterEqual(box["top"], 0, msg=f"{elem_id} starts above viewport: {box}")
+            self.assertLessEqual(box["bottom"], 900, msg=f"{elem_id} pushed below 900px fold: {box}")
+            self.assertLessEqual(box["right"], 1280, msg=f"{elem_id} overflows 1280px width: {box}")
             self.assertLessEqual(
-                sample_pre["scrollWidth"],
-                sample_pre["clientWidth"],
-                msg=f"#hero-sample pre horizontally clipped at 1280x900: {sample_pre}",
+                box["scrollWidth"],
+                box["clientWidth"],
+                msg=f"{elem_id} horizontally clipped at 1280x900: {box}",
             )
-            install_cmd = metrics.get("_installCmd")
-            self.assertIsNotNone(install_cmd, msg="#install-cmd missing in DOM")
-            self.assertLessEqual(
-                install_cmd["scrollWidth"],
-                install_cmd["clientWidth"],
-                msg=f"#install-cmd horizontally clipped at 1280x900: {install_cmd}",
-            )
+        sample_pre = metrics.get("_samplePre")
+        self.assertIsNotNone(sample_pre, msg="#hero-sample pre missing in DOM")
+        self.assertLessEqual(
+            sample_pre["scrollWidth"],
+            sample_pre["clientWidth"],
+            msg=f"#hero-sample pre horizontally clipped at 1280x900: {sample_pre}",
+        )
+        install_cmd = metrics.get("_installCmd")
+        self.assertIsNotNone(install_cmd, msg="#install-cmd missing in DOM")
+        self.assertLessEqual(
+            install_cmd["scrollWidth"],
+            install_cmd["clientWidth"],
+            msg=f"#install-cmd horizontally clipped at 1280x900: {install_cmd}",
+        )
 
     def test_walk_landing_step_passes_on_docs_index_html(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
@@ -505,19 +466,28 @@ class LandingPageTests(unittest.TestCase):
             r'<button\b[^>]*\bid="copy-share-markdown-btn"[^>]*\bdata-copy-target="share-markdown-cmd"[^>]*>Copy</button>',
         )
 
-    def _run_chrome_probe(self, html: str, probe_script: str, probe_id: str, window_size: str) -> dict | None:
+    def _run_chrome_probe(
+        self,
+        html: str,
+        probe_script: str,
+        probe_id: str,
+        window_size: str,
+        timeout: float = CHROME_PROBE_TIMEOUT,
+    ) -> dict | None:
         walk_mod = _load_walk_module()
         browser = walk_mod.find_browser()
         if not browser:
             return None
+        pattern = re.compile(rf'<pre id="{re.escape(probe_id)}">([^<]+)</pre>')
         with tempfile.TemporaryDirectory(prefix="ward-landing-probe-") as tmp:
             tmp_path = pathlib.Path(tmp)
             probe_page = tmp_path / "index.html"
-            profile_dir = tmp_path / "chrome-profile"
             injected = html.replace("</body>", f"{probe_script}</body>")
+            self.assertIn(probe_id, injected)
             probe_page.write_text(injected, encoding="utf-8")
-            proc = subprocess.run(
-                [
+            for attempt in range(2):
+                profile_dir = tmp_path / f"chrome-profile-{attempt}"
+                cmd = [
                     browser,
                     "--headless=new",
                     "--disable-gpu",
@@ -536,17 +506,94 @@ class LandingPageTests(unittest.TestCase):
                     "--virtual-time-budget=2000",
                     "--dump-dom",
                     probe_page.as_uri(),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            m = re.search(rf'<pre id="{probe_id}">([^<]+)</pre>', proc.stdout)
-            if m is None:
-                self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-            self.assertIsNotNone(m, msg=f"probe {probe_id} missing from rendered DOM")
-            assert m is not None
-            return json.loads(m.group(1))
+                ]
+                try:
+                    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+                except subprocess.TimeoutExpired as exc:
+                    raw_out = exc.stdout if exc.stdout is not None else exc.output
+                    if isinstance(raw_out, bytes):
+                        partial_out = raw_out.decode("utf-8", errors="replace")
+                    else:
+                        partial_out = raw_out or ""
+                    m = pattern.search(partial_out)
+                    if m is not None:
+                        return json.loads(m.group(1))
+                    if attempt == 0:
+                        continue
+                    self.fail(f"Chrome probe {probe_id} timed out after {timeout:g}s on both attempts")
+                m = pattern.search(proc.stdout or "")
+                if m is None:
+                    self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+                self.assertIsNotNone(m, msg=f"probe {probe_id} missing from rendered DOM")
+                assert m is not None
+                return json.loads(m.group(1))
+        self.fail(f"Chrome probe {probe_id} failed without output")
+
+    def test_chrome_probe_timeout_salvage_retry_and_double_failure(self) -> None:
+        sample_html = "<!doctype html><html><body></body></html>"
+        probe_script = "<script>/* ward-unit-probe */</script>"
+        fake_walk = mock.Mock()
+        fake_walk.find_browser.return_value = "/fake/chrome"
+
+        def _extract_profile_dir(cmd: list[str]) -> str:
+            for arg in cmd:
+                if arg.startswith("--user-data-dir="):
+                    return arg.split("=", 1)[1]
+            self.fail(f"missing --user-data-dir in cmd: {cmd}")
+
+        with mock.patch.object(sys.modules[__name__], "_load_walk_module", return_value=fake_walk):
+            # 1. Timeout with probe <pre> already in partial stdout -> salvage without retry (bytes and str)
+            for label, partial in (
+                ("bytes", b'<html><body><pre id="ward-unit-probe">{"salvaged":true}</pre></body></html>'),
+                ("str", '<html><body><pre id="ward-unit-probe">{"salvaged":true}</pre></body></html>'),
+            ):
+                with self.subTest(case=f"salvage_{label}"):
+                    calls: list[list[str]] = []
+
+                    def fake_run_salvage(cmd, **_kwargs):
+                        calls.append(cmd)
+                        raise subprocess.TimeoutExpired(cmd=cmd, timeout=60, output=partial)
+
+                    with mock.patch.object(subprocess, "run", side_effect=fake_run_salvage):
+                        res = self._run_chrome_probe(sample_html, probe_script, "ward-unit-probe", "1280,900")
+                    self.assertEqual(res, {"salvaged": True})
+                    self.assertEqual(len(calls), 1)
+
+            # 2. First attempt times out without probe <pre>, second attempt succeeds with a fresh profile dir
+            with self.subTest(case="retry_succeeds"):
+                calls = []
+
+                def fake_run_retry(cmd, **_kwargs):
+                    calls.append(cmd)
+                    if len(calls) == 1:
+                        raise subprocess.TimeoutExpired(cmd=cmd, timeout=60, output="<html><body>partial</body>")
+                    return subprocess.CompletedProcess(
+                        args=cmd,
+                        returncode=0,
+                        stdout='<html><body><pre id="ward-unit-probe">{"retried":true}</pre></body></html>',
+                        stderr="",
+                    )
+
+                with mock.patch.object(subprocess, "run", side_effect=fake_run_retry):
+                    res = self._run_chrome_probe(sample_html, probe_script, "ward-unit-probe", "1280,900")
+                self.assertEqual(res, {"retried": True})
+                self.assertEqual(len(calls), 2)
+                self.assertNotEqual(_extract_profile_dir(calls[0]), _extract_profile_dir(calls[1]))
+
+            # 3. Both attempts time out without probe <pre> -> fails (never skips) and reports timeout seconds
+            with self.subTest(case="both_timeout_fails"):
+                calls = []
+
+                def fake_run_fail(cmd, **_kwargs):
+                    calls.append(cmd)
+                    raise subprocess.TimeoutExpired(cmd=cmd, timeout=60, output="")
+
+                with mock.patch.object(subprocess, "run", side_effect=fake_run_fail):
+                    with self.assertRaises(AssertionError) as ctx:
+                        self._run_chrome_probe(sample_html, probe_script, "ward-unit-probe", "1280,900", timeout=60)
+                self.assertIn("60s", str(ctx.exception))
+                self.assertEqual(len(calls), 2)
+                self.assertNotEqual(_extract_profile_dir(calls[0]), _extract_profile_dir(calls[1]))
 
     def test_copy_text_does_not_show_copied_on_failure(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
