@@ -99,6 +99,8 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - Local-only & read-only privacy AI agent audit guide: https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/
 - Linux & Intel Mac (Rust Cargo) AI agent audit guide: https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/
 - Session log audit vs. static config & hooks guide: https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/
+- mise & Aqua Registry install guide: https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/
+- Claude Code settings.local.json & Codex default.rules audit guide: https://whereisdw.github.io/ward/claude-code-settings-local-audit/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit

@@ -182,6 +182,12 @@
       line-height: 1.2;
       letter-spacing: -0.02em;
     }
+    h1 code {
+      font-size: inherit;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    @media (max-width: 480px) { h1 code { font-size: 0.8em; } }
     .lead {
       margin: 0 0 24px;
       font-size: 16px;
@@ -247,6 +253,21 @@
       color: var(--muted);
       font-size: 14px;
     }
+    .faq-list {
+      margin: 0;
+    }
+    .faq-list dt {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text);
+      margin: 12px 0 4px;
+    }
+    .faq-list dt:first-child { margin-top: 0; }
+    .faq-list dd {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
     footer {
       margin-top: 24px;
       padding-top: 16px;
@@ -274,18 +295,7 @@
       </div>
       <nav>
         <a href="../">Overview</a>
-        <a href="../claude-code-audit/">Claude Code guide</a>
-        <a href="../codex-audit/">Codex guide</a>
-        <a href="../ai-agent-secret-leak-check/">Secret leak check</a>
-        <a href="../claude-code-plugin/">Plugin guide</a>
-        <a href="../daily-ai-agent-audit/">Daily audit</a>
-        <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a>
-        <a href="../raycast-ai-agent-audit/">Raycast guide</a>
-        <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a>
-        <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a>
-        <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a>
-        <a href="../session-log-audit-vs-config-hooks/">Log audit vs hooks</a>
-        <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a>
+        <a href="../#guides">All guides</a>
         <a href="https://github.com/whereisdw/ward">GitHub</a>
       </nav>
     </header>
@@ -296,23 +306,8 @@
         Over time, "Always allow" clicks accumulate in per-project Claude Code <code>.claude/settings.local.json</code> files and OpenAI Codex CLI <code>~/.codex/rules/default.rules</code>. <code>ward</code> audits both approval-rule sources locally alongside your session logs, reports them separately in <code>rules_findings</code>, masks every matched secret as <code>[masked]</code>, and runs with zero network calls and zero telemetry.
       </p>
 
-      <section id="install-and-privacy">
-        <h2>Install ward &amp; truthful local write disclosure</h2>
-        <p><strong>One-line installer (Apple Silicon macOS)</strong> — no sudo, SHA-256 checksum verified:</p>
-        <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
-        <p><strong>Homebrew (Apple Silicon macOS)</strong> — dedicated <code>whereisdw/ward</code> tap:</p>
-        <pre><code>brew install whereisdw/ward/ward</code></pre>
-        <p><strong>mise (Apple Silicon macOS, mise 2026.12.18+)</strong> — prebuilt binary via the built-in Aqua registry (<code>ward</code> was added in <code>aqua-registry v4.611.0</code>; see the <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a>):</p>
-        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
-        <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only; see the <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac Cargo guide</a>):</p>
-        <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
-        <p class="note">
-          <strong>Read-only guarantee &amp; local write disclosure:</strong> <code>ward audit</code> is read-only during a scan — it never modifies <code>.claude/settings.local.json</code>, <code>~/.codex/rules/default.rules</code>, or session logs, makes zero network calls, sends zero telemetry, and prints every matched secret as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when installing globally with <code>mise use -g</code>), one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) only when you run <code>ward audit --since-last</code>.
-        </p>
-      </section>
-
       <section id="claude-settings-local">
-        <h2>Per-project <code>.claude/settings.local.json</code> audit</h2>
+        <h2>What it catches: per-project <code>.claude/settings.local.json</code> audit</h2>
         <p>
           Claude Code stores per-repository local permission overrides inside each project's <code>.claude/settings.local.json</code>. Rather than crawling your entire filesystem, <code>ward</code> discovers project working directories (<code>cwd</code>) recorded in Claude Code session logs active within your scan window (<code>~/.claude/projects/**/*.jsonl</code>), deduplicates them by canonical path, and reads each project's <code>.claude/settings.local.json</code> if it exists.
         </p>
@@ -338,6 +333,30 @@
           <li><strong>Flags risky allow rules:</strong> Allowed or default-allow <code>prefix_rule(...)</code> patterns that permit destructive shell commands, unrestricted <code>sudo</code>, or commands reading/writing secret files are reported as <code>default.rules allows: ...</code>.</li>
           <li><strong>Window-scoped by file <code>mtime</code> (key difference from <code>.claude/settings.local.json</code>):</strong> <code>ward</code> checks <code>~/.codex/rules/default.rules</code> only when the file's modification time (<code>mtime</code>) falls inside the active scan window (the last <code>--days N</code> or since your <code>--since-last</code> checkpoint). An unchanged <code>default.rules</code> last edited before the active window or checkpoint is skipped — run <code>ward audit --days 30</code> (or a wider <code>--days</code> value) when you want to re-check an older <code>default.rules</code> file.</li>
         </ul>
+      </section>
+
+      <section id="default-7-day-scan">
+        <h2>Run <code>ward audit</code>: default 7-day scan, <code>--days 30</code> &amp; static scope</h2>
+        <p>
+          Running <code>ward audit</code> with no flags scans the <strong>last 7 days</strong> of local transcripts across <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code> and <code>~/.claude/history.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code> and <code>~/.codex/history.jsonl</code>), plus approval rules in active per-project <code>.claude/settings.local.json</code> files and <code>~/.codex/rules/default.rules</code> (when modified within the window). When sessions are found and the window is under 30 days, text output prints the built-in reminder: <code>Older history? Try: ward audit --days 30</code>.
+        </p>
+        <pre><code># Default 7-day scan (logs + active .claude/settings.local.json + recent default.rules)
+ward audit
+
+# Expand to 30 days of local history
+ward audit --days 30
+
+# Daily delta check since ~/.local/state/ward/last-audit.json
+ward audit --since-last
+
+# Machine-readable JSON with separate rules_findings
+ward audit --json
+
+# Anonymous Markdown summary (counts only, no paths or secrets)
+ward audit --share --markdown</code></pre>
+        <p>
+          For shell commands in logs and allowlists, <code>ward</code> splits chained commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> reads recorded JSONL transcripts and rule files without executing commands, so behavior hidden inside external scripts or runtime variable expansion (<code>eval</code>) is outside its scope. Compare this post-hoc audit model with live hooks in the <a href="../session-log-audit-vs-config-hooks/">session log audit vs config hooks guide</a>, or explore the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>, <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>, <a href="../claude-code-plugin/">Claude Code plugin guide</a>, <a href="../raycast-ai-agent-audit/">Raycast guide</a>, and <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a>.
+        </p>
       </section>
 
       <section id="rules-findings-output">
@@ -372,46 +391,39 @@
         </ul>
       </section>
 
-      <section id="default-7-day-scan">
-        <h2>Default 7-day scan, <code>--days 30</code> expansion &amp; static analysis scope</h2>
-        <p>
-          Running <code>ward audit</code> with no flags scans the <strong>last 7 days</strong> of local transcripts across <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code> and <code>~/.claude/history.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code> and <code>~/.codex/history.jsonl</code>), plus approval rules in active per-project <code>.claude/settings.local.json</code> files and <code>~/.codex/rules/default.rules</code> (when modified within the window). When sessions are found and the window is under 30 days, text output prints the built-in reminder: <code>Older history? Try: ward audit --days 30</code>.
-        </p>
-        <pre><code># Default 7-day scan (logs + active .claude/settings.local.json + recent default.rules)
-ward audit
-
-# Expand to 30 days of local history
-ward audit --days 30
-
-# Daily delta check since ~/.local/state/ward/last-audit.json
-ward audit --since-last
-
-# Machine-readable JSON with separate rules_findings
-ward audit --json
-
-# Anonymous Markdown summary (counts only, no paths or secrets)
-ward audit --share --markdown</code></pre>
-        <p>
-          For shell commands in logs and allowlists, <code>ward</code> splits chained commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> reads recorded JSONL transcripts and rule files without executing commands, so behavior hidden inside external scripts or runtime variable expansion (<code>eval</code>) is outside its scope. Compare this post-hoc audit model with live hooks in the <a href="../session-log-audit-vs-config-hooks/">session log audit vs config hooks guide</a>, or explore the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>, <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>, <a href="../claude-code-plugin/">Claude Code plugin guide</a>, <a href="../raycast-ai-agent-audit/">Raycast guide</a>, and <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a>.
+      <section id="install-and-privacy">
+        <h2>Install ward &amp; truthful local write disclosure</h2>
+        <p><strong>One-line installer (Apple Silicon macOS)</strong> — no sudo, SHA-256 checksum verified:</p>
+        <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
+        <p><strong>Homebrew (Apple Silicon macOS)</strong> — dedicated <code>whereisdw/ward</code> tap:</p>
+        <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p><strong>mise (Apple Silicon macOS, <code>mise 2026.12.18+</code>)</strong> — prebuilt binary via the built-in Aqua registry (<code>ward</code> was added in <code>aqua-registry v4.611.0</code>; see the <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a>):</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
+        <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only; see the <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac Cargo guide</a>):</p>
+        <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
+        <p class="note">
+          <strong>Read-only guarantee &amp; local write disclosure:</strong> <code>ward audit</code> is read-only during a scan — it never modifies <code>.claude/settings.local.json</code>, <code>~/.codex/rules/default.rules</code>, or session logs, makes zero network calls, sends zero telemetry, and prints every matched secret as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when installing globally with <code>mise use -g</code>), one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) only when you run <code>ward audit --since-last</code>.
         </p>
       </section>
 
-      <section id="faq">
-        <h2>Frequently asked questions</h2>
-        <p><strong>How does <code>ward</code> discover per-project <code>.claude/settings.local.json</code> files, and does file <code>mtime</code> matter?</strong><br>
-        <code>ward</code> collects project working directories (<code>cwd</code>) from Claude Code session logs active within your scan window (<code>~/.claude/projects/**/*.jsonl</code>), deduplicates canonical paths, and audits each project's <code>.claude/settings.local.json</code> regardless of its <code>mtime</code>. By contrast, Codex <code>~/.codex/rules/default.rules</code> is scanned only when its <code>mtime</code> falls inside the active scan window (<code>--days N</code> or since your <code>--since-last</code> checkpoint).</p>
-        <p><strong>Why is <code>rules_findings</code> kept separate from the 4 executed agent action counts?</strong><br>
-        Approval rules in <code>.claude/settings.local.json</code> and <code>~/.codex/rules/default.rules</code> are static configuration permissions rather than executed tool actions. Separating <code>rules_findings</code> from <code>counts.secret_files</code>, <code>counts.secrets_in_context</code>, <code>counts.destructive</code>, and <code>counts.network</code> prevents static allowlists from inflating historical execution counts.</p>
-        <p><strong>Does <code>ward</code> modify <code>.claude/settings.local.json</code>, <code>default.rules</code>, or send anything over the network?</strong><br>
-        No. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every matched secret value as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when using <code>mise use -g</code>), one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and <code>~/.local/state/ward/last-audit.json</code> only when running <code>ward audit --since-last</code>.</p>
-        <p><strong>How do I install <code>ward</code> on Apple Silicon macOS, Intel Mac, or Linux?</strong><br>
-        On Apple Silicon macOS, install the prebuilt binary via <code>mise use -g aqua:whereisdw/ward</code> (with <code>mise 2026.12.18+</code>, whose built-in Aqua registry includes <code>ward</code>; <code>ward</code> was added in <code>aqua-registry v4.611.0</code>), <code>brew install whereisdw/ward/ward</code>, or the <code>curl</code> installer. On Intel Mac or Linux, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</p>
+      <section id="faq" aria-labelledby="faq-heading">
+        <h2 id="faq-heading">Frequently asked questions</h2>
+        <dl class="faq-list">
+          <dt>How does ward discover per-project .claude/settings.local.json files, and does file mtime matter?</dt>
+          <dd><code>ward</code> discovers project working directories (<code>cwd</code>) recorded in Claude Code session logs active within your scan window (<code>~/.claude/projects/**/*.jsonl</code>), deduplicates canonical paths, and scans each project's <code>.claude/settings.local.json</code> regardless of the file's <code>mtime</code>. Even if <code>.claude/settings.local.json</code> was edited more than 30 days ago, <code>ward</code> still audits it whenever that project had an active session in the window. By contrast, Codex <code>~/.codex/rules/default.rules</code> is scanned only when its file <code>mtime</code> falls inside the active scan window (the last <code>--days N</code> or since your <code>--since-last</code> checkpoint).</dd>
+          <dt>Why is rules_findings kept separate from the 4 executed agent action counts?</dt>
+          <dd>Approval rules in <code>.claude/settings.local.json</code> and <code>~/.codex/rules/default.rules</code> are static configuration permissions, not executed tool actions from session transcripts. Keeping <code>rules_findings</code> separate from <code>counts.secret_files</code>, <code>counts.secrets_in_context</code>, <code>counts.destructive</code>, and <code>counts.network</code> lets you tell at a glance whether an agent actually ran a risky command or whether a saved allowlist would permit one in the future.</dd>
+          <dt>Does ward modify .claude/settings.local.json, default.rules, or send anything over the network?</dt>
+          <dd>No. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every matched secret value as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when installing globally with <code>mise use -g</code>), one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) only when you run <code>ward audit --since-last</code>.</dd>
+          <dt>How do I install ward on Apple Silicon macOS, Intel Mac, or Linux?</dt>
+          <dd>On Apple Silicon macOS you can install the prebuilt binary with <code>mise use -g aqua:whereisdw/ward</code> (using <code>mise 2026.12.18+</code>, whose built-in Aqua registry includes <code>ward</code>; <code>ward</code> was added in <code>aqua-registry v4.611.0</code>), <code>brew install whereisdw/ward/ward</code>, or the <code>curl</code> installer. On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</dd>
+        </dl>
       </section>
     </article>
 
     <footer>
       <span>MIT License · Free, open-source local audit tool</span>
-      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Log audit vs hooks</a> · <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
     </footer>
   </main>
 </body>

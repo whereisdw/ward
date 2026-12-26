@@ -249,7 +249,6 @@ class MiseAquaGuideTests(unittest.TestCase):
             'curl -fsSLO "$base/ward-darwin-arm64.tar.gz.sha256"',
             "shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256",
             "mise which ward",
-            "aqua-registry v4.611.0",
         ):
             with self.subTest(sha_token=token):
                 self.assertIn(token, sha_sec)

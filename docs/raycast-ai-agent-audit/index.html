@@ -142,6 +142,12 @@
       line-height: 1.2;
       letter-spacing: -0.02em;
     }
+    h1 code {
+      font-size: inherit;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    @media (max-width: 480px) { h1 code { font-size: 0.8em; } }
     .lead {
       margin: 0 0 24px;
       font-size: 16px;
@@ -234,15 +240,7 @@
       </div>
       <nav>
         <a href="../">Overview</a>
-        <a href="../claude-code-audit/">Claude Code guide</a>
-        <a href="../codex-audit/">Codex guide</a>
-        <a href="../ai-agent-secret-leak-check/">Secret leak check</a>
-        <a href="../claude-code-plugin/">Plugin guide</a>
-        <a href="../daily-ai-agent-audit/">Daily audit</a>
-        <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a>
-        <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a>
-        <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a>
-        <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a>
+        <a href="../#guides">All guides</a>
         <a href="https://github.com/whereisdw/ward">GitHub</a>
       </nav>
     </header>
@@ -303,7 +301,7 @@
 
     <footer>
       <span>MIT License · Free, open-source local audit tool</span>
-      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a> · <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
     </footer>
   </main>
 </body>
