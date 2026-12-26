@@ -250,7 +250,7 @@
     <article>
       <h1>Check If Your AI Coding Agent Leaked Secrets or .env Files</h1>
       <p class="lead">
-        AI coding agents can read <code>.env</code> files, inspect <code>~/.ssh</code> keys or cloud credentials, and pass live-looking API keys into tool outputs without you noticing. <code>ward audit</code> scans your local Claude Code and OpenAI Codex CLI session logs in seconds with zero network calls and zero telemetry, and prints every detected secret value as <code>[masked]</code>.
+        AI coding agents can read <code>.env</code> files, inspect <code>~/.ssh</code> keys or cloud credentials, and pass live-looking API keys into tool outputs without you noticing. <code>ward audit</code> scans the last 7 days of your local Claude Code and OpenAI Codex CLI session logs in seconds with zero network calls and zero telemetry, and prints every detected secret value as <code>[masked]</code>.
       </p>
 
       <section id="log-paths">
@@ -266,7 +266,7 @@
           <li><strong>Codex approval rules (<code>~/.codex/rules/default.rules</code>):</strong> stores Starlark <code>prefix_rule</code> entries. <code>ward</code> flags embedded secrets and allowed prefixes (ignoring <code>forbidden</code>, <code>deny</code>, and <code>prompt</code> rules) that are destructive or touch secret files; it is filtered by the file's modification time (skipped if last modified before the scan window, otherwise scanned in full) and reported separately from agent-action counts (<code>rules_findings</code> in <code>--json</code>).</li>
         </ul>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
         </p>
       </section>
 
@@ -302,16 +302,21 @@
       </section>
 
       <section id="install-and-daily">
-        <h2>Install ward (Apple Silicon, Intel Mac, Linux) and run daily --since-last checks</h2>
+        <h2>Install ward (Apple Silicon, Homebrew, mise, Intel Mac &amp; Linux) and run daily --since-last checks</h2>
         <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified — runs your first audit right away):</p>
         <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p>Or install via <code>mise</code> on Apple Silicon macOS (<code>mise 2026.12.18</code> or newer, <code>aqua-registry v4.611.0</code>; <code>mise use -g</code> adds a tool entry to <code>~/.config/mise/config.toml</code>):</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
         <p><strong>Run a secret-leak check and track new findings daily:</strong></p>
-        <pre><code>ward audit                    # scan the last 7 days (read-only)
-ward audit --days 7           # explicit window (or --days 30 for 30 days)
+        <p>
+          By default, <code>ward audit</code> runs a 7-day default scan (the last 7 days) and prints <code>Older history? Try: ward audit --days 30</code> when sessions are found in a window under 30 days (outside <code>--since-last</code> delta runs).
+        </p>
+        <pre><code>ward audit                    # 7-day default scan (last 7 days, read-only)
+ward audit --days 30          # wider 30-day lookback for older history
 ward audit --since-last       # show only new risks since your previous local checkpoint
 ward audit --share --markdown # copy-safe Markdown summary (no paths or secrets)
 ward audit --json             # machine-readable counts for scripts</code></pre>
