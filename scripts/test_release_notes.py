@@ -142,7 +142,23 @@ class ReleaseNotesTests(unittest.TestCase):
         subprocess.run([real_git, "init", "-q"], cwd=repo, env=git_env, check=True)
         subprocess.run([real_git, "add", "."], cwd=repo, env=git_env, check=True)
         commit_msg = f"{subject}\n\n{body}" if body else subject
-        subprocess.run([real_git, "commit", "-q", "-m", commit_msg], cwd=repo, env=git_env, check=True)
+        subprocess.run(
+            [
+                real_git,
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "commit",
+                "-q",
+                "--no-verify",
+                "-m",
+                commit_msg,
+            ],
+            cwd=repo,
+            env=git_env,
+            check=True,
+        )
 
         env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
         res = subprocess.run(
@@ -283,6 +299,36 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn('depends_on arch: :arm64', rendered)
         self.assertIn('depends_on :macos', rendered)
         self.assertIn('shell_output("#{bin}/ward --version")', rendered)
+
+    def test_offline_commit_ignores_global_gpgsign_and_hooks(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-gpg-guard-") as td:
+            td_path = pathlib.Path(td)
+            hooks_dir = td_path / "hooks"
+            hooks_dir.mkdir()
+            pre_commit = hooks_dir / "pre-commit"
+            pre_commit.write_text("#!/bin/sh\necho 'global hook must not run' >&2\nexit 1\n", encoding="utf-8")
+            pre_commit.chmod(0o755)
+            global_cfg = td_path / "gitconfig"
+            global_cfg.write_text(
+                "[commit]\n\tgpgsign = true\n"
+                "[gpg]\n\tprogram = /usr/bin/false\n"
+                f"[core]\n\thooksPath = {hooks_dir}\n",
+                encoding="utf-8",
+            )
+            prev = os.environ.get("GIT_CONFIG_GLOBAL")
+            os.environ["GIT_CONFIG_GLOBAL"] = str(global_cfg)
+            try:
+                res, notes, _, _ = self._run_release_offline(
+                    "Release 0.1.69",
+                    "- Isolate test commits from host GPG signing and global hooks.",
+                )
+            finally:
+                if prev is None:
+                    os.environ.pop("GIT_CONFIG_GLOBAL", None)
+                else:
+                    os.environ["GIT_CONFIG_GLOBAL"] = prev
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn("Isolate test commits from host GPG signing and global hooks.", notes)
 
 
 if __name__ == "__main__":
