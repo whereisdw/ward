@@ -7,11 +7,13 @@ Exits 0 if all steps succeed; prints the failing line and exits 1 if blocked,
 broken, or gated by login / human verification. Never executes payment.
 """
 import datetime as dt
+import errno
 import html as html_lib
 import json
 import math
 import os
 import pathlib
+import pty
 import re
 import selectors
 import shutil
@@ -29,6 +31,7 @@ UA = "ward-walk/1.0"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS = 2000
 DEFAULT_MAX_AUDIT_FIRST_OUTPUT_MS = 100
+DEFAULT_MAX_CHECKOUT_LINK_LINE = 15
 # Must equal NON_TTY_PROGRESS_INTERVAL_MS in src/main.rs (checked by test_walk_scan_rate.py).
 NON_TTY_PROGRESS_INTERVAL_MS = 2000
 DEFAULT_SHOT_TIMEOUT = 30.0
@@ -258,19 +261,38 @@ def run_with_first_output(
     cmd: list[str],
     env: dict[str, str],
     timeout: float,
+    *,
+    stderr_pty: bool = False,
 ) -> tuple[int, str, str, int]:
     t_start = time.monotonic()
-    proc = subprocess.Popen(
-        cmd,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        bufsize=0,
-    )
-    assert proc.stdout is not None and proc.stderr is not None
+    pty_master: int | None = None
+    pty_slave: int | None = None
+    if stderr_pty:
+        pty_master, pty_slave = pty.openpty()
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=pty_slave if pty_slave is not None else subprocess.PIPE,
+            bufsize=0,
+        )
+    except Exception:
+        if pty_slave is not None:
+            os.close(pty_slave)
+        if pty_master is not None:
+            os.close(pty_master)
+        raise
+    if pty_slave is not None:
+        os.close(pty_slave)
+    assert proc.stdout is not None
     sel = selectors.DefaultSelector()
     sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
-    sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
+    if pty_master is not None:
+        sel.register(pty_master, selectors.EVENT_READ, "stderr")
+    else:
+        assert proc.stderr is not None
+        sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
     out_chunks: list[bytes] = []
     err_chunks: list[bytes] = []
     first_output_ms: int | None = None
@@ -283,7 +305,13 @@ def run_with_first_output(
                 proc.wait()
                 raise subprocess.TimeoutExpired(cmd, timeout)
             for key, _ in sel.select(timeout=min(remaining, 0.2)):
-                chunk = os.read(key.fd, 4096)
+                try:
+                    chunk = os.read(key.fd, 4096)
+                except OSError as exc:
+                    if exc.errno == errno.EIO:
+                        chunk = b""
+                    else:
+                        raise
                 if not chunk:
                     sel.unregister(key.fileobj)
                     continue
@@ -297,7 +325,10 @@ def run_with_first_output(
     finally:
         sel.close()
         proc.stdout.close()
-        proc.stderr.close()
+        if pty_master is not None:
+            os.close(pty_master)
+        elif proc.stderr is not None:
+            proc.stderr.close()
     if first_output_ms is None:
         first_output_ms = int((time.monotonic() - t_start) * 1000)
     return (
@@ -350,6 +381,72 @@ def parse_progress_lines(raw: str) -> list[str]:
         if text:
             lines.append(text)
     return lines
+
+
+def extract_wait_progress_lines(raw: str) -> list[str]:
+    """Keep static header lines plus the single latest overwritten Scanning progress line."""
+    if not raw:
+        return []
+    normalized = raw.replace("\r\n", "\n")
+    other_lines: list[str] = []
+    latest_scanning: str | None = None
+    for raw_line in normalized.split("\n"):
+        buf: list[str] = []
+        col = 0
+        i = 0
+        n = len(raw_line)
+        last_nonempty = ""
+        while i < n:
+            ch = raw_line[i]
+            if ch == "\r":
+                cur = "".join(buf).strip()
+                if cur:
+                    last_nonempty = cur
+                col = 0
+                i += 1
+            elif ch == "\x1b":
+                m = ANSI_CSI_RE.match(raw_line, i)
+                if m:
+                    seq = m.group(0)
+                    if seq == "\x1b[2K":
+                        cur = "".join(buf).strip()
+                        if cur:
+                            last_nonempty = cur
+                        buf.clear()
+                        col = 0
+                    elif seq in ("\x1b[K", "\x1b[0K"):
+                        del buf[col:]
+                    elif seq == "\x1b[1K":
+                        for j in range(min(col, len(buf))):
+                            buf[j] = " "
+                    i = m.end()
+                else:
+                    i += 1
+            else:
+                if col < len(buf):
+                    buf[col] = ch
+                else:
+                    buf.append(ch)
+                col += 1
+                i += 1
+        chosen = "".join(buf).strip() or last_nonempty
+        if chosen:
+            if re.match(r"^Scanning\b", chosen):
+                latest_scanning = chosen
+            else:
+                other_lines.append(chosen)
+    if latest_scanning:
+        other_lines.append(latest_scanning)
+    return other_lines
+
+
+def find_checkout_url_line(output: str, url_pat: str) -> tuple[str | None, int | None]:
+    """Return (url, 1-based line number) of the first checkout URL in output."""
+    for lineno, line in enumerate(output.splitlines(), start=1):
+        m = re.search(url_pat, line)
+        if m:
+            return m.group(0), lineno
+    return None, None
 
 
 def count_scanning_lines(lines: list[str]) -> int:
@@ -491,7 +588,12 @@ def main() -> None:
             nonlocal audit_elapsed_ms
             t_audit = time.monotonic()
             try:
-                result = run_with_first_output([str(target_bin), "audit"], audit_env, audit_timeout)
+                result = run_with_first_output(
+                    [str(target_bin), "audit"],
+                    audit_env,
+                    audit_timeout,
+                    stderr_pty=True,
+                )
                 audit_elapsed_ms += int((time.monotonic() - t_audit) * 1000)
                 return result
             except subprocess.TimeoutExpired:
@@ -587,7 +689,8 @@ def main() -> None:
             )
         first_output_ms = audit_first_output_ms if audit_first_output_ms is not None else (install_first_output_ms or 0)
         progress_lines = parse_progress_lines(progress_stderr)
-        has_progress = bool(progress_lines or progress_stderr.strip())
+        wait_progress_lines = extract_wait_progress_lines(progress_stderr)
+        has_progress = bool(progress_lines or wait_progress_lines or progress_stderr.strip())
         if os.environ.get("WARD_WALK_REQUIRE_PROGRESS") == "1" and not has_progress:
             emit("value", ms, value_touches, "missing progress output on stderr while waiting", ok=False)
         max_scanning_raw = os.environ.get("WARD_WALK_MAX_SCANNING_LINES")
@@ -608,15 +711,22 @@ def main() -> None:
         if "Read-only. Nothing left this Mac." not in out or "secret file" not in out or "destructive" not in out:
             emit("value", ms, value_touches, "ward audit output missing read-only promise or expected findings", ok=False)
         url_pat = r"(?:https://lidnight\.app|file://)[^\s)]*" if os.environ.get("WARD_WALK_ALLOW_LOCAL_URLS") == "1" else r"https://lidnight\.app[^\s)]*"
-        urls = re.findall(url_pat, out)
-        if not urls:
+        pricing_url, checkout_line = find_checkout_url_line(out, url_pat)
+        if pricing_url is None or checkout_line is None:
             emit("value", ms, value_touches, "ward audit output missing shared-wallet (Lidnight) URL", ok=False)
-        pricing_url = urls[-1]
+        if checkout_line > DEFAULT_MAX_CHECKOUT_LINK_LINE:
+            emit(
+                "value",
+                ms,
+                value_touches,
+                f"checkout link appears on line {checkout_line} (> {DEFAULT_MAX_CHECKOUT_LINK_LINE}), below the fold",
+                ok=False,
+            )
         t_shot = time.monotonic()
         try:
             wait_shot = capture_value_wait_screenshot(
                 f"ward audit waiting ({session_mode} session)",
-                progress_lines,
+                wait_progress_lines,
                 first_output_ms,
                 pathlib.Path(tmp),
             )
