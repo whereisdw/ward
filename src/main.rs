@@ -2947,6 +2947,7 @@ fn has_line_timestamp_in_window_cutoff(line: &str, cutoff: &Cutoff<'_>) -> bool 
     !ts.is_empty() && !cutoff.is_before(ts)
 }
 
+#[cfg(test)]
 fn has_line_timestamp_in_window(line: &str, cutoff: &str) -> bool {
     has_line_timestamp_in_window_cutoff(line, &Cutoff::new(cutoff))
 }
@@ -3076,6 +3077,7 @@ fn scan_range_with_scratch(
 }
 
 /// Scans the lines that start inside [start, end) of one session file.
+#[cfg(test)]
 fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64, since_iso: Option<&str>) -> Tally {
     let cutoff = since_iso.map(Cutoff::new);
     let mut scratch = ScanScratch::new();
@@ -3340,6 +3342,7 @@ fn scan_line_bytes(
     }
 }
 
+#[cfg(test)]
 fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut Tally) {
     let cutoff = since_iso.map(Cutoff::new);
     let mut flat_buf = String::new();
@@ -3587,6 +3590,21 @@ mod window_tests {
     }
 }
 
+fn walk_entry_size(e: &std::fs::DirEntry, p: &Path, ft: &std::fs::FileType, since: SystemTime) -> Option<u64> {
+    let m = e.metadata().ok()?;
+    if !m.modified().is_ok_and(|mt| mt >= since) {
+        return None;
+    }
+    // DirEntry::metadata() does not follow symlinks on Unix, so its `len()` is the symlink
+    // path length rather than the target file size. Follow symlinks via std::fs::metadata.
+    let len = if ft.is_symlink() {
+        std::fs::metadata(p).map(|tm| tm.len()).unwrap_or(0)
+    } else {
+        m.len()
+    };
+    Some(len)
+}
+
 fn walk_dir_serial(dir: &Path, since: SystemTime, out: &mut Vec<(PathBuf, u64)>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -3595,17 +3613,15 @@ fn walk_dir_serial(dir: &Path, since: SystemTime, out: &mut Vec<(PathBuf, u64)>)
         if ft.is_dir() {
             walk_dir_serial(&p, since, out);
         } else if p.extension().is_some_and(|x| x == "jsonl") {
-            if let Ok(m) = e.metadata() {
-                if m.modified().is_ok_and(|mt| mt >= since) {
-                    out.push((p, m.len()));
-                }
+            if let Some(len) = walk_entry_size(&e, &p, &ft, since) {
+                out.push((p, len));
             }
         }
     }
 }
 
 /// Parallel directory walk that captures each `.jsonl` file's byte length from the same
-/// `metadata()` syscall used for the `mtime >= since` prefilter.
+/// `metadata()` syscall used for the `mtime >= since` prefilter (following symlinks for target length).
 fn walk_with_sizes(dir: &Path, since: SystemTime) -> Vec<(PathBuf, u64)> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut subdirs = Vec::new();
@@ -3616,10 +3632,8 @@ fn walk_with_sizes(dir: &Path, since: SystemTime) -> Vec<(PathBuf, u64)> {
         if ft.is_dir() {
             subdirs.push(p);
         } else if p.extension().is_some_and(|x| x == "jsonl") {
-            if let Ok(m) = e.metadata() {
-                if m.modified().is_ok_and(|mt| mt >= since) {
-                    direct.push((p, m.len()));
-                }
+            if let Some(len) = walk_entry_size(&e, &p, &ft, since) {
+                direct.push((p, len));
             }
         }
     }
@@ -3644,8 +3658,47 @@ fn walk_with_sizes(dir: &Path, since: SystemTime) -> Vec<(PathBuf, u64)> {
     direct
 }
 
+#[cfg(test)]
 fn walk(dir: &Path, since: SystemTime, out: &mut Vec<PathBuf>) {
     out.extend(walk_with_sizes(dir, since).into_iter().map(|(p, _)| p));
+}
+
+fn scan_session_files(
+    files: &[(PathBuf, &'static str, u64)],
+    since_iso: Option<&str>,
+    chunk_size: u64,
+    on_chunk: impl Fn(usize) + Sync,
+) -> Tally {
+    let mut ranges: Vec<(usize, &Path, &'static str, u64, u64)> = Vec::new();
+    for (file_idx, (p, a, len)) in files.iter().enumerate() {
+        let chunks = (*len).div_ceil(chunk_size).max(1);
+        for i in 0..chunks {
+            ranges.push((file_idx, p.as_path(), *a, i * chunk_size, ((i + 1) * chunk_size).min(*len)));
+        }
+    }
+    let cutoff = since_iso.map(Cutoff::new);
+    let file_in_window: Vec<AtomicBool> = (0..files.len()).map(|_| AtomicBool::new(false)).collect();
+    let mut total = ranges
+        .par_iter()
+        .map_init(ScanScratch::new, |scratch, &(file_idx, p, a, s, e)| {
+            let tally = scan_range_with_scratch(p, a, s, e, cutoff.as_ref(), scratch);
+            if tally.in_window {
+                file_in_window[file_idx].store(true, Ordering::Relaxed);
+            }
+            on_chunk(file_idx);
+            tally
+        })
+        .reduce(Tally::default, |mut a, b| {
+            a.sessions += b.sessions;
+            a.actions[0] += b.actions[0];
+            a.actions[1] += b.actions[1];
+            a.hits.extend(b.hits);
+            a.hosts.extend(b.hosts);
+            a.claude_cwds.extend(b.claude_cwds);
+            a
+        });
+    total.sessions = file_in_window.iter().filter(|b| b.load(Ordering::Relaxed)).count();
+    total
 }
 
 fn epoch_to_iso(n: u64) -> String {
@@ -5275,45 +5328,18 @@ fn main() {
         files.extend(v.into_iter().map(|(p, len)| (p, agent, len)));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut chunk_counts = Vec::with_capacity(files.len());
-    let mut ranges: Vec<(usize, &Path, &'static str, u64, u64)> = Vec::new();
-    for (file_idx, (p, a, len)) in files.iter().enumerate() {
-        let chunks = (*len).div_ceil(CHUNK).max(1);
-        chunk_counts.push(chunks as usize);
-        for i in 0..chunks {
-            ranges.push((file_idx, p.as_path(), *a, i * CHUNK, ((i + 1) * CHUNK).min(*len)));
-        }
-    }
-    let bytes: u64 = ranges.iter().map(|r| r.4 - r.3).sum();
+    let chunk_counts: Vec<usize> = files.iter().map(|(_, _, len)| (*len).div_ceil(CHUNK).max(1) as usize).collect();
+    let bytes: u64 = files.iter().map(|(_, _, len)| *len).sum();
     let show_progress = should_show_progress(json, share, files.len());
     let is_tty = std::io::stderr().is_terminal();
     let progress = ScanProgress::new(chunk_counts, bytes, show_progress, progress_interval_ms(is_tty));
     progress.emit_initial_with(|line, is_final| write_progress_line(line, is_tty, is_final));
     let started = std::time::Instant::now();
-    let cutoff = since_iso.map(Cutoff::new);
-    let file_in_window: Vec<AtomicBool> = (0..files.len()).map(|_| AtomicBool::new(false)).collect();
-    let mut total = ranges
-        .par_iter()
-        .map_init(ScanScratch::new, |scratch, &(file_idx, p, a, s, e)| {
-            let tally = scan_range_with_scratch(p, a, s, e, cutoff.as_ref(), scratch);
-            if tally.in_window {
-                file_in_window[file_idx].store(true, Ordering::Relaxed);
-            }
-            progress.record_chunk_done_with(file_idx, started.elapsed().as_millis() as u64, |line, is_final| {
-                write_progress_line(line, is_tty, is_final);
-            });
-            tally
-        })
-        .reduce(Tally::default, |mut a, b| {
-            a.sessions += b.sessions;
-            a.actions[0] += b.actions[0];
-            a.actions[1] += b.actions[1];
-            a.hits.extend(b.hits);
-            a.hosts.extend(b.hosts);
-            a.claude_cwds.extend(b.claude_cwds);
-            a
+    let mut total = scan_session_files(&files, since_iso, CHUNK, |file_idx| {
+        progress.record_chunk_done_with(file_idx, started.elapsed().as_millis() as u64, |line, is_final| {
+            write_progress_line(line, is_tty, is_final);
         });
-    total.sessions = file_in_window.iter().filter(|b| b.load(Ordering::Relaxed)).count();
+    });
     let extra = scan_extra_files(&h, since, since_iso);
     total.hits.extend(extra.history.hits);
     total.hosts.extend(extra.history.hosts);
@@ -8557,34 +8583,7 @@ mod hotpath_parallel_tests {
         since_iso: Option<&str>,
         chunk_size: u64,
     ) -> Tally {
-        let mut ranges: Vec<(usize, &Path, &'static str, u64, u64)> = Vec::new();
-        for (file_idx, (p, a, len)) in files.iter().enumerate() {
-            let chunks = (*len).div_ceil(chunk_size).max(1);
-            for i in 0..chunks {
-                ranges.push((file_idx, p.as_path(), *a, i * chunk_size, ((i + 1) * chunk_size).min(*len)));
-            }
-        }
-        let cutoff = since_iso.map(Cutoff::new);
-        let file_in_window: Vec<AtomicBool> = (0..files.len()).map(|_| AtomicBool::new(false)).collect();
-        let mut total = ranges
-            .par_iter()
-            .map_init(ScanScratch::new, |scratch, &(file_idx, p, a, s, e)| {
-                let tally = scan_range_with_scratch(p, a, s, e, cutoff.as_ref(), scratch);
-                if tally.in_window {
-                    file_in_window[file_idx].store(true, Ordering::Relaxed);
-                }
-                tally
-            })
-            .reduce(Tally::default, |mut a, b| {
-                a.sessions += b.sessions;
-                a.actions[0] += b.actions[0];
-                a.actions[1] += b.actions[1];
-                a.hits.extend(b.hits);
-                a.hosts.extend(b.hosts);
-                a.claude_cwds.extend(b.claude_cwds);
-                a
-            });
-        total.sessions = file_in_window.iter().filter(|b| b.load(Ordering::Relaxed)).count();
+        let mut total = scan_session_files(files, since_iso, chunk_size, |_| {});
         total.hits.sort_by(|a, b| b.ts.cmp(&a.ts));
         total
     }
@@ -8851,5 +8850,100 @@ mod hotpath_parallel_tests {
             assert!(t.in_window, "in_window false for case {name}");
             assert!(t.claude_cwds.contains(&cwd), "scan_line missed cwd for case {name} at offset {offset}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_session_files_are_scanned_in_full() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("ward-hotpath-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let targets = dir.join("targets");
+        let scan_root = dir.join("projects");
+        let nested_dir = scan_root.join("proj-nested");
+        let other_dir = scan_root.join("proj-other");
+        std::fs::create_dir_all(&targets).unwrap();
+        std::fs::create_dir_all(&nested_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+
+        // Assemble synthetic secret token at runtime (ward-0082).
+        let fake_key = ["sk", "-", "ant", "-", "api03", "-", &"Z9y8X7w6".repeat(4)].concat();
+        let pad = "p".repeat(512);
+        // Line 1 is benign and > 500 bytes (much longer than any symlink path), so if `walk_with_sizes`
+        // mistakenly used `lstat().len()` instead of target file size, lines 2..4 would be skipped.
+        let session_body = format!(
+            "{{\"type\":\"user\",\"timestamp\":\"2026-12-22T10:00:00Z\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{pad}\"}}]}}}}\n\
+{{\"type\":\"assistant\",\"timestamp\":\"2026-12-22T10:01:00Z\",\"cwd\":\"/tmp/symlink-proj\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"rm -rf /tmp/danger && curl https://symlink.example.test/ping\"}}}}]}}}}\n\
+{{\"type\":\"user\",\"timestamp\":\"2026-12-22T10:02:00Z\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"content\":\"key={fake_key}\"}}]}}}}\n"
+        );
+        let expected_len = session_body.len() as u64;
+        assert!(expected_len > 700);
+
+        let target_abs = targets.join("real-abs.jsonl");
+        let target_nested = targets.join("real-nested.jsonl");
+        let target_rel = targets.join("real-rel.jsonl");
+        let target_chain = targets.join("real-chain.jsonl");
+        for p in [&target_abs, &target_nested, &target_rel, &target_chain] {
+            std::fs::write(p, &session_body).unwrap();
+        }
+
+        // 1) Top-level absolute symlink (hits walk_with_sizes direct branch)
+        let link_top = scan_root.join("top-abs.jsonl");
+        symlink(&target_abs, &link_top).unwrap();
+
+        // 2) Nested-dir symlink (hits walk_dir_serial inside parallel subdirs)
+        let link_nested = nested_dir.join("nested-abs.jsonl");
+        symlink(&target_nested, &link_nested).unwrap();
+
+        // 3) Relative symlink inside nested dir
+        let link_rel = other_dir.join("rel.jsonl");
+        symlink("../../targets/real-rel.jsonl", &link_rel).unwrap();
+
+        // 4) Chained symlink (link2 -> link1 -> real-chain.jsonl)
+        let link_hop1 = targets.join("hop1.jsonl");
+        symlink(&target_chain, &link_hop1).unwrap();
+        let link_chain = other_dir.join("chain.jsonl");
+        symlink(&link_hop1, &link_chain).unwrap();
+
+        // 5) Broken symlink (must not panic; reports len 0 and 0 hits)
+        let link_broken = nested_dir.join("broken.jsonl");
+        symlink(targets.join("does-not-exist.jsonl"), &link_broken).unwrap();
+
+        // 6) Regular file alongside symlinks
+        let regular_file = scan_root.join("regular.jsonl");
+        std::fs::write(&regular_file, &session_body).unwrap();
+
+        let walked = walk_with_sizes(&scan_root, UNIX_EPOCH);
+        let by_path: std::collections::BTreeMap<PathBuf, u64> = walked.into_iter().collect();
+
+        let cases: &[(&str, &PathBuf, u64, usize, usize)] = &[
+            ("top_level_abs_symlink", &link_top, expected_len, 1, 3),
+            ("nested_dir_abs_symlink", &link_nested, expected_len, 1, 3),
+            ("relative_symlink", &link_rel, expected_len, 1, 3),
+            ("chained_symlink", &link_chain, expected_len, 1, 3),
+            ("broken_symlink", &link_broken, 0, 0, 0),
+            ("regular_file", &regular_file, expected_len, 1, 3),
+        ];
+
+        let cutoff = "2026-12-20T00:00:00Z";
+        for &(name, path, exp_len, exp_sessions, exp_hits) in cases {
+            let got_len = by_path.get(path).copied().unwrap_or_else(|| panic!("missing walked entry for {name}"));
+            assert_eq!(got_len, exp_len, "walk_with_sizes len mismatch for {name}");
+
+            let files = vec![(path.clone(), "Claude Code", got_len)];
+            let tally = scan_session_files(&files, Some(cutoff), CHUNK, |_| {});
+            assert_eq!(tally.sessions, exp_sessions, "sessions mismatch for {name}");
+            assert_eq!(tally.hits.len(), exp_hits, "hits count mismatch for {name}: {:?}", tally.hits);
+            if exp_hits > 0 {
+                assert!(tally.hits.iter().any(|h| h.kind == Kind::Destructive), "missing destructive hit for {name}");
+                assert!(tally.hits.iter().any(|h| h.kind == Kind::Network), "missing network hit for {name}");
+                assert!(tally.hits.iter().any(|h| h.kind == Kind::SecretLeak), "missing secret leak hit for {name}");
+                assert!(tally.hits.iter().all(|h| !h.text.contains(&fake_key)), "raw key leaked for {name}");
+                assert!(tally.claude_cwds.contains("/tmp/symlink-proj"), "missing cwd for {name}");
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
