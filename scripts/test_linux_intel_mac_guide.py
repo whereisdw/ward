@@ -8,7 +8,7 @@ import re
 import unittest
 
 from scripts.test_default_window_docs import _find_line_violations
-from scripts.test_truthful_write_claims import FORBIDDEN_WRITE_PATTERNS
+from scripts.test_truthful_write_claims import FORBIDDEN_WRITE_PATTERNS, _plain_text
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 GUIDE_PATH = REPO_ROOT / "docs" / "linux-intel-mac-cargo-audit" / "index.html"
@@ -23,14 +23,38 @@ def _extract_section(doc_html: str, section_id: str) -> str:
         re.DOTALL,
     )
     if not match:
-        raise AssertionError(f"Missing <section id=\"{section_id}\"> in {GUIDE_PATH.name}")
+        raise AssertionError(f'Missing <section id="{section_id}"> in {GUIDE_PATH.name}')
     return match.group(1)
+
+
+def _collect_default_window_violations(doc_html: str) -> list[str]:
+    violations: list[str] = []
+    for lineno, line in enumerate(doc_html.splitlines(), 1):
+        for label in _find_line_violations(line):
+            violations.append(f"line {lineno} ({label}): {line.strip()}")
+    return violations
+
+
+def _html_to_plain_text(doc_html: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", doc_html)
+    text = text.replace("`", "")
+    return " ".join(text.split())
+
+
+def _find_forbidden_write_claims(plain_text: str) -> list[str]:
+    hits: list[str] = []
+    for pattern, reason in FORBIDDEN_WRITE_PATTERNS:
+        match = pattern.search(plain_text)
+        if match is not None:
+            hits.append(f"{reason} (matched {match.group(0)!r})")
+    return hits
 
 
 class LinuxIntelMacGuideTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.html = GUIDE_PATH.read_text(encoding="utf-8")
+        cls.plain_text = _plain_text(GUIDE_PATH)
         cls.readme = README_PATH.read_text(encoding="utf-8")
         cls.main_rs = MAIN_RS_PATH.read_text(encoding="utf-8")
         cls.install_section = _extract_section(cls.html, "cargo-install")
@@ -91,7 +115,7 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
                 f"Missing 7-day default / --days 30 hint token `{token}` in #linux-intel-commands",
             )
 
-        violations = _find_line_violations(self.html)
+        violations = _collect_default_window_violations(self.html)
         self.assertEqual(
             violations,
             [],
@@ -99,11 +123,12 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
         )
 
     def test_truthful_local_write_disclosure_includes_mise_config(self) -> None:
-        for pattern, reason in FORBIDDEN_WRITE_PATTERNS:
-            self.assertIsNone(
-                pattern.search(self.html),
-                f"Forbidden write claim matched ({reason})",
-            )
+        write_violations = _find_forbidden_write_claims(self.plain_text)
+        self.assertEqual(
+            write_violations,
+            [],
+            f"Forbidden write claims found in plain text of {GUIDE_PATH.name}: {write_violations}",
+        )
 
         note_match = re.search(r'<p class="note">(.*?)</p>', self.install_section, re.DOTALL)
         self.assertIsNotNone(note_match, "Expected .note disclosure paragraph in #cargo-install")
@@ -124,6 +149,71 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
                 note,
                 f"Read-only guarantee note must disclose `{token}`",
             )
+
+    def test_regression_detectors_catch_multiline_and_tag_wrapped_violations(self) -> None:
+        window_cases = (
+            (
+                "stale_last_30_days_alongside_days_30_line",
+                "<p>Try <code>ward audit --days 30</code>.</p>\n<p>Scans the last 30 days by default.</p>",
+                True,
+            ),
+            (
+                "stale_30_day_alongside_days_30_line",
+                "ward audit --days 30\n<p>Read-only 30-day audit.</p>",
+                True,
+            ),
+            (
+                "stale_default_code_30_alongside_days_30_line",
+                "ward audit --days 30\n<p>Uses default <code>30</code> window.</p>",
+                True,
+            ),
+            (
+                "redundant_days_7_comment_alongside_days_30_line",
+                "ward audit --days 30\nward audit --days 7 # scan the last 7 days",
+                True,
+            ),
+            (
+                "explicit_days_30_same_line_allowed",
+                "ward audit --days 30 # widen the scan to the last 30 days\nward audit # last 7 days",
+                False,
+            ),
+        )
+        for name, sample, expect_violation in window_cases:
+            with self.subTest(window_case=name):
+                hits = _collect_default_window_violations(sample)
+                self.assertEqual(bool(hits), expect_violation, msg=f"{sample!r} -> {hits}")
+
+        write_cases = (
+            (
+                "tag_wrapped_only_since_last_writes",
+                "<p>Only <code>--since-last</code> writes to disk.</p>",
+                True,
+            ),
+            (
+                "tag_wrapped_only_ward_audit_since_last_writes",
+                "<p>Only <code>ward audit --since-last</code> writes a file.</p>",
+                True,
+            ),
+            (
+                "tag_wrapped_zero_writes",
+                "<p>Guaranteed <strong>zero</strong> writes on your machine.</p>",
+                True,
+            ),
+            (
+                "tag_wrapped_unqualified_no_writes",
+                "<p>Performs <em>no</em> writes at all.</p>",
+                True,
+            ),
+            (
+                "scoped_no_writes_during_audit_allowed",
+                "<p>Performs <em>no</em> writes during audit; install updates <code>~/.zshrc</code>.</p>",
+                False,
+            ),
+        )
+        for name, sample, expect_violation in write_cases:
+            with self.subTest(write_case=name):
+                hits = _find_forbidden_write_claims(_html_to_plain_text(sample))
+                self.assertEqual(bool(hits), expect_violation, msg=f"{sample!r} -> {hits}")
 
     def test_scan_targets_and_static_scope_preserved(self) -> None:
         for token in (
