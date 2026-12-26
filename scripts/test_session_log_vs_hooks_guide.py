@@ -112,11 +112,20 @@ class SessionLogVsHooksGuideTests(unittest.TestCase):
         combine_sec = _section_html(self.html, "combine-both")
         install_sec = _section_html(self.html, "install-and-run")
 
+        for section_name, section in (("#combine-both", combine_sec), ("#install-and-run", install_sec)):
+            with self.subTest(section=section_name):
+                self.assertIn("v0.1.69", section)
+                self.assertIn("v0.1.68", section)
+                self.assertIn("30 days", section)
+                self.assertIn("--days 30", section)
+
         self.assertIn("defaults to the last 7 days", combine_sec)
-        self.assertIn("--days 30", combine_sec)
         self.assertIn("default 7-day audit", install_sec)
-        self.assertIn("ward audit --days 30", install_sec)
-        self.assertIn("days &lt; 30", install_sec)
+        self.assertIn("v0.1.69+", install_sec)
+        self.assertIn("normal <code>ward audit</code> output with sessions found", install_sec)
+        self.assertIn("--since-last</code> deltas omit it", install_sec)
+        self.assertIn("--days 365", install_sec)
+        self.assertNotIn("(hinted when scanning <code>days &lt; 30</code>)", install_sec)
 
         violations = []
         for lineno, line in enumerate(self.html.splitlines(), 1):
@@ -124,7 +133,76 @@ class SessionLogVsHooksGuideTests(unittest.TestCase):
                 violations.append(f"{GUIDE.relative_to(ROOT)}:{lineno} ({label}): {line.strip()}")
         self.assertEqual(violations, [], msg="\n".join(violations))
 
-        self.assertIn("Older history? Try: ward audit --days 30", self.main_rs)
+        prod_rs = self.main_rs.split("\n#[cfg(test)]\nmod tests {", 1)[0]
+        for prod_token in (
+            "const DEFAULT_DAYS: u64 = 7;",
+            "const WIDER_HISTORY_DAYS: u64 = 30;",
+            "if !is_since_last_delta && days < WIDER_HISTORY_DAYS",
+            "Older history? Try: ward audit --days {WIDER_HISTORY_DAYS}",
+            "Older history? Try: ward audit --days 365",
+        ):
+            with self.subTest(prod_token=prod_token):
+                self.assertIn(prod_token, prod_rs)
+
+    def test_version_and_hint_scope_claim_guard_table(self) -> None:
+        """Table-driven guard over the defect class: unqualified 7-day defaults or overly broad --days 30 hints."""
+
+        def check_claims(snippet: str) -> list[str]:
+            errors: list[str] = []
+            text = re.sub(r"<[^>]+>", "", snippet).replace("&lt;", "<")
+            if re.search(r"\b(?:defaults?\s+to\s+(?:the\s+last\s+)?7\s+days|default\s+7-day|7\s+days\s+by\s+default)\b", text, re.I):
+                if "v0.1.69" not in text:
+                    errors.append("missing_v0_1_69_qualification")
+                if not re.search(r"(?:earlier\s+releases|v0\.1\.68).*?30\s+days|30\s+days\s+in\s+earlier\s+releases", text, re.I):
+                    errors.append("missing_earlier_release_30d_note")
+            if re.search(r"hinted\s+when\s+scanning\s+days\s*<\s*30", text, re.I):
+                errors.append("overly_broad_hint_condition")
+            if "--days 30" in text and "hint" in text.lower():
+                if not re.search(r"normal\s+ward\s+audit\s+output\s+with\s+sessions\s+found", text, re.I):
+                    errors.append("unscoped_days_30_hint")
+            return errors
+
+        cases = [
+            (
+                "unqualified_7d_default",
+                "ward audit defaults to the last 7 days of history.",
+                ["missing_v0_1_69_qualification", "missing_earlier_release_30d_note"],
+            ),
+            (
+                "qualified_7d_missing_earlier_30d",
+                "Starting in v0.1.69, ward audit defaults to the last 7 days.",
+                ["missing_earlier_release_30d_note"],
+            ),
+            (
+                "overly_broad_hint_phrase",
+                "Starting in v0.1.69, run a default 7-day audit (earlier releases scan 30 days) with --days 30 (hinted when scanning days < 30).",
+                ["overly_broad_hint_condition", "unscoped_days_30_hint"],
+            ),
+            (
+                "unscoped_hint_without_normal_sessions_guard",
+                "Starting in v0.1.69, ward audit defaults to the last 7 days (v0.1.68 defaults to 30 days) and prints a --days 30 hint.",
+                ["unscoped_days_30_hint"],
+            ),
+            (
+                "valid_cli_comment_line",
+                "ward audit # scan the last 7 days by default in v0.1.69+ (30 days in earlier releases; --days 30 to widen)",
+                [],
+            ),
+            (
+                "valid_combine_both_section",
+                _section_html(self.html, "combine-both"),
+                [],
+            ),
+            (
+                "valid_install_and_run_section",
+                _section_html(self.html, "install-and-run"),
+                [],
+            ),
+        ]
+
+        for name, snippet, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(check_claims(snippet), expected)
 
 
 if __name__ == "__main__":

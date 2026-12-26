@@ -378,7 +378,7 @@
           <li><strong>Verify that your guardrails worked:</strong> Even with strict <code>.claude/settings.json</code> rules or <code>PreToolUse</code> hooks, a daily <code>ward audit --since-last</code> confirms whether any agent still touched <code>~/.ssh</code>, <code>.env</code>, or cloud credentials, leaked a key into tool output, ran <code>rm -rf</code> / <code>git reset --hard</code> / <code>DROP TABLE</code>, or called outbound <code>curl</code> / <code>ssh</code> / <code>git push</code>.</li>
           <li><strong>Catch compound shell chains:</strong> <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies.</li>
           <li><strong>Keep secrets safe in audit output:</strong> Every live-looking API key or private key matched in tool input or output is always printed as <code>[masked]</code> — never echoed raw.</li>
-          <li><strong>Zero config to start:</strong> <code>ward audit</code> defaults to the last 7 days of history for fast first results (and prints a <code>--days 30</code> hint when scanning shorter windows) before you write a single hook script.</li>
+          <li><strong>Zero config to start:</strong> Starting in <code>v0.1.69</code>, <code>ward audit</code> defaults to the last 7 days of history for fast first results (earlier releases such as <code>v0.1.68</code> default to 30 days), and normal <code>ward audit</code> output with sessions found prints a <code>--days 30</code> hint at the end before you write a single hook script.</li>
         </ul>
       </section>
 
@@ -392,8 +392,8 @@
         <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only):</p>
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
-        <p>Run a default 7-day audit, widen to 30 days with <code>--days 30</code> (hinted when scanning <code>days &lt; 30</code>), or run a daily delta check directly in your terminal:</p>
-        <pre><code>ward audit                    # scan the last 7 days by default (read-only)
+        <p>Starting in <code>v0.1.69</code>, run a default 7-day audit (earlier releases such as <code>v0.1.68</code> scan 30 days by default), widen with <code>--days 30</code> (normal <code>ward audit</code> output with sessions found prints a <code>--days 30</code> hint at the end when scanning <code>days &lt; 30</code>; <code>--since-last</code> deltas omit it and 0-session runs suggest <code>--days 365</code>), or run a daily delta check directly in your terminal:</p>
+        <pre><code>ward audit                    # scan the last 7 days by default in v0.1.69+ (30 days in earlier releases; --days 30 to widen)
 ward audit --days 30          # widen the lookback window to 30 days
 ward audit --since-last       # show only new risks since your previous local checkpoint
 ward audit --days 7 --json    # explicit 7-day JSON counts for scripts
