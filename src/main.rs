@@ -3187,9 +3187,11 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 fn extract_new_claude_cwd_bytes(line: &[u8], existing: &BTreeSet<String>) -> Option<String> {
     const NEEDLE: &[u8] = b"\"cwd\"";
+    const OVERLAP: usize = NEEDLE.len() - 1;
     // In real Claude Code logs, "cwd" sits either near the tail (~74%, after "message")
     // or near the head (~26%, before "message"). Probe both small windows first so huge
-    // multi-hundred-KB lines avoid scanning the full message body.
+    // multi-hundred-KB lines avoid scanning the full message body, overlapping each cut
+    // by `NEEDLE.len() - 1` (4 bytes) so a key straddling 1024 or `len - 2048` is never missed.
     let tail_start = line.len().saturating_sub(2048);
     let mut end = line.len();
     while end > tail_start {
@@ -3198,28 +3200,29 @@ fn extract_new_claude_cwd_bytes(line: &[u8], existing: &BTreeSet<String>) -> Opt
         if let Some(res) = extract_new_cwd_at_bytes(line, key_pos, existing) {
             return res;
         }
-        end = key_pos;
+        end = key_pos + 1;
     }
     if tail_start > 0 {
         let head_end = tail_start.min(1024);
+        let head_search_end = (head_end + OVERLAP).min(line.len());
         let mut pos = 0;
         while pos < head_end {
-            let Some(rel) = find_bytes(&line[pos..head_end], NEEDLE) else { break };
+            let Some(rel) = find_bytes(&line[pos..head_search_end], NEEDLE) else { break };
             let key_pos = pos + rel;
             if let Some(res) = extract_new_cwd_at_bytes(line, key_pos, existing) {
                 return res;
             }
-            pos = key_pos + NEEDLE.len();
+            pos = key_pos + 1;
         }
         if tail_start > head_end {
-            let mut mid_end = tail_start;
+            let mut mid_end = (tail_start + OVERLAP).min(line.len());
             while mid_end > head_end {
                 let Some(rel) = rfind_bytes(&line[head_end..mid_end], NEEDLE) else { break };
                 let key_pos = head_end + rel;
                 if let Some(res) = extract_new_cwd_at_bytes(line, key_pos, existing) {
                     return res;
                 }
-                mid_end = key_pos;
+                mid_end = key_pos + 1;
             }
         }
     }
@@ -8782,6 +8785,71 @@ mod hotpath_parallel_tests {
                 expected_in_window,
                 "has_line_timestamp_in_window mismatch for case {name}"
             );
+        }
+    }
+
+    #[test]
+    fn claude_cwd_extraction_handles_all_window_boundaries() {
+        // Build a non-action Claude JSONL line of exact target length where `"cwd"` starts at `target_offset`.
+        fn build_line_with_cwd_at(total_len: usize, target_offset: usize, cwd: &str, escaped_prefix: bool) -> String {
+            let prefix_open = if escaped_prefix {
+                r#"{"type":"user","note":"fake \"cwd\":\"/bad\" "#
+            } else {
+                r#"{"type":"user","note":""#
+            };
+            let mid = format!(r#"","cwd":"{cwd}","timestamp":"2026-12-22T10:00:00Z","pad":""#);
+            let suffix_close = r#""}"#;
+            // `"cwd"` starts right after `prefix_open` + pad1 + `",` (2 bytes).
+            let pad1_len = target_offset.checked_sub(prefix_open.len() + 2).expect("target_offset too small");
+            let mut line = String::with_capacity(total_len + 64);
+            line.push_str(prefix_open);
+            for _ in 0..pad1_len {
+                line.push('a');
+            }
+            assert_eq!(line.len() + 2, target_offset);
+            line.push_str(&mid);
+            let remaining = total_len.saturating_sub(line.len() + suffix_close.len());
+            for _ in 0..remaining {
+                line.push('b');
+            }
+            line.push_str(suffix_close);
+            assert_eq!(line.len(), total_len);
+            assert_eq!(&line.as_bytes()[target_offset..target_offset + 5], b"\"cwd\"");
+            line
+        }
+
+        let total_len = 4000usize;
+        let tail_start = total_len - 2048; // 1952
+        let cases: &[(&str, usize, bool)] = &[
+            ("head_interior", 200, false),
+            ("head_boundary_1020", 1020, false),
+            ("head_boundary_1021", 1021, false),
+            ("head_boundary_1022", 1022, false),
+            ("head_boundary_1023", 1023, false),
+            ("head_boundary_1024", 1024, false),
+            ("mid_interior", 1500, false),
+            ("tail_boundary_minus_4", tail_start - 4, false),
+            ("tail_boundary_minus_3", tail_start - 3, false),
+            ("tail_boundary_minus_2", tail_start - 2, false),
+            ("tail_boundary_minus_1", tail_start - 1, false),
+            ("tail_boundary_exact", tail_start, false),
+            ("tail_interior", 3500, false),
+            ("escaped_cwd_before_head_straddle", 1022, true),
+            ("escaped_cwd_before_tail_straddle", tail_start - 2, true),
+        ];
+
+        let cutoff = "2026-12-20T00:00:00Z";
+        for &(name, offset, escaped_prefix) in cases {
+            let cwd = format!("/tmp/proj-{name}");
+            let line = build_line_with_cwd_at(total_len, offset, &cwd, escaped_prefix);
+            let got = extract_new_claude_cwd_bytes(line.as_bytes(), &BTreeSet::new());
+            assert_eq!(got.as_deref(), Some(cwd.as_str()), "cwd missed for case {name} at offset {offset}");
+
+            // Verify end-to-end scan_line populates claude_cwds on non-action Claude lines.
+            let mut t = Tally::default();
+            scan_line(&line, "Claude Code", Some(cutoff), &mut t);
+            assert!(t.in_window, "in_window false for case {name}");
+            assert!(t.claude_cwds.contains(&cwd), "scan_line missed cwd for case {name} at offset {offset}");
         }
     }
 }
