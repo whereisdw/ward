@@ -11,6 +11,7 @@ disclosures, and zero forbidden strings or external scripts/stylesheets.
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import pathlib
 import re
@@ -103,6 +104,79 @@ def _extract_json_ld(doc_html: str) -> list[dict]:
     return [json.loads(block) for block in blocks]
 
 
+_SINCE_LAST_CMD_RE = re.compile(r"\bward\s+audit\b[^\n#]*--since-last\b")
+_TIME_BOUNDARY_COMMENT_RE = re.compile(
+    r"^#.*\b(?:next\s+morning|tomorrow|next\s+day|morning\s+after|later\s+day)\b",
+    re.IGNORECASE,
+)
+_CHAINED_SINCE_LAST_RE = re.compile(
+    r"\bward\s+audit\b[^\n#]*--since-last\b[^\n#]*(?:&&|;)\s*ward\s+audit\b[^\n#]*--since-last\b"
+)
+
+
+def _find_since_last_double_run_violations(doc_html: str) -> list[str]:
+    """Reject code blocks that run --since-last twice in the same morning/session.
+
+    Every `ward audit --since-last` invocation (including --share, --markdown,
+    --json) immediately advances ~/.local/state/ward/last-audit.json, so a
+    second uncommented --since-last run in the same session diffs against the
+    checkpoint just saved and drops overnight risks.
+    """
+    violations: list[str] = []
+    for block in re.findall(r"<pre>\s*<code\b[^>]*>(.*?)</code>\s*</pre>", doc_html, flags=re.DOTALL | re.IGNORECASE):
+        text = html_lib.unescape(block)
+        since_last_in_phase = 0
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("#"):
+                if _TIME_BOUNDARY_COMMENT_RE.search(line):
+                    since_last_in_phase = 0
+                continue
+            if _CHAINED_SINCE_LAST_RE.search(line):
+                violations.append(f"chained --since-last double run in one line: {line}")
+                continue
+            if _SINCE_LAST_CMD_RE.search(line):
+                since_last_in_phase += 1
+                if since_last_in_phase >= 2:
+                    violations.append(
+                        f"sequential --since-last command in same phase wipes overnight delta: {line}"
+                    )
+    return violations
+
+
+_BARE_SHARE_RE = re.compile(r"\bward\s+audit\s+--share\b")
+_SINCE_LAST_SHARE_RE = re.compile(r"\bward\s+audit\s+--since-last\s+--share\b")
+_SINCE_LAST_SHARE_OUTPUT_RE = re.compile(
+    r"ward\s+audit\s+\(since\s+last\s+check\)|checked\s+\d+/7\s+days"
+)
+
+
+def _find_share_scope_mismatch_violations(doc_html: str) -> list[str]:
+    """Reject mismatched bare `ward audit --share` claims paired with `--since-last --share` output."""
+    violations: list[str] = []
+    lead_match = re.search(r'<p\s+class="lead">(.*?)</p>', doc_html, flags=re.DOTALL | re.IGNORECASE)
+    if lead_match is not None:
+        lead_text = re.sub(r"<[^>]+>", "", html_lib.unescape(lead_match.group(1)))
+        if _BARE_SHARE_RE.search(lead_text) and not _SINCE_LAST_SHARE_RE.search(lead_text):
+            violations.append("lead claims bare `ward audit --share` reviews overnight delta")
+
+    for m in re.finditer(
+        r"(<p\b[^>]*>.*?</p>)\s*<pre>\s*<code\b[^>]*>(.*?)</code>\s*</pre>",
+        doc_html,
+        flags=re.DOTALL | re.IGNORECASE,
+    ):
+        intro_text = re.sub(r"<[^>]+>", "", html_lib.unescape(m.group(1)))
+        code_text = html_lib.unescape(m.group(2))
+        if _SINCE_LAST_SHARE_OUTPUT_RE.search(code_text):
+            if not _SINCE_LAST_SHARE_RE.search(intro_text):
+                violations.append(
+                    "`(since last check)` / `checked N/7 days` share example is not introduced as `ward audit --since-last --share`"
+                )
+    return violations
+
+
 class OvernightAuditGuideTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -189,7 +263,9 @@ class OvernightAuditGuideTests(unittest.TestCase):
         workflow_sec = _section_html(self.html, "overnight-workflow")
         for token in (
             "ward audit --since-last",
-            "ward audit --since-last --share | pbcopy",
+            "# ward audit --since-last --share | pbcopy",
+            "choose ONE",
+            "updates the checkpoint",
             "~/.local/state/ward/last-audit.json",
             "~/.claude/projects/**/*.jsonl",
             "~/.codex/sessions/**/*.jsonl",
@@ -205,7 +281,9 @@ class OvernightAuditGuideTests(unittest.TestCase):
         share_sec = _section_html(self.html, "share-summary")
         for token in (
             "5-line",
+            "ward audit --since-last --share",
             "ward audit --share",
+            "last 7 days",
             "ward audit (since last check)",
             "secret-file hits",
             "live-looking secrets sent to model",
@@ -216,9 +294,13 @@ class OvernightAuditGuideTests(unittest.TestCase):
             "ward audit --since-last --share --markdown",
             "ward audit --since-last --json",
             "checkpoint_saved",
+            "also update <code>~/.local/state/ward/last-audit.json</code>",
         ):
             with self.subTest(share_token=token):
                 self.assertIn(token, share_sec)
+
+        self.assertEqual(_find_since_last_double_run_violations(self.html), [])
+        self.assertEqual(_find_share_scope_mismatch_violations(self.html), [])
 
         lidnight_sec = _section_html(self.html, "lidnight-pairing")
         for token in (
@@ -230,6 +312,97 @@ class OvernightAuditGuideTests(unittest.TestCase):
         ):
             with self.subTest(lidnight_token=token):
                 self.assertIn(token, lidnight_sec)
+
+    def test_since_last_double_run_and_share_scope_rule_tables(self) -> None:
+        double_run_cases = (
+            (
+                "sequential morning --since-last then --share",
+                "<pre><code># 1) Before bed\nward audit --since-last\n# 2) Next morning\nward audit --since-last\n# 3) Optional\nward audit --since-last --share | pbcopy</code></pre>",
+                True,
+            ),
+            (
+                "sequential morning --since-last then --markdown",
+                "<pre><code># Next morning\nward audit --since-last\nward audit --since-last --share --markdown</code></pre>",
+                True,
+            ),
+            (
+                "sequential morning --since-last then --json",
+                "<pre><code># Next morning\nward audit --since-last\nward audit --since-last --json</code></pre>",
+                True,
+            ),
+            (
+                "chained with && on one line",
+                "<pre><code>ward audit --since-last && ward audit --since-last --share</code></pre>",
+                True,
+            ),
+            (
+                "two --since-last without night/morning boundary",
+                "<pre><code>ward audit --since-last\nward audit --since-last --share</code></pre>",
+                True,
+            ),
+            (
+                "valid before bed + single morning choice with commented alt",
+                "<pre><code># 1) Before bed\nward audit --since-last\n# 2) Next morning — choose ONE\nward audit --since-last\n# ward audit --since-last --share | pbcopy</code></pre>",
+                False,
+            ),
+            (
+                "valid single morning --since-last --share",
+                "<pre><code># Next morning\nward audit --since-last --share | pbcopy</code></pre>",
+                False,
+            ),
+            (
+                "valid --since-last followed by non-checkpoint --days 1 --share",
+                "<pre><code># Next morning\nward audit --since-last\nward audit --days 1 --share</code></pre>",
+                False,
+            ),
+        )
+        for label, snippet, expect_violation in double_run_cases:
+            with self.subTest(double_run_case=label):
+                violations = _find_since_last_double_run_violations(snippet)
+                if expect_violation:
+                    self.assertTrue(violations, msg=f"expected violation for {label!r}")
+                else:
+                    self.assertEqual(violations, [], msg=f"unexpected violation for {label!r}: {violations}")
+
+        share_scope_cases = (
+            (
+                "lead uses bare --share for overnight",
+                '<p class="lead">Use <code>ward audit --since-last</code> and <code>ward audit --share</code> overnight.</p>',
+                True,
+            ),
+            (
+                "since-last output introduced as bare --share",
+                '<p>Run <code>ward audit --share</code>:</p><pre><code>ward audit (since last check) · 3 sessions\n  Read-only local scan · checked 5/7 days</code></pre>',
+                True,
+            ),
+            (
+                "checked X/7 days output introduced as bare --share",
+                '<p><code>ward audit --share</code> prints:</p><pre><code>ward audit (last 7 days)\n  Read-only local scan · checked 4/7 days</code></pre>',
+                True,
+            ),
+            (
+                "valid lead with --since-last --share",
+                '<p class="lead">Use <code>ward audit --since-last</code> or <code>ward audit --since-last --share</code> overnight.</p>',
+                False,
+            ),
+            (
+                "valid since-last output introduced with --since-last --share",
+                '<p><code>ward audit --since-last --share</code> prints (plain <code>ward audit --share</code> shows last 7 days):</p><pre><code>ward audit (since last check) · 3 sessions\n  Read-only local scan · checked 5/7 days</code></pre>',
+                False,
+            ),
+            (
+                "valid 7-day output introduced as bare --share",
+                '<p><code>ward audit --share</code> prints:</p><pre><code>ward audit (last 7 days) · 3 sessions\n  Read-only local scan · no paths or secrets included</code></pre>',
+                False,
+            ),
+        )
+        for label, snippet, expect_violation in share_scope_cases:
+            with self.subTest(share_scope_case=label):
+                violations = _find_share_scope_mismatch_violations(snippet)
+                if expect_violation:
+                    self.assertTrue(violations, msg=f"expected violation for {label!r}")
+                else:
+                    self.assertEqual(violations, [], msg=f"unexpected violation for {label!r}: {violations}")
 
     def test_install_channels_and_truthful_local_write_disclosures(self) -> None:
         install_sec = _section_html(self.html, "install-and-privacy")

@@ -78,7 +78,7 @@
         "name": "How do I audit overnight Claude Code and Codex sessions in under 1 minute each morning?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Run ward audit --since-last before leaving your MacBook for the night to save a local baseline checkpoint in ~/.local/state/ward/last-audit.json. The next morning, run ward audit --since-last again to see only new secret-file hits, [masked] leaked secrets, destructive commands, and network calls since last night's checkpoint — or add --share for a 5-line anonymous summary with counts only."
+          "text": "Run ward audit --since-last before leaving your MacBook for the night to save a local baseline checkpoint in ~/.local/state/ward/last-audit.json. The next morning, run ONE command — either ward audit --since-last for the detailed view or ward audit --since-last --share for a 5-line anonymous summary — because every --since-last run immediately updates the checkpoint, so running it twice in a row would diff against the checkpoint you just saved and show 0 overnight risks."
         }
       },
       {
@@ -294,23 +294,24 @@
     <article>
       <h1>Audit Overnight Claude Code &amp; Codex Runs in 1 Minute</h1>
       <p class="lead">
-        Leaving Claude Code or OpenAI Codex CLI running unattended on your MacBook overnight speeds up big refactors and test suites — but you still need to know what the agent touched before pushing code in the morning. Use <code>ward audit --since-last</code> and <code>ward audit --share</code> to review overnight activity in under 1 minute with <code>[masked]</code> secrets, zero network calls, and zero telemetry.
+        Leaving Claude Code or OpenAI Codex CLI running unattended on your MacBook overnight speeds up big refactors and test suites — but you still need to know what the agent touched before pushing code in the morning. Use <code>ward audit --since-last</code> or <code>ward audit --since-last --share</code> to review overnight activity in under 1 minute with <code>[masked]</code> secrets, zero network calls, and zero telemetry.
       </p>
 
       <section id="overnight-workflow">
         <h2>The 1-minute morning check after an overnight run</h2>
         <p>
-          Two commands cover the whole overnight loop without sifting through megabytes of raw JSONL transcripts:
+          Two steps cover the whole overnight loop without sifting through megabytes of raw JSONL transcripts. Because every <code>--since-last</code> invocation immediately updates <code>~/.local/state/ward/last-audit.json</code>, pick <strong>one</strong> morning command below rather than running both back-to-back:
         </p>
         <pre><code># 1) Before bed: record a clean baseline checkpoint (~/.local/state/ward/last-audit.json)
 ward audit --since-last
 
-# 2) Next morning: inspect ONLY new risks from the overnight run
+# 2) Next morning — choose ONE (each --since-last run updates the checkpoint):
+# Option A: detailed terminal view of new overnight risks
 ward audit --since-last
-
-# 3) Optional: copy a 5-line anonymous summary (counts only, no paths or secrets)
-ward audit --since-last --share | pbcopy</code></pre>
+# Option B: 5-line anonymous summary copied to clipboard (counts only, no paths or secrets)
+# ward audit --since-last --share | pbcopy</code></pre>
         <ul>
+          <li><strong>One morning <code>--since-last</code> run per checkpoint:</strong> Every <code>--since-last</code> run (including <code>--share</code>, <code>--markdown</code>, and <code>--json</code>) immediately advances <code>~/.local/state/ward/last-audit.json</code> to the current UTC timestamp. Running <code>ward audit --since-last</code> and then <code>ward audit --since-last --share</code> right afterward compares against the checkpoint you just saved and reports 0 overnight risks.</li>
           <li><strong>Delta-only morning view:</strong> <code>ward audit --since-last</code> compares local Claude Code (<code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>) and Codex (<code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>) transcripts against the UTC timestamp saved in <code>~/.local/state/ward/last-audit.json</code>.</li>
           <li><strong>Instant green light or latest examples:</strong> If nothing risky ran overnight, <code>ward</code> prints <code>No new risks since your last check</code>. Otherwise it groups new hits into four categories — secret-file touches, <code>[masked]</code> live-looking secrets sent to the model, destructive shell commands, and external network calls with distinct host counts — and shows the 5 latest examples for each.</li>
           <li><strong>Approval rules stay visible and separate:</strong> Active per-project <code>.claude/settings.local.json</code> files (from session <code>cwd</code>) are audited regardless of file <code>mtime</code>, while Codex <code>~/.codex/rules/default.rules</code> is audited when its <code>mtime</code> falls inside the active window since your checkpoint. Both report separately in <code>rules_findings</code> (see the <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules audit guide</a>).</li>
@@ -320,7 +321,7 @@ ward audit --since-last --share | pbcopy</code></pre>
       <section id="share-summary">
         <h2>5-line anonymous <code>--share</code> summary &amp; Markdown table</h2>
         <p>
-          Want to drop your morning check into Slack, a standup note, or a PR review without exposing repository paths, hostnames, or credentials? <code>ward audit --share</code> prints a fixed 5-line summary containing counts and the install URL only:
+          Want to drop your morning check into Slack, a standup note, or a PR review without exposing repository paths, hostnames, or credentials? Running <code>ward audit --since-last --share</code> as your morning check prints a fixed 5-line summary containing counts and the install URL only (plain <code>ward audit --share</code> without <code>--since-last</code> summarizes the default <code>last 7 days</code> without the <code>checked X/7 days</code> streak and leaves your checkpoint untouched):
         </p>
         <pre><code>ward audit (since last check) · 3 sessions · 214 agent actions
   0 secret-file hits · 0 live-looking secrets sent to model
@@ -328,7 +329,7 @@ ward audit --since-last --share | pbcopy</code></pre>
   Read-only local scan · checked 5/7 days · no paths or secrets included
   Install: https://github.com/whereisdw/ward</code></pre>
         <p>
-          Add <code>--markdown</code> (<code>ward audit --since-last --share --markdown</code>) when you want a ready-to-paste Markdown table, or use <code>ward audit --since-last --json</code> for local scripts and <code>jq</code> alerts (exposing <code>since_last</code>, <code>previous_check</code>, <code>checked_at</code>, <code>new_risks</code>, <code>days_checked_7d</code>, <code>checkpoint_saved</code>, and <code>rules_findings</code>; see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a> and <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>).
+          Choose <code>ward audit --since-last --share --markdown</code> when you want a ready-to-paste Markdown table, or <code>ward audit --since-last --json</code> for local scripts and <code>jq</code> alerts (exposing <code>since_last</code>, <code>previous_check</code>, <code>checked_at</code>, <code>new_risks</code>, <code>days_checked_7d</code>, <code>checkpoint_saved</code>, and <code>rules_findings</code>; see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a> and <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>). Both <code>--markdown</code> and <code>--json</code> with <code>--since-last</code> also update <code>~/.local/state/ward/last-audit.json</code> on each run, so run only one <code>--since-last</code> format per morning check — or use <code>ward audit --days 1 --share</code> if you already advanced the checkpoint.
         </p>
       </section>
 
@@ -378,7 +379,7 @@ ward audit --since-last --share</code></pre>
       <section id="faq">
         <h2>Frequently asked questions</h2>
         <p><strong>How do I audit overnight Claude Code and Codex sessions in under 1 minute each morning?</strong><br>
-        Run <code>ward audit --since-last</code> before leaving your MacBook for the night to save a baseline checkpoint in <code>~/.local/state/ward/last-audit.json</code>. The next morning, run <code>ward audit --since-last</code> to review only new risks since last night, or add <code>--share</code> for a 5-line anonymous summary.</p>
+        Run <code>ward audit --since-last</code> before leaving your MacBook for the night to save a baseline checkpoint in <code>~/.local/state/ward/last-audit.json</code>. The next morning, run <strong>one</strong> command — either <code>ward audit --since-last</code> for the detailed view or <code>ward audit --since-last --share</code> for a 5-line anonymous summary — because each <code>--since-last</code> run updates the checkpoint immediately.</p>
         <p><strong>How does <code>ward</code> pair with Lidnight Pro for lid-closed overnight MacBook runs?</strong><br>
         <code>ward</code> is free (MIT) for read-only local audits. Our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight agent runs, and <code>ward audit --since-last</code> checks what happened the next morning.</p>
         <p><strong>What does <code>ward</code> write locally, and does anything leave my Mac?</strong><br>
