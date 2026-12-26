@@ -261,16 +261,19 @@
         <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
         <p>Or install via Homebrew on Apple Silicon macOS (see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>):</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p>Or install via <strong>mise</strong> on Apple Silicon macOS (<code>mise 2026.12.18+</code> / <code>aqua-registry v4.611.0</code>; <code>mise use -g</code> adds a tool entry to <code>~/.config/mise/config.toml</code>):</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. Installing via Cargo writes only <code>~/.cargo/bin/ward</code> and Cargo's own build cache without touching your shell profile; only the Apple Silicon <code>curl</code> installer appends a <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed. Beyond install, the only local write is a small checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only audit guide</a> for full details.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. Installing via Cargo writes only <code>~/.cargo/bin/ward</code> and Cargo's own build cache without touching your shell profile; on Apple Silicon macOS, the <code>curl</code> installer appends a <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed, and <code>mise use -g</code> adds a tool entry to <code>~/.config/mise/config.toml</code>. Beyond install, the only local write is a small checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only audit guide</a> for full details.
         </p>
       </section>
 
       <section id="linux-intel-commands">
         <h2>Run local audits, daily deltas, and JSON exports</h2>
-        <p>After Cargo places <code>ward</code> in <code>~/.cargo/bin</code>, run read-only scans or wire structured counts into local shell scripts:</p>
-        <pre><code>ward audit                    # scan the last 7 days (read-only)
-ward audit --days 7           # explicit window (or --days 30 for 30 days)
+        <p>After Cargo places <code>ward</code> in <code>~/.cargo/bin</code>, <code>ward audit</code> scans the last 7 days (7-day default in <code>cargo install --git</code> builds and <code>v0.1.69+</code>). In default text output (not with <code>--json</code>, <code>--share</code>, or <code>--since-last</code> delta runs), when sessions are found in a window under 30 days, <code>ward</code> prints <code>Older history? Try: ward audit --days 30</code> so you can widen the scan on demand:</p>
+        <pre><code>ward audit                    # scan the last 7 days (7-day default, read-only)
+ward audit --days 7           # explicit 7-day window
+ward audit --days 30          # widen the scan to the last 30 days
 ward audit --since-last       # show only new risks since your previous local checkpoint
 ward audit --share --markdown # anonymous Markdown summary (no paths or secrets)
 ward audit --json             # machine-readable JSON counts for scripts</code></pre>
