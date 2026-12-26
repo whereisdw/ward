@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Offline tests for landing multi-viewport screenshots (1280x900, 1280x2200, 390x844) in scripts/walk."""
+import base64
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -31,6 +35,102 @@ def _make_exec(path: pathlib.Path, content: str) -> pathlib.Path:
     path.write_text(content, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return path
+
+
+def _load_walk_module():
+    prev = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader("ward_walk_landing_shots_mod", str(WALK_SCRIPT))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+    finally:
+        sys.dont_write_bytecode = prev
+
+
+def _fake_png(width: int, height: int) -> bytes:
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(ihdr)) + b"IHDR" + ihdr + b"\x00\x00\x00\x00" + b"\x00\x00\x00\x00IEND\xaeB`\x82"
+
+
+MOCK_CDP_CHROME_TEMPLATE = r"""
+import base64, json, os, pathlib, sys
+args = sys.argv[1:]
+cli_log = pathlib.Path({cli_log!r})
+cdp_log = pathlib.Path({cdp_log!r})
+mode = {mode!r}
+if "--remote-debugging-pipe" not in args:
+    win = None
+    shot = None
+    for a in args:
+        if a.startswith("--window-size="):
+            win = a.split("=", 1)[1]
+        elif a.startswith("--screenshot="):
+            shot = pathlib.Path(a.split("=", 1)[1])
+    if shot is None:
+        sys.exit(2)
+    shot.write_bytes({valid_png!r})
+    with cli_log.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({{"window_size": win, "name": shot.name}}) + "\n")
+    sys.exit(0)
+
+with cli_log.open("a", encoding="utf-8") as f:
+    f.write(json.dumps({{"cdp_args": args}}) + "\n")
+
+if mode == "crash":
+    sys.stderr.write("cdp chrome boom\n")
+    sys.exit(2)
+
+def send(obj):
+    os.write(4, json.dumps(obj, separators=(",", ":")).encode("utf-8") + b"\x00")
+
+buf = bytearray()
+while True:
+    chunk = os.read(3, 65536)
+    if not chunk:
+        break
+    buf.extend(chunk)
+    while b"\x00" in buf:
+        idx = buf.index(0)
+        raw = bytes(buf[:idx])
+        del buf[:idx + 1]
+        if not raw:
+            continue
+        msg = json.loads(raw.decode("utf-8"))
+        with cdp_log.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(msg) + "\n")
+        mid = msg["id"]
+        method = msg["method"]
+        sid = msg.get("sessionId")
+        if method == "Target.createTarget":
+            send({{"id": mid, "result": {{"targetId": "t-1"}}}})
+        elif method == "Target.attachToTarget":
+            send({{"id": mid, "result": {{"sessionId": "s-1"}}}})
+        elif method == "Page.enable":
+            send({{"id": mid, "sessionId": sid, "result": {{}}}})
+        elif method == "Emulation.setDeviceMetricsOverride":
+            if mode == "cdp_error":
+                send({{"id": mid, "sessionId": sid, "error": {{"code": -32000, "message": "emulation rejected"}}}})
+                sys.exit(0)
+            send({{"id": mid, "sessionId": sid, "result": {{}}}})
+        elif method == "Page.navigate":
+            send({{"id": mid, "sessionId": sid, "result": {{"frameId": "f-1"}}}})
+            send({{"method": "Page.loadEventFired", "sessionId": sid, "params": {{"timestamp": 1.0}}}})
+        elif method == "Page.captureScreenshot":
+            if mode == "empty":
+                data = ""
+            elif mode == "non_png":
+                data = base64.b64encode(b"not-a-png").decode("ascii")
+            else:
+                data = base64.b64encode({mobile_png!r}).decode("ascii")
+            send({{"id": mid, "sessionId": sid, "result": {{"data": data}}}})
+        elif method == "Browser.close":
+            send({{"id": mid, "result": {{}}}})
+            sys.exit(0)
+"""
 
 
 class WalkLandingShotsTests(unittest.TestCase):
@@ -172,6 +272,129 @@ for a in sys.argv[1:]:
                     self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
                     self.assertRegex(res.stdout, r"^FAIL\tlanding\t\d+ms\ttouches=1\t")
                     self.assertIn(expected, res.stdout.lower())
+
+    def _run_landing_with_chrome_mock(
+        self, tmp: pathlib.Path, mode: str = "ok"
+    ) -> tuple[subprocess.CompletedProcess[str], pathlib.Path, pathlib.Path, pathlib.Path, str]:
+        landing_page = tmp / "landing.html"
+        landing_page.write_text(LANDING_HTML, encoding="utf-8")
+        shot_dir = tmp / "shots"
+        cli_log = tmp / "cli.jsonl"
+        cdp_log = tmp / "cdp.jsonl"
+        body = MOCK_CDP_CHROME_TEMPLATE.format(
+            cli_log=str(cli_log),
+            cdp_log=str(cdp_log),
+            mode=mode,
+            valid_png=VALID_PNG,
+            mobile_png=_fake_png(390, 844),
+        )
+        browser = _make_exec(tmp / "mock-chrome.py", f"#!{sys.executable}\n{body}\n")
+
+        env = dict(os.environ)
+        env["WARD_WALK_REPO_URL"] = landing_page.as_uri()
+        env["WARD_WALK_BROWSER"] = str(browser)
+        env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
+        env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+        env["WARD_WALK_LANDING_ONLY"] = "1"
+        env.pop("WARD_WALK_CDP_MOBILE", None)
+
+        res = subprocess.run(
+            [sys.executable, str(WALK_SCRIPT)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        return res, shot_dir, cli_log, cdp_log, landing_page.as_uri()
+
+    def test_landing_mobile_uses_cdp_emulation_for_chrome_browsers(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-landing-cdp-") as td:
+            tmp = pathlib.Path(td)
+            res, shot_dir, cli_log, cdp_log, landing_url = self._run_landing_with_chrome_mock(tmp, mode="ok")
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            line = res.stdout.strip()
+            self.assertRegex(line, r"^OK\tlanding\t\d+ms\ttouches=1\t")
+
+            m_mobile = re.search(r"(?<![a-z_])mobile_shot=([^\s,)]+)", line)
+            self.assertIsNotNone(m_mobile, msg=f"missing mobile_shot: {line!r}")
+            mobile_path = pathlib.Path(m_mobile.group(1))
+            self.assertEqual(mobile_path.parent.resolve(), shot_dir.resolve())
+            data = mobile_path.read_bytes()
+            self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+            w, h = struct.unpack(">II", data[16:24])
+            self.assertEqual((w, h), (390, 844))
+
+            cli_entries = [
+                json.loads(row) for row in cli_log.read_text(encoding="utf-8").splitlines() if row.strip()
+            ]
+            desktop_windows = [e["window_size"] for e in cli_entries if "window_size" in e]
+            self.assertEqual(desktop_windows, ["1280,900", "1280,2200"])
+            cdp_launches = [e["cdp_args"] for e in cli_entries if "cdp_args" in e]
+            self.assertEqual(len(cdp_launches), 1)
+            cdp_args = cdp_launches[0]
+            self.assertIn("--remote-debugging-pipe", cdp_args)
+            self.assertIn("--window-size=500,844", cdp_args)
+            self.assertFalse(any(a.startswith("--screenshot=") for a in cdp_args))
+
+            cdp_msgs = [
+                json.loads(row) for row in cdp_log.read_text(encoding="utf-8").splitlines() if row.strip()
+            ]
+            methods = [m["method"] for m in cdp_msgs]
+            self.assertIn("Emulation.setDeviceMetricsOverride", methods)
+            self.assertIn("Page.navigate", methods)
+            self.assertIn("Page.captureScreenshot", methods)
+            self.assertLess(
+                methods.index("Emulation.setDeviceMetricsOverride"),
+                methods.index("Page.navigate"),
+                msg=f"emulation must be set before navigation: {methods}",
+            )
+            emul_msg = next(m for m in cdp_msgs if m["method"] == "Emulation.setDeviceMetricsOverride")
+            self.assertEqual(
+                emul_msg["params"],
+                {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True},
+            )
+            nav_msg = next(m for m in cdp_msgs if m["method"] == "Page.navigate")
+            self.assertEqual(nav_msg["params"], {"url": landing_url})
+
+    def test_landing_mobile_cdp_failure_modes(self) -> None:
+        cases = (
+            ("cdp_error", "emulation rejected"),
+            ("empty", "empty"),
+            ("non_png", "png"),
+            ("crash", "cdp chrome boom"),
+        )
+        for mode, expected in cases:
+            with self.subTest(mode=mode):
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-cdp-fail-{mode}-") as td:
+                    res, _, _, _, _ = self._run_landing_with_chrome_mock(pathlib.Path(td), mode=mode)
+                    self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
+                    self.assertRegex(res.stdout, r"^FAIL\tlanding\t\d+ms\ttouches=1\t")
+                    self.assertIn(expected, res.stdout.lower())
+
+    def test_use_cdp_for_viewport_decision_table(self) -> None:
+        mod = _load_walk_module()
+        cases = (
+            ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 390, None, True),
+            ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 1280, None, False),
+            ("/usr/bin/chromium", 390, None, True),
+            ("/tmp/mock-browser.py", 390, None, False),
+            ("/tmp/mock-browser.py", 390, "1", True),
+            ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 390, "0", False),
+        )
+        old = os.environ.get("WARD_WALK_CDP_MOBILE")
+        try:
+            for browser, width, override, expected in cases:
+                with self.subTest(browser=browser, width=width, override=override):
+                    if override is None:
+                        os.environ.pop("WARD_WALK_CDP_MOBILE", None)
+                    else:
+                        os.environ["WARD_WALK_CDP_MOBILE"] = override
+                    self.assertEqual(mod._use_cdp_for_viewport(browser, width), expected)
+        finally:
+            if old is None:
+                os.environ.pop("WARD_WALK_CDP_MOBILE", None)
+            else:
+                os.environ["WARD_WALK_CDP_MOBILE"] = old
 
 
 if __name__ == "__main__":
