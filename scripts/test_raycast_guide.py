@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Offline regression gate for docs/raycast-ai-agent-audit/index.html.
+
+Verifies that the Raycast AI Agent Audit SEO guide stays aligned with ward 0.1.68+
+behavior in src/main.rs, README.md, and test_truthful_write_claims.py:
+- mise install command (mise use -g aqua:whereisdw/ward), Apple Silicon macOS /
+  mise 2026.12.18+ scope, and ~/.config/mise/config.toml write disclosure
+- scan targets (.claude/settings.local.json in session working folders,
+  ~/.codex/rules/default.rules modified within the scan window, session JSONLs,
+  prompt history) and separate rules_findings reporting
+- ward-0084 (prebuilt Apple Silicon only, cargo install --git for others),
+  ward-0085 (no whereisdw/homebrew-tap), ward-0088 (no unlaunched ward Pro),
+  and truthful write claims (all-0010)
+"""
+import pathlib
+import re
+import sys
+import unittest
+
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from test_truthful_write_claims import FORBIDDEN_WRITE_PATTERNS, _plain_text
+
+ROOT = SCRIPTS_DIR.parent
+RAYCAST_GUIDE = ROOT / "docs" / "raycast-ai-agent-audit" / "index.html"
+MAIN_RS = ROOT / "src" / "main.rs"
+README_MD = ROOT / "README.md"
+
+
+def _section_html(html: str, section_id: str) -> str:
+    m = re.search(
+        rf'<section\b[^>]*\bid="{re.escape(section_id)}"[^>]*>(.*?)</section>',
+        html,
+        flags=re.DOTALL,
+    )
+    if m is None:
+        raise AssertionError(
+            f"missing <section id={section_id!r}> in {RAYCAST_GUIDE.relative_to(ROOT)}"
+        )
+    return m.group(1)
+
+
+class RaycastGuideTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = RAYCAST_GUIDE.read_text(encoding="utf-8")
+        cls.plain = _plain_text(RAYCAST_GUIDE)
+        cls.main_rs = MAIN_RS.read_text(encoding="utf-8")
+        cls.readme = README_MD.read_text(encoding="utf-8")
+
+    def test_cli_install_mise_and_platform_scope(self) -> None:
+        section = _section_html(self.html, "cli-install")
+        for token in (
+            "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
+            "brew install whereisdw/ward/ward",
+            "mise use -g aqua:whereisdw/ward",
+            "mise 2026.12.18+",
+            "~/.config/mise/config.toml",
+            "Apple Silicon macOS",
+            "Intel Mac, Linux",
+            "cargo install --git https://github.com/whereisdw/ward",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, section)
+
+        # Align with README.md mise command
+        self.assertIn("mise use -g aqua:whereisdw/ward", self.readme)
+
+    def test_scan_targets_and_rules_findings_match_codebase(self) -> None:
+        section = _section_html(self.html, "what-raycast-audits")
+        for token in (
+            "~/.claude/projects/**/*.jsonl",
+            "~/.codex/sessions/**/*.jsonl",
+            "~/.claude/history.jsonl",
+            "~/.codex/history.jsonl",
+            ".claude/settings.local.json",
+            "~/.codex/rules/default.rules",
+            "rules_findings",
+            "ward audit --json",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, section)
+
+        # Confirm src/main.rs actually implements these scan targets & JSON field
+        for token in ("settings.local.json", "default.rules", "rules_findings"):
+            with self.subTest(main_rs_token=token):
+                self.assertIn(token, self.main_rs)
+
+    def test_raycast_guide_accuracy_invariants_table(self) -> None:
+        section = _section_html(self.html, "what-raycast-audits")
+        ul_match = re.search(r"<ul>(.*?)</ul>", section, flags=re.DOTALL)
+        self.assertIsNotNone(ul_match, msg="missing <ul> in #what-raycast-audits")
+        assert ul_match is not None
+        ul_html = ul_match.group(1)
+        after_ul = section[ul_match.end() :]
+        after_ul_plain = " ".join(re.sub(r"<[^>]+>", " ", after_ul).split())
+        li_items = re.findall(r"<li\b[^>]*>.*?</li>", ul_html, flags=re.DOTALL)
+
+        cli_section = _section_html(self.html, "cli-install")
+        note_match = re.search(
+            r'<p class="note">(.*?)</p>', cli_section, flags=re.DOTALL
+        )
+        self.assertIsNotNone(note_match, msg="missing <p class='note'> in #cli-install")
+        assert note_match is not None
+        note_html = note_match.group(1)
+
+        cases = [
+            (
+                "four-risk-categories-list-has-4-items",
+                len(li_items) == 4,
+                f"expected 4 <li> items for executed agent actions, got {len(li_items)}",
+            ),
+            (
+                "approval-rules-described-outside-four-category-list",
+                "settings.local.json" not in ul_html
+                and "default.rules" not in ul_html
+                and "settings.local.json" in after_ul
+                and "default.rules" in after_ul
+                and "rules_findings" in after_ul,
+                "approval-rule files and rules_findings must be described in a separate <p> after </ul>",
+            ),
+            (
+                "settings-local-scoped-to-session-working-folders",
+                re.search(
+                    r"settings\.local\.json[^.]*working folder",
+                    after_ul_plain,
+                    re.IGNORECASE,
+                )
+                is not None,
+                "settings.local.json must state it applies to working folders with Claude Code sessions in the window",
+            ),
+            (
+                "default-rules-modified-within-scan-window",
+                re.search(
+                    r"default\.rules[^.]*modified[^.]*(?:scan window|last check)",
+                    after_ul_plain,
+                    re.IGNORECASE,
+                )
+                is not None,
+                "default.rules must state it is only scanned when modified within the scan window",
+            ),
+            (
+                "rules-findings-separate-from-executed-action-counts",
+                re.search(
+                    r"reported separately from the four executed agent action counts",
+                    after_ul_plain,
+                    re.IGNORECASE,
+                )
+                is not None,
+                "rules_findings must be clearly described as separate from executed agent action counts",
+            ),
+            (
+                "note-discloses-all-three-local-writes",
+                all(
+                    token in note_html
+                    for token in (
+                        "~/.zshrc",
+                        "~/.config/mise/config.toml",
+                        "~/.local/state/ward/last-audit.json",
+                    )
+                ),
+                ".note write disclosure must list ~/.zshrc, ~/.config/mise/config.toml, and ~/.local/state/ward/last-audit.json",
+            ),
+        ]
+        for label, ok, msg in cases:
+            with self.subTest(case=label):
+                self.assertTrue(ok, msg=msg)
+
+    def test_forbidden_claims_and_truthful_writes(self) -> None:
+        # ward-0084 / ward-0085 / ward-0088
+        for forbidden in (
+            "cargo install ward-audit",
+            "whereisdw/homebrew-tap",
+            "ward Pro",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, self.html)
+
+        # all-0010 truthful write claims
+        for pattern, reason in FORBIDDEN_WRITE_PATTERNS:
+            with self.subTest(reason=reason):
+                m = pattern.search(self.plain)
+                if m is not None:
+                    self.fail(
+                        f"all-0010 violation in {RAYCAST_GUIDE.relative_to(ROOT)}: "
+                        f"{reason} (matched {m.group(0)!r})"
+                    )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
