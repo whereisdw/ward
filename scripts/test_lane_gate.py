@@ -251,5 +251,190 @@ class LaneGateTests(unittest.TestCase):
                             proc.stderr.close()
 
 
+    def test_reparented_orphan_descendants_killed_table(self):
+        """Table-driven regression for descendants reparented to PID 1 before cleanup."""
+        cases = [
+            # (label, step, mode, sig, trap_clause)
+            ("cargo-SIGINT-reparented-bg", "cargo", "signal", signal.SIGINT, ""),
+            ("unittest-SIGINT-reparented-bg", "unittest", "signal", signal.SIGINT, ""),
+            ("cargo-SIGTERM-trapped-orphan", "cargo", "signal", signal.SIGTERM, "trap '' TERM; "),
+            ("unittest-SIGTERM-trapped-orphan", "unittest", "signal", signal.SIGTERM, "trap '' TERM; "),
+            ("cargo-SIGHUP-trapped-orphan", "cargo", "signal", signal.SIGHUP, "trap '' HUP; "),
+            ("unittest-SIGHUP-trapped-orphan", "unittest", "signal", signal.SIGHUP, "trap '' HUP; "),
+            ("cargo-timeout-reparented-orphan", "cargo", "timeout", None, "trap '' TERM; "),
+        ]
+        for label, step, mode, sig, trap_clause in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    pid_file = pathlib.Path(tmpdir) / "orphan.pids"
+                    # Intermediate subshell spawns stubborn grandchild and immediately exits,
+                    # reparenting the grandchild to PID 1 while the outer command still runs.
+                    orphan_cmd = (
+                        f"sh -c \"{trap_clause}sleep 60 & echo \\$! >> '{pid_file}'\"; "
+                        "sleep 60"
+                    )
+                    env = dict(os.environ)
+                    env["WARD_GATE_STEP_TIMEOUT"] = "0.4" if mode == "timeout" else "30"
+                    if step == "cargo":
+                        env["WARD_GATE_CARGO_CMD"] = orphan_cmd
+                        env["WARD_GATE_UNITTEST_CMD"] = "echo 'test_ok ... ok'"
+                    else:
+                        env["WARD_GATE_CARGO_CMD"] = "echo 'test fake::ok ... ok'"
+                        env["WARD_GATE_UNITTEST_CMD"] = orphan_cmd
+
+                    proc = subprocess.Popen(
+                        [str(LANE_GATE)],
+                        cwd=REPO_ROOT,
+                        env=env,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        start_new_session=True,
+                    )
+                    pids = []
+                    try:
+                        pids = wait_for_pids(pid_file, 1, timeout=5.0)
+                        self.assertEqual(len(pids), 1, f"{label}: orphan did not start")
+                        if mode == "signal":
+                            os.killpg(proc.pid, sig)
+                            proc.wait(timeout=5)
+                        else:
+                            proc.wait(timeout=10)
+                            self.assertEqual(proc.returncode, 124)
+                        self.assertTrue(
+                            wait_until_dead(pids[0], timeout=2.0),
+                            f"{label}: reparented orphan pid {pids[0]} survived",
+                        )
+                    finally:
+                        for pid in pids:
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        if proc.poll() is None:
+                            try:
+                                os.killpg(proc.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            proc.wait(timeout=5)
+                        if proc.stdout:
+                            proc.stdout.close()
+                        if proc.stderr:
+                            proc.stderr.close()
+
+
+    def test_pipeline_sibling_survives_timeout_and_signals_table(self):
+        """A non-descendant pipeline sibling in the same pgroup (e.g. `lane-gate | tee`) must not be killed."""
+        cases = [
+            # (label, step, mode, sig)
+            ("cargo-timeout-preserves-sibling", "cargo", "timeout", None),
+            ("unittest-timeout-preserves-sibling", "unittest", "timeout", None),
+            ("cargo-SIGTERM-preserves-sibling", "cargo", "signal", signal.SIGTERM),
+            ("cargo-SIGINT-preserves-sibling", "cargo", "signal", signal.SIGINT),
+            ("unittest-SIGINT-preserves-sibling", "unittest", "signal", signal.SIGINT),
+        ]
+        for label, step, mode, sig in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    orphan_pid_file = pathlib.Path(tmpdir) / "orphan.pids"
+                    sibling_pid_file = pathlib.Path(tmpdir) / "sibling.pid"
+                    sibling_out_file = pathlib.Path(tmpdir) / "sibling.out"
+
+                    orphan_cmd = (
+                        f"sh -c \"trap '' TERM; sleep 60 & echo \\$! >> '{orphan_pid_file}'\"; "
+                        "sleep 60"
+                    )
+                    env = dict(os.environ)
+                    env["WARD_GATE_STEP_TIMEOUT"] = "0.4" if mode == "timeout" else "30"
+                    if step == "cargo":
+                        env["WARD_GATE_CARGO_CMD"] = orphan_cmd
+                        env["WARD_GATE_UNITTEST_CMD"] = "echo 'test_ok ... ok'"
+                    else:
+                        env["WARD_GATE_CARGO_CMD"] = "echo 'test fake::ok ... ok'"
+                        env["WARD_GATE_UNITTEST_CMD"] = orphan_cmd
+
+                    # Start lane-gate as its own process group leader in the current session
+                    # (exactly like a shell job-control pipeline head: `lane-gate | tee`).
+                    gate = subprocess.Popen(
+                        [str(LANE_GATE)],
+                        cwd=REPO_ROOT,
+                        env=env,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        process_group=0,
+                    )
+                    # Start a sibling reader (like `tee -i`) in the SAME process group as lane-gate,
+                    # whose parent is this test process (not lane-gate and not PID 1).
+                    sibling_code = (
+                        "import os, pathlib, signal, sys\n"
+                        "for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):\n"
+                        "    signal.signal(s, signal.SIG_IGN)\n"
+                        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')\n"
+                        "data = sys.stdin.read()\n"
+                        "pathlib.Path(sys.argv[2]).write_text(data, encoding='utf-8')\n"
+                    )
+                    sibling = subprocess.Popen(
+                        ["python3", "-c", sibling_code, str(sibling_pid_file), str(sibling_out_file)],
+                        cwd=REPO_ROOT,
+                        stdin=gate.stdout,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        process_group=gate.pid,
+                    )
+                    assert gate.stdout is not None
+                    gate.stdout.close()
+                    orphan_pids = []
+                    try:
+                        sib_pids = wait_for_pids(sibling_pid_file, 1, timeout=5.0)
+                        self.assertEqual(len(sib_pids), 1, f"{label}: sibling did not start")
+                        orphan_pids = wait_for_pids(orphan_pid_file, 1, timeout=5.0)
+                        self.assertEqual(len(orphan_pids), 1, f"{label}: orphan did not start")
+
+                        if mode == "signal":
+                            os.killpg(gate.pid, sig)
+                            gate.wait(timeout=5)
+                        else:
+                            gate.wait(timeout=10)
+                            self.assertEqual(gate.returncode, 124)
+
+                        sibling.wait(timeout=5)
+                        self.assertEqual(
+                            sibling.returncode,
+                            0,
+                            f"{label}: pipeline sibling was killed (rc={sibling.returncode})",
+                        )
+                        if mode == "timeout":
+                            self.assertIn(
+                                "FAIL lane-gate:",
+                                sibling_out_file.read_text(encoding="utf-8"),
+                                f"{label}: sibling did not receive FAIL lane-gate output",
+                            )
+                        self.assertTrue(
+                            wait_until_dead(orphan_pids[0], timeout=2.0),
+                            f"{label}: reparented orphan pid {orphan_pids[0]} survived",
+                        )
+                    finally:
+                        for pid in orphan_pids:
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        if sibling.poll() is None:
+                            sibling.kill()
+                            sibling.wait(timeout=5)
+                        if gate.poll() is None:
+                            try:
+                                os.killpg(gate.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            gate.wait(timeout=5)
+                        if gate.stderr:
+                            gate.stderr.close()
+                        if sibling.stderr:
+                            sibling.stderr.close()
+
+
 if __name__ == "__main__":
     unittest.main()
