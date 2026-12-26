@@ -21,7 +21,7 @@ Claude Code and Codex run shell commands, read files and fetch URLs for you all 
 - commands that **reached the network** (curl, ssh, git push, npm install, web fetch) and how many hosts
 
 ```
-ward audit · last 30 days · 412 sessions · 18,204 agent actions (Claude Code 15,911 · Codex 2,293) · 2.1s
+ward audit · last 7 days · 412 sessions · 18,204 agent actions (Claude Code 15,911 · Codex 2,293) · 2.1s
 Read-only. Nothing left this Mac.
 
   ✗     37  agent actions that named a secret file   (~/.ssh, .env, cloud credentials, keychain)
@@ -53,8 +53,8 @@ Or with mise (mise 2026.12.18 or newer): `mise use -g aqua:whereisdw/ward`
 Then run:
 
 ```sh
-ward audit                   # last 30 days (read-only)
-ward audit --days 7          # shorter window
+ward audit                   # last 7 days (read-only)
+ward audit --days 30         # longer window
 ward audit --since-last      # only new risks since your last check (saves local checkpoint)
 ward audit --share           # 5-line shareable summary (counts + install link, no paths or secrets)
 ward audit --share --markdown # masked Markdown table for GitHub, Reddit, or blogs
@@ -76,7 +76,7 @@ ward audit --share --markdown | pbcopy
 Example output (counts and install link only — no file paths, hostnames, or raw secret values):
 
 ```
-ward audit (last 30 days) · 412 sessions · 18,204 agent actions
+ward audit (last 7 days) · 412 sessions · 18,204 agent actions
   37 secret-file hits · 4 live-looking secrets sent to model
   61 destructive commands · 904 network commands (58 hosts)
   Read-only local scan · no paths or secrets included
@@ -92,7 +92,7 @@ Other platforms (Intel Mac, Linux, or with Rust): `cargo install --git https://g
 /plugin install ward@ward
 ```
 
-Then run `/ward:audit` (or `/ward:audit --days 7`), `/ward:daily` (`--since-last` daily check for new risks since your last checkpoint), or `/ward:share` (5-line anonymous summary or `--markdown` table, no paths or secrets) inside Claude Code.
+Then run `/ward:audit` (or `/ward:audit --days 30`), `/ward:daily` (`--since-last` daily check for new risks since your last checkpoint), or `/ward:share` (5-line anonymous summary or `--markdown` table, no paths or secrets) inside Claude Code.
 
 ### Raycast extension
 

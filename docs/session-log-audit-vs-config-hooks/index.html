@@ -378,7 +378,7 @@
           <li><strong>Verify that your guardrails worked:</strong> Even with strict <code>.claude/settings.json</code> rules or <code>PreToolUse</code> hooks, a daily <code>ward audit --since-last</code> confirms whether any agent still touched <code>~/.ssh</code>, <code>.env</code>, or cloud credentials, leaked a key into tool output, ran <code>rm -rf</code> / <code>git reset --hard</code> / <code>DROP TABLE</code>, or called outbound <code>curl</code> / <code>ssh</code> / <code>git push</code>.</li>
           <li><strong>Catch compound shell chains:</strong> <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies.</li>
           <li><strong>Keep secrets safe in audit output:</strong> Every live-looking API key or private key matched in tool input or output is always printed as <code>[masked]</code> — never echoed raw.</li>
-          <li><strong>Zero config to start:</strong> You can audit the last 30 days of history immediately before writing a single hook script.</li>
+          <li><strong>Zero config to start:</strong> You can audit the last 7 days of history immediately before writing a single hook script.</li>
         </ul>
       </section>
 
@@ -390,7 +390,7 @@
         <pre><code>brew install whereisdw/ward/ward</code></pre>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only):</p>
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
-        <p>Run a 30-day audit or a daily delta check directly in your terminal:</p>
+        <p>Run a 7-day audit or a daily delta check directly in your terminal:</p>
         <pre><code>ward audit
 ward audit --since-last
 ward audit --days 7 --json

@@ -63,8 +63,8 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ## Common commands
 
-- `ward audit` — scan the last 30 days (read-only)
-- `ward audit --days 7` — scan a shorter window
+- `ward audit` — scan the last 7 days (read-only)
+- `ward audit --days 30` — scan a longer window
 - `ward audit --since-last` — daily delta check; show only new risks since the previous local checkpoint
 - `ward audit --share` (or `ward audit --share --since-last | pbcopy`) — 5-line anonymous summary (counts + install URL, no paths or secrets)
 - `ward audit --share --markdown` (or `ward audit --share --markdown | pbcopy`) — anonymous Markdown table summary (no paths or secrets)

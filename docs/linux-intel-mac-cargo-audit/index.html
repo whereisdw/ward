@@ -269,7 +269,7 @@
       <section id="linux-intel-commands">
         <h2>Run local audits, daily deltas, and JSON exports</h2>
         <p>After Cargo places <code>ward</code> in <code>~/.cargo/bin</code>, run read-only scans or wire structured counts into local shell scripts:</p>
-        <pre><code>ward audit                    # scan the last 30 days (read-only)
+        <pre><code>ward audit                    # scan the last 7 days (read-only)
 ward audit --days 7           # scan the last 7 days
 ward audit --since-last       # show only new risks since your previous local checkpoint
 ward audit --share --markdown # anonymous Markdown summary (no paths or secrets)

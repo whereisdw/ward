@@ -310,7 +310,7 @@
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
         <p><strong>Run your first audit and daily delta checks:</strong></p>
-        <pre><code>ward audit                    # scan the last 30 days (read-only)
+        <pre><code>ward audit                    # scan the last 7 days (read-only)
 ward audit --days 7           # scan the last 7 days
 ward audit --since-last       # show only new risks since your previous local checkpoint
 ward audit --share --markdown # copy-safe Markdown summary (no paths or secrets)
