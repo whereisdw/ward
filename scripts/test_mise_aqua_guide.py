@@ -10,10 +10,14 @@ fallback, and zero forbidden strings or external scripts/stylesheets.
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import pathlib
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 import unittest
 
 SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
@@ -80,6 +84,37 @@ def _extract_json_ld(doc_html: str) -> list[dict]:
         flags=re.DOTALL | re.IGNORECASE,
     )
     return [json.loads(block) for block in blocks]
+
+
+_HASH_CMD_RE = re.compile(
+    r"(?:^|[;&|]\s*)(?:shasum\s+-a\s*256|sha256sum|openssl\s+dgst\s+-sha256)(?P<rest>.*)$"
+)
+_EXTRACTED_BINARY_RE = re.compile(
+    r"(?:mise\s+which\b|\bwhich\s+ward\b|command\s+-v\s+ward\b|(?:^|[\s'\"])/[^\s'\"]*/ward\b|(?:^|[\s'\"])\.?/ward\b|(?:^|[\s'\"])~/[^\s'\"]*/ward\b)"
+)
+
+
+def _find_checksum_command_violations(doc_html: str) -> list[str]:
+    """Reject SHA-256 commands that hash an extracted binary instead of the .tar.gz archive."""
+    violations: list[str] = []
+    for block in re.findall(r"<code\b[^>]*>(.*?)</code>", doc_html, flags=re.DOTALL | re.IGNORECASE):
+        text = html_lib.unescape(block)
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            match = _HASH_CMD_RE.search(line)
+            if not match:
+                continue
+            rest = match.group("rest").strip()
+            operands = [tok for tok in rest.split() if not tok.startswith("-")]
+            if not operands:
+                continue
+            if _EXTRACTED_BINARY_RE.search(rest) or not any(".tar.gz" in tok for tok in operands):
+                violations.append(
+                    f"SHA-256 command hashes non-archive target (release digest covers .tar.gz only): {line}"
+                )
+    return violations
 
 
 class MiseAquaGuideTests(unittest.TestCase):
@@ -182,11 +217,75 @@ class MiseAquaGuideTests(unittest.TestCase):
             "SHA-256",
             "ward-darwin-arm64.tar.gz",
             "ward-darwin-arm64.tar.gz.sha256",
-            "shasum -a 256",
+            'curl -fsSLO "$base/ward-darwin-arm64.tar.gz"',
+            'curl -fsSLO "$base/ward-darwin-arm64.tar.gz.sha256"',
+            "shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256",
+            "mise which ward",
             "aqua-registry v4.611.0",
         ):
             with self.subTest(sha_token=token):
                 self.assertIn(token, sha_sec)
+
+        self.assertEqual(_find_checksum_command_violations(self.html), [])
+
+    def test_checksum_command_rule_table_and_archive_roundtrip(self) -> None:
+        cases = (
+            ("mise which quoted", '<pre><code>shasum -a 256 "$(mise which ward)"</code></pre>', True),
+            ("which unquoted", "<pre><code>shasum -a 256 $(which ward)</code></pre>", True),
+            ("compact flag local bin", "<pre><code>shasum -a256 ~/.local/bin/ward</code></pre>", True),
+            ("sha256sum homebrew bin", "<pre><code>sha256sum /opt/homebrew/bin/ward</code></pre>", True),
+            ("cargo bin path", "<pre><code>shasum -a 256 ~/.cargo/bin/ward</code></pre>", True),
+            ("openssl command -v", '<pre><code>openssl dgst -sha256 "$(command -v ward)"</code></pre>', True),
+            ("extracted local binary", "<pre><code>shasum -a 256 ./ward</code></pre>", True),
+            ("inline code binary hash", '<code>shasum -a 256 "$(mise which ward)"</code>', True),
+            ("valid shasum -c archive", "<pre><code>shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256</code></pre>", False),
+            ("valid shasum tarball", "<pre><code>shasum -a 256 ward-darwin-arm64.tar.gz</code></pre>", False),
+            ("valid sha256sum -c archive", "<pre><code>sha256sum -c ward-darwin-arm64.tar.gz.sha256</code></pre>", False),
+        )
+        for label, snippet, expect_violation in cases:
+            with self.subTest(case=label):
+                violations = _find_checksum_command_violations(snippet)
+                if expect_violation:
+                    self.assertTrue(violations, msg=f"expected violation for {label!r}")
+                else:
+                    self.assertEqual(violations, [], msg=f"unexpected violation for {label!r}: {violations}")
+
+        # Verify scripts/release checksum format passes `shasum -a 256 -c` on the archive
+        # and differs from the extracted binary digest.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            bin_path = tmp / "ward"
+            bin_path.write_bytes(b"#!/bin/sh\necho ward test binary\n")
+            archive = tmp / "ward-darwin-arm64.tar.gz"
+            with tarfile.open(archive, "w:gz") as tf:
+                tf.add(bin_path, arcname="ward")
+            gen = subprocess.run(
+                ["shasum", "-a", "256", "ward-darwin-arm64.tar.gz"],
+                cwd=tmp,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            sha_file = tmp / "ward-darwin-arm64.tar.gz.sha256"
+            sha_file.write_text(gen.stdout, encoding="utf-8")
+
+            verify = subprocess.run(
+                ["shasum", "-a", "256", "-c", "ward-darwin-arm64.tar.gz.sha256"],
+                cwd=tmp,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(verify.returncode, 0, msg=verify.stderr)
+            self.assertIn("ward-darwin-arm64.tar.gz: OK", verify.stdout)
+
+            bin_hash = subprocess.run(
+                ["shasum", "-a", "256", str(bin_path)],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.split()[0]
+            archive_hash = gen.stdout.split()[0]
+            self.assertNotEqual(bin_hash, archive_hash)
 
     def test_seven_day_default_scan_and_days_30_expansion(self) -> None:
         scan_sec = _section_html(self.html, "default-7-day-scan")

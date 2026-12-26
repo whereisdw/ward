@@ -326,11 +326,17 @@
         <ul>
           <li><strong>Automatic verification in mise / Aqua:</strong> <code>aqua:whereisdw/ward</code> (added in <code>aqua-registry v4.611.0</code>) fetches the official GitHub Release tarball and verifies its <code>SHA-256</code> checksum before placing <code>ward</code> on your mise shim path.</li>
           <li><strong>Automatic verification in <code>install.sh</code>:</strong> the one-line <code>curl</code> installer downloads both <code>ward-darwin-arm64.tar.gz</code> and <code>ward-darwin-arm64.tar.gz.sha256</code> and aborts if <code>shasum -a 256</code> does not match.</li>
-          <li><strong>Manual verification:</strong> you can also inspect your installed binary and compare against the release checksum at any time:</li>
+          <li><strong>Manual archive verification:</strong> download the release tarball and its checksum file and verify them with <code>shasum -a 256 -c</code> (the published digest covers the <code>.tar.gz</code> archive, not the extracted binary). Use <code>ward --version</code> and <code>mise which ward</code> to inspect the installed version and path:</li>
         </ul>
-        <pre><code>ward --version
-mise which ward
-shasum -a 256 "$(mise which ward)"</code></pre>
+        <pre><code># Verify the release archive against its published SHA-256 digest
+base=https://github.com/whereisdw/ward/releases/latest/download
+curl -fsSLO "$base/ward-darwin-arm64.tar.gz"
+curl -fsSLO "$base/ward-darwin-arm64.tar.gz.sha256"
+shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256
+
+# Inspect the installed version and mise binary path
+ward --version
+mise which ward</code></pre>
       </section>
 
       <section id="default-7-day-scan">
