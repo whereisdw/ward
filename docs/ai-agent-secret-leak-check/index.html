@@ -311,7 +311,7 @@
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
         <p><strong>Run a secret-leak check and track new findings daily:</strong></p>
         <pre><code>ward audit                    # scan the last 7 days (read-only)
-ward audit --days 7           # scan the last 7 days
+ward audit --days 7           # explicit window (or --days 30 for 30 days)
 ward audit --since-last       # show only new risks since your previous local checkpoint
 ward audit --share --markdown # copy-safe Markdown summary (no paths or secrets)
 ward audit --json             # machine-readable counts for scripts</code></pre>

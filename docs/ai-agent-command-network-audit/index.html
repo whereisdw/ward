@@ -327,7 +327,7 @@
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
         <p><strong>Audit commands and network activity locally:</strong></p>
         <pre><code>ward audit                    # scan the last 7 days (read-only)
-ward audit --days 7           # review the past 7 days
+ward audit --days 7           # explicit window (or --days 30 for 30 days)
 ward audit --since-last       # show only new risks since your previous local checkpoint
 ward audit --share --markdown # anonymous Markdown summary (no paths or secrets)
 ward audit --json             # machine-readable JSON counts for scripts</code></pre>
