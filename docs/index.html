@@ -244,6 +244,47 @@
       padding: 2px 6px;
       border-radius: 4px;
     }
+    .install-more {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(35, 48, 66, 0.7);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .install-more summary {
+      cursor: pointer;
+      color: var(--muted);
+      font-weight: 500;
+      list-style-position: outside;
+      margin-left: 14px;
+    }
+    .install-more summary:hover { color: var(--text); }
+    .install-more-list {
+      margin-top: 10px;
+      display: grid;
+      gap: 10px;
+    }
+    .install-more-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .install-more-item strong { color: var(--text); }
+    .install-more-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .install-more code {
+      font-family: var(--mono);
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.05);
+      padding: 2px 6px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     .hero-grid {
       display: grid;
       grid-template-columns: 1fr 1.45fr;
@@ -467,10 +508,32 @@
       </div>
       <div class="install-alt">
         <span>Apple Silicon macOS · no sudo · checksum verified · curl installer runs your first <code>ward audit</code> automatically · <a id="inspect-install-link" href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a></span>
-        <span>Homebrew: <code id="brew-cmd">brew install whereisdw/ward/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-brew-btn" data-copy-target="brew-cmd" aria-label="Copy Homebrew install command">Copy</button></span>
-        <span>mise (mise 2026.12.18 or newer): <code id="mise-cmd">mise use -g aqua:whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-mise-btn" data-copy-target="mise-cmd" aria-label="Copy mise install command">Copy</button></span>
-        <span>Other platforms (Rust): <code id="cargo-cmd">cargo install --git https://github.com/whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-cargo-btn" data-copy-target="cargo-cmd" aria-label="Copy Cargo install command">Copy</button></span>
       </div>
+      <details id="other-install-methods" class="install-more">
+        <summary>Other install methods &amp; integrations (Homebrew, mise, Cargo, Claude Code plugin, Raycast)</summary>
+        <div class="install-more-list">
+          <div class="install-more-item">
+            <span class="install-more-line"><strong>Homebrew:</strong> <code id="brew-cmd">brew install whereisdw/ward/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-brew-btn" data-copy-target="brew-cmd" aria-label="Copy Homebrew install command">Copy</button></span>
+          </div>
+          <div class="install-more-item">
+            <span class="install-more-line"><strong>mise (mise 2026.12.18 or newer):</strong> <code id="mise-cmd">mise use -g aqua:whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-mise-btn" data-copy-target="mise-cmd" aria-label="Copy mise install command">Copy</button></span>
+          </div>
+          <div class="install-more-item">
+            <span class="install-more-line"><strong>Other platforms (Rust):</strong> <code id="cargo-cmd">cargo install --git https://github.com/whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-cargo-btn" data-copy-target="cargo-cmd" aria-label="Copy Cargo install command">Copy</button></span>
+          </div>
+          <div class="install-more-item">
+            <strong>Claude Code plugin</strong>
+            <span class="install-more-line"><code id="plugin-marketplace-cmd">/plugin marketplace add whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-plugin-marketplace-btn" data-copy-target="plugin-marketplace-cmd" aria-label="Copy Claude Code plugin marketplace add command">Copy</button></span>
+            <span class="install-more-line"><code id="plugin-cmd">/plugin install ward@ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-plugin-btn" data-copy-target="plugin-cmd" aria-label="Copy Claude Code plugin install command">Copy</button></span>
+            <span>Run <code>/ward:audit</code>, <code>/ward:daily</code>, and <code>/ward:share</code> in-session.</span>
+          </div>
+          <div class="install-more-item">
+            <strong>Raycast extension</strong>
+            <span class="install-more-line"><code id="raycast-cmd">gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-raycast-btn" data-copy-target="raycast-cmd" aria-label="Copy Raycast extension install command">Copy</button></span>
+            <span><a href="https://github.com/whereisdw/raycast-ward">github.com/whereisdw/raycast-ward</a> — run read-only audits and check daily deltas right from Raycast on macOS.</span>
+          </div>
+        </div>
+      </details>
     </section>
 
     <section class="hero-grid">
@@ -513,17 +576,6 @@
         <code id="share-cmd">ward audit --share --since-last | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-cmd-btn" data-copy-target="share-cmd" aria-label="Copy 5-line share command">Copy</button><br>
         <code id="share-markdown-cmd">ward audit --share --markdown | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-markdown-btn" data-copy-target="share-markdown-cmd" aria-label="Copy Markdown table share command">Copy</button><br>
         5-line summary or <code>--markdown</code> table with zero paths or secrets.
-      </div>
-      <div>
-        <strong>Claude Code plugin</strong><br>
-        <code id="plugin-marketplace-cmd">/plugin marketplace add whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-plugin-marketplace-btn" data-copy-target="plugin-marketplace-cmd" aria-label="Copy Claude Code plugin marketplace add command">Copy</button><br>
-        <code id="plugin-cmd">/plugin install ward@ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-plugin-btn" data-copy-target="plugin-cmd" aria-label="Copy Claude Code plugin install command">Copy</button><br>
-        Run <code>/ward:audit</code>, <code>/ward:daily</code>, and <code>/ward:share</code> in-session.
-      </div>
-      <div>
-        <strong>Raycast extension</strong><br>
-        <code id="raycast-cmd">gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-raycast-btn" data-copy-target="raycast-cmd" aria-label="Copy Raycast extension install command">Copy</button><br>
-        <a href="https://github.com/whereisdw/raycast-ward">github.com/whereisdw/raycast-ward</a> — run read-only audits and check daily deltas right from Raycast on macOS.
       </div>
       <div id="detection-scope" class="scope-note">
         <strong>Chained shell commands &amp; static scope</strong><br>
