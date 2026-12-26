@@ -251,5 +251,77 @@ class LaneGateTests(unittest.TestCase):
                             proc.stderr.close()
 
 
+    def test_reparented_orphan_descendants_killed_table(self):
+        """Table-driven regression for descendants reparented to PID 1 before cleanup."""
+        cases = [
+            # (label, step, mode, sig, trap_clause)
+            ("cargo-SIGINT-reparented-bg", "cargo", "signal", signal.SIGINT, ""),
+            ("unittest-SIGINT-reparented-bg", "unittest", "signal", signal.SIGINT, ""),
+            ("cargo-SIGTERM-trapped-orphan", "cargo", "signal", signal.SIGTERM, "trap '' TERM; "),
+            ("unittest-SIGTERM-trapped-orphan", "unittest", "signal", signal.SIGTERM, "trap '' TERM; "),
+            ("cargo-SIGHUP-trapped-orphan", "cargo", "signal", signal.SIGHUP, "trap '' HUP; "),
+            ("unittest-SIGHUP-trapped-orphan", "unittest", "signal", signal.SIGHUP, "trap '' HUP; "),
+            ("cargo-timeout-reparented-orphan", "cargo", "timeout", None, "trap '' TERM; "),
+        ]
+        for label, step, mode, sig, trap_clause in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    pid_file = pathlib.Path(tmpdir) / "orphan.pids"
+                    # Intermediate subshell spawns stubborn grandchild and immediately exits,
+                    # reparenting the grandchild to PID 1 while the outer command still runs.
+                    orphan_cmd = (
+                        f"sh -c \"{trap_clause}sleep 60 & echo \\$! >> '{pid_file}'\"; "
+                        "sleep 60"
+                    )
+                    env = dict(os.environ)
+                    env["WARD_GATE_STEP_TIMEOUT"] = "0.4" if mode == "timeout" else "30"
+                    if step == "cargo":
+                        env["WARD_GATE_CARGO_CMD"] = orphan_cmd
+                        env["WARD_GATE_UNITTEST_CMD"] = "echo 'test_ok ... ok'"
+                    else:
+                        env["WARD_GATE_CARGO_CMD"] = "echo 'test fake::ok ... ok'"
+                        env["WARD_GATE_UNITTEST_CMD"] = orphan_cmd
+
+                    proc = subprocess.Popen(
+                        [str(LANE_GATE)],
+                        cwd=REPO_ROOT,
+                        env=env,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        start_new_session=True,
+                    )
+                    pids = []
+                    try:
+                        pids = wait_for_pids(pid_file, 1, timeout=5.0)
+                        self.assertEqual(len(pids), 1, f"{label}: orphan did not start")
+                        if mode == "signal":
+                            os.killpg(proc.pid, sig)
+                            proc.wait(timeout=5)
+                        else:
+                            proc.wait(timeout=10)
+                            self.assertEqual(proc.returncode, 124)
+                        self.assertTrue(
+                            wait_until_dead(pids[0], timeout=2.0),
+                            f"{label}: reparented orphan pid {pids[0]} survived",
+                        )
+                    finally:
+                        for pid in pids:
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        if proc.poll() is None:
+                            try:
+                                os.killpg(proc.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            proc.wait(timeout=5)
+                        if proc.stdout:
+                            proc.stdout.close()
+                        if proc.stderr:
+                            proc.stderr.close()
+
+
 if __name__ == "__main__":
     unittest.main()
