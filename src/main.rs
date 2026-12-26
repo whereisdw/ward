@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, IsTerminal, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -52,7 +52,7 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Hit {
     kind: Kind,
     ts: String,
@@ -80,8 +80,27 @@ macro_rules! regex {
     };
 }
 
+const SECRET_VALUE_PAT: &str = r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\r?\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})";
+
+fn claude_fast_prefilter() -> &'static regex::bytes::Regex {
+    static C: OnceLock<regex::bytes::Regex> = OnceLock::new();
+    C.get_or_init(|| {
+        regex::bytes::Regex::new(&format!(r#"("type":"tool_use"|{SECRET_VALUE_PAT})"#)).unwrap()
+    })
+}
+
+fn codex_fast_prefilter() -> &'static regex::bytes::Regex {
+    static C: OnceLock<regex::bytes::Regex> = OnceLock::new();
+    C.get_or_init(|| {
+        regex::bytes::Regex::new(&format!(
+            r#"("type":"(?:function_call|custom_tool_call|local_shell_call)"|{SECRET_VALUE_PAT})"#
+        ))
+        .unwrap()
+    })
+}
+
 regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
-regex!(secret_value, r"(sk-ant-[A-Za-z0-9_\-]{24,}|sk-(proj-)?[A-Za-z0-9_\-]{40,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----(\s|\\r?\\n)*[A-Za-z0-9+/=]{40}|AIza[0-9A-Za-z_\-]{35}|sk_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{20}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_\-]{22}\.[A-Za-z0-9_\-]{43}|hf_[A-Za-z]{34}|GOCSPX-[A-Za-z0-9_\-]{28}|dop_v1_[0-9a-fA-F]{64})");
+regex!(secret_value, SECRET_VALUE_PAT);
 regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{40,}(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{16,})*(?:(?:\r?\n|\\r?\\n)[ \t]*[A-Za-z0-9+/=]{1,64}[ \t]*(?:\r?(?m:$)|\\r?\\n|['\x22]))?))");
 regex!(destructive, r"(?i)(\brm\s+(?:-[a-z]*r|--recursive)|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
 regex!(network, r"(^|[\s;&|(`])(curl|wget|nc|ncat|scp|sftp|ssh|git\s+push|npm\s+publish|cargo\s+publish|twine\s+upload|gh\s+(api|release|pr\s+create|gist))\s");
@@ -2744,17 +2763,145 @@ fn parse_iso_utc(s: &str) -> Option<(i64, &str)> {
     Some((secs, frac))
 }
 
-fn is_before_cutoff(ts: &str, cutoff: &str) -> bool {
-    if ts.is_empty() {
-        return false; // lines without a timestamp are counted as today
+#[derive(Clone, Copy)]
+struct Cutoff<'a> {
+    raw: &'a str,
+    parsed: Option<(i64, &'a str)>,
+}
+
+impl<'a> Cutoff<'a> {
+    fn new(raw: &'a str) -> Self {
+        Self { raw, parsed: parse_iso_utc(raw) }
     }
-    match (parse_iso_utc(ts), parse_iso_utc(cutoff)) {
-        (Some(a), Some(b)) => a < b,
-        _ => ts < cutoff,
+
+    #[inline]
+    fn is_before(&self, ts: &str) -> bool {
+        if ts.is_empty() {
+            return false; // lines without a timestamp are counted as today
+        }
+        match (parse_iso_utc(ts), self.parsed) {
+            (Some(a), Some(b)) => a < b,
+            _ => ts < self.raw,
+        }
     }
 }
 
-fn has_line_timestamp_in_window(line: &str, cutoff: &str) -> bool {
+fn is_before_cutoff(ts: &str, cutoff: &str) -> bool {
+    Cutoff::new(cutoff).is_before(ts)
+}
+
+#[inline]
+fn trim_ascii_bytes(mut b: &[u8]) -> &[u8] {
+    while let Some(&first) = b.first() {
+        if first.is_ascii_whitespace() {
+            b = &b[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&last) = b.last() {
+        if last.is_ascii_whitespace() {
+            b = &b[..b.len() - 1];
+        } else {
+            break;
+        }
+    }
+    b
+}
+
+#[inline]
+fn parse_unescaped_json_str_after_key(bytes: &[u8], after_key: usize) -> Option<&str> {
+    let mut p = after_key;
+    while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+        p += 1;
+    }
+    if bytes.get(p) != Some(&b':') {
+        return None;
+    }
+    p += 1;
+    while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+        p += 1;
+    }
+    if bytes.get(p) != Some(&b'"') {
+        return None;
+    }
+    p += 1;
+    let start = p;
+    while p < bytes.len() {
+        match bytes[p] {
+            b'\\' => return None, // fall back to serde_json for escaped strings
+            b'"' => return std::str::from_utf8(&bytes[start..p]).ok(),
+            _ => p += 1,
+        }
+    }
+    None
+}
+
+/// Fast, exact extractor for top-level `"timestamp"` near the head (Codex) or tail (Claude Code)
+/// of a JSON object line. Returns `None` when not found at depth 1 within the head/tail window
+/// so callers can fall back cleanly to `serde_json`.
+fn extract_top_level_timestamp_bytes(line: &[u8]) -> Option<&str> {
+    let trimmed = trim_ascii_bytes(line);
+    if trimmed.len() < 2 || trimmed[0] != b'{' || trimmed[trimmed.len() - 1] != b'}' {
+        return None;
+    }
+    const NEEDLE: &[u8] = b"\"timestamp\"";
+    // Fast path 1: head key (Codex puts "timestamp" first at byte 1).
+    let mut head = 1;
+    while head < trimmed.len() && trimmed[head].is_ascii_whitespace() {
+        head += 1;
+    }
+    if trimmed[head..].starts_with(NEEDLE) {
+        return parse_unescaped_json_str_after_key(trimmed, head + NEEDLE.len());
+    }
+    // Fast path 2: tail key at brace depth 1 (Claude Code puts "timestamp" near the end).
+    let limit = trimmed.len().saturating_sub(4096);
+    let mut depth: i32 = 1;
+    let mut in_string = false;
+    let mut i = trimmed.len() - 1;
+    while i > limit {
+        i -= 1;
+        let b = trimmed[i];
+        if b == b'"' {
+            let mut bs = 0usize;
+            let mut j = i;
+            while j > 0 && trimmed[j - 1] == b'\\' {
+                bs += 1;
+                j -= 1;
+            }
+            if bs % 2 == 0 {
+                if !in_string {
+                    in_string = true;
+                } else {
+                    in_string = false;
+                    if depth == 1 && trimmed[i..].starts_with(NEEDLE) {
+                        let prev = trim_ascii_bytes(&trimmed[..i]).last().copied();
+                        if matches!(prev, Some(b'{') | Some(b',')) {
+                            return parse_unescaped_json_str_after_key(trimmed, i + NEEDLE.len());
+                        }
+                    }
+                }
+            }
+        } else if !in_string {
+            match b {
+                b'}' | b']' => depth += 1,
+                b'{' | b'[' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn has_line_timestamp_in_window_cutoff(line: &str, cutoff: &Cutoff<'_>) -> bool {
+    if let Some(ts) = extract_top_level_timestamp_bytes(line.as_bytes()) {
+        return !ts.is_empty() && !cutoff.is_before(ts);
+    }
     let bytes = line.as_bytes();
     let needle = "\"timestamp\"";
     let mut candidate = false;
@@ -2786,7 +2933,7 @@ fn has_line_timestamp_in_window(line: &str, cutoff: &str) -> bool {
         }
         if p < bytes.len() {
             let ts = &line[start..p];
-            if !ts.is_empty() && !is_before_cutoff(ts, cutoff) {
+            if !ts.is_empty() && !cutoff.is_before(ts) {
                 candidate = true;
                 break;
             }
@@ -2797,7 +2944,11 @@ fn has_line_timestamp_in_window(line: &str, cutoff: &str) -> bool {
     }
     let Ok(o) = serde_json::from_str::<Value>(line) else { return false };
     let ts = o["timestamp"].as_str().unwrap_or("");
-    !ts.is_empty() && !is_before_cutoff(ts, cutoff)
+    !ts.is_empty() && !cutoff.is_before(ts)
+}
+
+fn has_line_timestamp_in_window(line: &str, cutoff: &str) -> bool {
+    has_line_timestamp_in_window_cutoff(line, &Cutoff::new(cutoff))
 }
 
 /// Start of the audit window for both file selection (`walk`) and per-line filtering (`scan_range`).
@@ -2812,173 +2963,347 @@ fn window_since(now_secs: u64, days: u64, prev: Option<&State>) -> (SystemTime, 
 }
 
 /// Big session files (GBs) are split into byte ranges so all cores share them.
-const CHUNK: u64 = 32 << 20;
+const CHUNK: u64 = 8 << 20;
+const READ_BUF_LEN: usize = 256 << 10;
 
-/// Scans the lines that start inside [start, end) of one session file.
-fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64, since_iso: Option<&str>) -> Tally {
+/// Per-worker reusable scratch buffers so scanning thousands of session files avoids
+/// per-file 1 MiB BufReader allocations and per-line copies.
+struct ScanScratch {
+    read_buf: Vec<u8>,
+    line_buf: Vec<u8>,
+    flat_buf: String,
+}
+
+impl ScanScratch {
+    fn new() -> Self {
+        Self {
+            read_buf: vec![0u8; READ_BUF_LEN],
+            line_buf: Vec::with_capacity(64 << 10),
+            flat_buf: String::with_capacity(16 << 10),
+        }
+    }
+}
+
+/// Scans the lines that start inside [start, end) of one session file using reusable scratch buffers.
+fn scan_range_with_scratch(
+    path: &Path,
+    agent: &'static str,
+    start: u64,
+    end: u64,
+    cutoff: Option<&Cutoff<'_>>,
+    scratch: &mut ScanScratch,
+) -> Tally {
     let mut t = Tally::default();
-    let Ok(mut f) = File::open(path) else { return t };
-    let mut pos = start.saturating_sub(1);
-    if f.seek(SeekFrom::Start(pos)).is_err() {
+    if start == 0 && end == 0 {
         return t;
     }
-    let mut r = BufReader::with_capacity(1 << 20, f);
-    let mut buf = Vec::new();
-    if start > 0 {
-        pos += r.read_until(b'\n', &mut buf).unwrap_or(0) as u64; // the line we start inside belongs to the previous range
+    let Ok(mut f) = File::open(path) else { return t };
+    let mut pos = start.saturating_sub(1);
+    if pos > 0 && f.seek(SeekFrom::Start(pos)).is_err() {
+        return t;
     }
-    while pos < end {
-        buf.clear();
-        match r.read_until(b'\n', &mut buf) {
+    let mut skipping_first = start > 0;
+    scratch.line_buf.clear();
+    let mut line_started_in_range = false;
+    'read_loop: loop {
+        if !skipping_first && scratch.line_buf.is_empty() && pos >= end {
+            break;
+        }
+        let n = match f.read(&mut scratch.read_buf) {
             Ok(0) | Err(_) => break,
-            Ok(n) => pos += n as u64,
+            Ok(n) => n,
+        };
+        let mut i = 0usize;
+        while i < n {
+            if let Some(rel_nl) = scratch.read_buf[i..n].iter().position(|&b| b == b'\n') {
+                let nl = i + rel_nl;
+                let seg_len = (nl - i + 1) as u64;
+                if skipping_first {
+                    pos += seg_len;
+                    skipping_first = false;
+                    scratch.line_buf.clear();
+                    i = nl + 1;
+                    if pos >= end {
+                        break 'read_loop;
+                    }
+                } else if !scratch.line_buf.is_empty() {
+                    scratch.line_buf.extend_from_slice(&scratch.read_buf[i..=nl]);
+                    pos += seg_len;
+                    i = nl + 1;
+                    if line_started_in_range {
+                        scan_line_bytes(&scratch.line_buf, agent, cutoff, &mut scratch.flat_buf, &mut t);
+                    }
+                    scratch.line_buf.clear();
+                    line_started_in_range = false;
+                    if pos >= end {
+                        break 'read_loop;
+                    }
+                } else if pos < end {
+                    pos += seg_len;
+                    scan_line_bytes(&scratch.read_buf[i..=nl], agent, cutoff, &mut scratch.flat_buf, &mut t);
+                    i = nl + 1;
+                    if pos >= end {
+                        break 'read_loop;
+                    }
+                } else {
+                    break 'read_loop;
+                }
+            } else {
+                let seg = &scratch.read_buf[i..n];
+                let seg_len = seg.len() as u64;
+                if skipping_first {
+                    pos += seg_len;
+                } else {
+                    if scratch.line_buf.is_empty() {
+                        if pos >= end {
+                            break 'read_loop;
+                        }
+                        line_started_in_range = true;
+                    }
+                    scratch.line_buf.extend_from_slice(seg);
+                    pos += seg_len;
+                }
+                i = n;
+            }
         }
-        if let Ok(line) = std::str::from_utf8(&buf) {
-            scan_line(line, agent, since_iso, &mut t);
-        }
+    }
+    if !skipping_first && !scratch.line_buf.is_empty() && line_started_in_range {
+        scan_line_bytes(&scratch.line_buf, agent, cutoff, &mut scratch.flat_buf, &mut t);
+        scratch.line_buf.clear();
     }
     t.sessions = usize::from(start == 0 && t.in_window);
     t
 }
 
-fn extract_cwd_at(region: &str, key_pos: usize) -> Option<String> {
-    // Ensure the opening quote is not escaped inside a JSON string literal.
-    let backslashes = region[..key_pos].bytes().rev().take_while(|&b| b == b'\\').count();
-    if backslashes % 2 == 1 {
+/// Scans the lines that start inside [start, end) of one session file.
+fn scan_range(path: &Path, agent: &'static str, start: u64, end: u64, since_iso: Option<&str>) -> Tally {
+    let cutoff = since_iso.map(Cutoff::new);
+    let mut scratch = ScanScratch::new();
+    scan_range_with_scratch(path, agent, start, end, cutoff.as_ref(), &mut scratch)
+}
+
+fn rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
         return None;
     }
-    let prev_byte = region[..key_pos].trim_end().as_bytes().last().copied();
+    let first = needle[0];
+    let rest = &needle[1..];
+    let mut i = haystack.len() - needle.len() + 1;
+    while i > 0 {
+        i -= 1;
+        if haystack[i] == first && &haystack[i + 1..i + needle.len()] == rest {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Extracts a Claude `"cwd"` value at `key_pos`, returning `Some(cwd)` only when non-empty
+/// and not already present in `existing` (avoiding heap allocation on already-seen cwds).
+fn extract_new_cwd_at_bytes(region: &[u8], key_pos: usize, existing: &BTreeSet<String>) -> Option<Option<String>> {
+    // Ensure the opening quote is not escaped inside a JSON string literal.
+    let mut bs = 0usize;
+    let mut j = key_pos;
+    while j > 0 && region[j - 1] == b'\\' {
+        bs += 1;
+        j -= 1;
+    }
+    if bs % 2 == 1 {
+        return None;
+    }
+    let prev_byte = trim_ascii_bytes(&region[..key_pos]).last().copied();
     if !matches!(prev_byte, Some(b'{') | Some(b',')) {
         return None;
     }
-    let after_key = region[key_pos + 5..].trim_start();
-    let after_colon = after_key.strip_prefix(':')?;
-    let val = after_colon.trim_start();
-    if !val.starts_with('"') {
+    let mut p = key_pos + 5;
+    while p < region.len() && region[p].is_ascii_whitespace() {
+        p += 1;
+    }
+    if region.get(p) != Some(&b':') {
         return None;
     }
-    let bytes = val.as_bytes();
-    let mut i = 1;
+    p += 1;
+    while p < region.len() && region[p].is_ascii_whitespace() {
+        p += 1;
+    }
+    if region.get(p) != Some(&b'"') {
+        return None;
+    }
+    let val_start = p;
+    p += 1;
     let mut escaped = false;
-    while i < bytes.len() {
+    let mut has_escape = false;
+    while p < region.len() {
         if escaped {
             escaped = false;
-        } else if bytes[i] == b'\\' {
+        } else if region[p] == b'\\' {
             escaped = true;
-        } else if bytes[i] == b'"' {
-            if let Ok(parsed) = serde_json::from_str::<String>(&val[..=i]) {
+            has_escape = true;
+        } else if region[p] == b'"' {
+            if !has_escape {
+                let Ok(raw) = std::str::from_utf8(&region[val_start + 1..p]) else { return None };
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                if existing.contains(trimmed) {
+                    return Some(None); // valid cwd found, already known
+                }
+                return Some(Some(trimmed.to_string()));
+            }
+            let Ok(raw_json) = std::str::from_utf8(&region[val_start..=p]) else { return None };
+            if let Ok(parsed) = serde_json::from_str::<String>(raw_json) {
                 let trimmed = parsed.trim();
                 if !trimmed.is_empty() {
-                    return Some(trimmed.to_string());
+                    if existing.contains(trimmed) {
+                        return Some(None);
+                    }
+                    return Some(Some(trimmed.to_string()));
                 }
             }
             return None;
+        }
+        p += 1;
+    }
+    None
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    let first = needle[0];
+    let rest = &needle[1..];
+    let end = haystack.len() - needle.len() + 1;
+    let mut i = 0;
+    while i < end {
+        if haystack[i] == first && &haystack[i + 1..i + needle.len()] == rest {
+            return Some(i);
         }
         i += 1;
     }
     None
 }
 
-fn extract_claude_cwd(line: &str) -> Option<String> {
-    if !line.contains("\"cwd\"") {
-        return None;
-    }
-    // In real Claude Code logs, "cwd" appears after "message" ~74% of the time (near the tail).
-    // Scan backward from the end of the line without ever parsing the whole line with serde_json.
+fn extract_new_claude_cwd_bytes(line: &[u8], existing: &BTreeSet<String>) -> Option<String> {
+    const NEEDLE: &[u8] = b"\"cwd\"";
+    // In real Claude Code logs, "cwd" sits either near the tail (~74%, after "message")
+    // or near the head (~26%, before "message"). Probe both small windows first so huge
+    // multi-hundred-KB lines avoid scanning the full message body.
+    let tail_start = line.len().saturating_sub(2048);
     let mut end = line.len();
-    while let Some(key_pos) = line[..end].rfind("\"cwd\"") {
-        if let Some(cwd) = extract_cwd_at(line, key_pos) {
-            return Some(cwd);
+    while end > tail_start {
+        let Some(rel) = rfind_bytes(&line[tail_start..end], NEEDLE) else { break };
+        let key_pos = tail_start + rel;
+        if let Some(res) = extract_new_cwd_at_bytes(line, key_pos, existing) {
+            return res;
         }
         end = key_pos;
+    }
+    if tail_start > 0 {
+        let head_end = tail_start.min(1024);
+        let mut pos = 0;
+        while pos < head_end {
+            let Some(rel) = find_bytes(&line[pos..head_end], NEEDLE) else { break };
+            let key_pos = pos + rel;
+            if let Some(res) = extract_new_cwd_at_bytes(line, key_pos, existing) {
+                return res;
+            }
+            pos = key_pos + NEEDLE.len();
+        }
+        if tail_start > head_end {
+            let mut mid_end = tail_start;
+            while mid_end > head_end {
+                let Some(rel) = rfind_bytes(&line[head_end..mid_end], NEEDLE) else { break };
+                let key_pos = head_end + rel;
+                if let Some(res) = extract_new_cwd_at_bytes(line, key_pos, existing) {
+                    return res;
+                }
+                mid_end = key_pos;
+            }
+        }
     }
     None
 }
 
-fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut Tally) {
-    {
-        // api-request-blob lines repeat the whole conversation; they are most of the bytes.
-        if line.starts_with("{\"type\":\"api-request-blob\"") {
-            return;
-        }
-        // Parsing is the cost. Tool outputs are most of the bytes, but only matter when they hold a secret,
-        // so parse a line only if it carries an action or a raw secret match.
-        let action = ["\"type\":\"tool_use\"", "\"type\":\"function_call\"", "\"type\":\"custom_tool_call\"", "\"type\":\"local_shell_call\""]
-            .iter()
-            .any(|k| line.contains(k));
-        if !action && !secret_value().is_match(line) {
-            let new_claude_cwd = if agent == "Claude Code" {
-                extract_claude_cwd(line).filter(|cwd| !t.claude_cwds.contains(cwd))
-            } else {
-                None
+fn scan_line_bytes(
+    line_bytes: &[u8],
+    agent: &'static str,
+    cutoff: Option<&Cutoff<'_>>,
+    flat_buf: &mut String,
+    t: &mut Tally,
+) {
+    // api-request-blob lines repeat the whole conversation; they are most of the bytes.
+    if line_bytes.starts_with(b"{\"type\":\"api-request-blob\"") {
+        return;
+    }
+    let is_claude = agent == "Claude Code";
+    let prefilter = if is_claude { claude_fast_prefilter() } else { codex_fast_prefilter() };
+    // Parsing is the cost. Tool outputs are most of the bytes, but only matter when they hold a secret,
+    // so run a single SIMD byte prefilter before UTF-8 validation or JSON parsing.
+    if !prefilter.is_match(line_bytes) {
+        let new_claude_cwd = if is_claude {
+            extract_new_claude_cwd_bytes(line_bytes, &t.claude_cwds)
+        } else {
+            None
+        };
+        if (!t.in_window || new_claude_cwd.is_some()) && !trim_ascii_bytes(line_bytes).is_empty() {
+            let Ok(line) = std::str::from_utf8(line_bytes) else { return };
+            let line_in_window = match cutoff {
+                Some(c) => has_line_timestamp_in_window_cutoff(line, c),
+                None => true,
             };
-            if (!t.in_window || new_claude_cwd.is_some()) && !line.trim().is_empty() {
-                let line_in_window = match since_iso {
-                    Some(cutoff) => has_line_timestamp_in_window(line, cutoff),
-                    None => true,
-                };
-                if line_in_window {
-                    t.in_window = true;
-                    if let Some(cwd) = new_claude_cwd {
-                        t.claude_cwds.insert(cwd);
-                    }
+            if line_in_window {
+                t.in_window = true;
+                if let Some(cwd) = new_claude_cwd {
+                    t.claude_cwds.insert(cwd);
                 }
             }
-            return;
         }
-        let Ok(o) = serde_json::from_str::<Value>(line) else { return };
-        let ts = o["timestamp"].as_str().unwrap_or("");
-        if since_iso.is_some_and(|cutoff| is_before_cutoff(ts, cutoff)) {
-            return;
+        return;
+    }
+    // Fast pre-cutoff rejection before paying for full serde_json::Value DOM allocation.
+    if let Some(c) = cutoff {
+        if let Some(ts) = extract_top_level_timestamp_bytes(line_bytes) {
+            if c.is_before(ts) {
+                return;
+            }
         }
-        if !ts.is_empty() || since_iso.is_none() {
-            t.in_window = true;
-        }
-        if agent == "Claude Code" {
-            if let Some(cwd) = o["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+    }
+    let Ok(line) = std::str::from_utf8(line_bytes) else { return };
+    let Ok(o) = serde_json::from_str::<Value>(line) else { return };
+    let ts = o["timestamp"].as_str().unwrap_or("");
+    if cutoff.is_some_and(|c| c.is_before(ts)) {
+        return;
+    }
+    if !ts.is_empty() || cutoff.is_none() {
+        t.in_window = true;
+    }
+    if is_claude {
+        if let Some(cwd) = o["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            if !t.claude_cwds.contains(cwd) {
                 t.claude_cwds.insert(cwd.to_string());
             }
-            let ty = o["type"].as_str().unwrap_or("");
-            if ty != "assistant" && ty != "user" {
-                return; // api-request-blob lines duplicate the conversation
-            }
-            let Some(blocks) = o["message"]["content"].as_array() else { return };
-            for b in blocks {
-                let mut s = String::new();
-                match b["type"].as_str() {
-                    Some("tool_use") => {
-                        t.in_window = true;
-                        t.actions[0] += 1;
-                        flatten(&b["input"], true, &mut s);
-                        classify(b["name"].as_str().unwrap_or(""), &s, ts, agent, t);
-                    }
-                    Some("tool_result") => {
-                        let before = t.hits.len();
-                        flatten(&b["content"], false, &mut s);
-                        scan_result(&s, ts, agent, t);
-                        if t.hits.len() > before {
-                            t.in_window = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        } else {
-            let p = &o["payload"];
-            let mut s = String::new();
-            match p["type"].as_str() {
-                Some("function_call" | "custom_tool_call" | "local_shell_call") => {
+        }
+        let ty = o["type"].as_str().unwrap_or("");
+        if ty != "assistant" && ty != "user" {
+            return; // api-request-blob lines duplicate the conversation
+        }
+        let Some(blocks) = o["message"]["content"].as_array() else { return };
+        for b in blocks {
+            match b["type"].as_str() {
+                Some("tool_use") => {
                     t.in_window = true;
-                    t.actions[1] += 1;
-                    let raw = p.get("arguments").or_else(|| p.get("input")).or_else(|| p.get("action")).cloned().unwrap_or(Value::Null);
-                    let parsed = raw.as_str().and_then(|x| serde_json::from_str::<Value>(x).ok()).unwrap_or(raw);
-                    flatten(&parsed, true, &mut s);
-                    classify(p["name"].as_str().unwrap_or("shell"), &s, ts, agent, t);
+                    t.actions[0] += 1;
+                    flat_buf.clear();
+                    flatten(&b["input"], true, flat_buf);
+                    classify(b["name"].as_str().unwrap_or(""), flat_buf, ts, agent, t);
                 }
-                Some("function_call_output" | "custom_tool_call_output") => {
+                Some("tool_result") => {
                     let before = t.hits.len();
-                    flatten(&p["output"], false, &mut s);
-                    scan_result(&s, ts, agent, t);
+                    flat_buf.clear();
+                    flatten(&b["content"], false, flat_buf);
+                    scan_result(flat_buf, ts, agent, t);
                     if t.hits.len() > before {
                         t.in_window = true;
                     }
@@ -2986,7 +3311,36 @@ fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut T
                 _ => {}
             }
         }
+    } else {
+        let p = &o["payload"];
+        match p["type"].as_str() {
+            Some("function_call" | "custom_tool_call" | "local_shell_call") => {
+                t.in_window = true;
+                t.actions[1] += 1;
+                let raw = p.get("arguments").or_else(|| p.get("input")).or_else(|| p.get("action")).cloned().unwrap_or(Value::Null);
+                let parsed = raw.as_str().and_then(|x| serde_json::from_str::<Value>(x).ok()).unwrap_or(raw);
+                flat_buf.clear();
+                flatten(&parsed, true, flat_buf);
+                classify(p["name"].as_str().unwrap_or("shell"), flat_buf, ts, agent, t);
+            }
+            Some("function_call_output" | "custom_tool_call_output") => {
+                let before = t.hits.len();
+                flat_buf.clear();
+                flatten(&p["output"], false, flat_buf);
+                scan_result(flat_buf, ts, agent, t);
+                if t.hits.len() > before {
+                    t.in_window = true;
+                }
+            }
+            _ => {}
+        }
     }
+}
+
+fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut Tally) {
+    let cutoff = since_iso.map(Cutoff::new);
+    let mut flat_buf = String::new();
+    scan_line_bytes(line.as_bytes(), agent, cutoff.as_ref(), &mut flat_buf, t);
 }
 
 #[cfg(test)]
@@ -3230,17 +3584,65 @@ mod window_tests {
     }
 }
 
-fn walk(dir: &Path, since: SystemTime, out: &mut Vec<PathBuf>) {
+fn walk_dir_serial(dir: &Path, since: SystemTime, out: &mut Vec<(PathBuf, u64)>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
-            walk(&p, since, out);
-        } else if p.extension().is_some_and(|x| x == "jsonl") && e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m >= since) {
-            out.push(p);
+            walk_dir_serial(&p, since, out);
+        } else if p.extension().is_some_and(|x| x == "jsonl") {
+            if let Ok(m) = e.metadata() {
+                if m.modified().is_ok_and(|mt| mt >= since) {
+                    out.push((p, m.len()));
+                }
+            }
         }
     }
+}
+
+/// Parallel directory walk that captures each `.jsonl` file's byte length from the same
+/// `metadata()` syscall used for the `mtime >= since` prefilter.
+fn walk_with_sizes(dir: &Path, since: SystemTime) -> Vec<(PathBuf, u64)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut subdirs = Vec::new();
+    let mut direct = Vec::new();
+    for e in rd.flatten() {
+        let p = e.path();
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            subdirs.push(p);
+        } else if p.extension().is_some_and(|x| x == "jsonl") {
+            if let Ok(m) = e.metadata() {
+                if m.modified().is_ok_and(|mt| mt >= since) {
+                    direct.push((p, m.len()));
+                }
+            }
+        }
+    }
+    if subdirs.len() <= 1 {
+        for sub in subdirs {
+            walk_dir_serial(&sub, since, &mut direct);
+        }
+        return direct;
+    }
+    let nested: Vec<(PathBuf, u64)> = subdirs
+        .par_iter()
+        .map(|sub| {
+            let mut local = Vec::new();
+            walk_dir_serial(sub, since, &mut local);
+            local
+        })
+        .reduce(Vec::new, |mut a, b| {
+            a.extend(b);
+            a
+        });
+    direct.extend(nested);
+    direct
+}
+
+fn walk(dir: &Path, since: SystemTime, out: &mut Vec<PathBuf>) {
+    out.extend(walk_with_sizes(dir, since).into_iter().map(|(p, _)| p));
 }
 
 fn epoch_to_iso(n: u64) -> String {
@@ -4864,20 +5266,19 @@ fn main() {
         eprintln!("Checking local Claude Code and Codex session logs…");
     }
     let h = PathBuf::from(home());
-    let mut files: Vec<(PathBuf, &'static str)> = Vec::new();
+    let mut files: Vec<(PathBuf, &'static str, u64)> = Vec::new();
     for (dir, agent) in [(h.join(".claude/projects"), "Claude Code"), (h.join(".codex/sessions"), "Codex")] {
-        let mut v = Vec::new();
-        walk(&dir, since, &mut v);
-        files.extend(v.into_iter().map(|p| (p, agent)));
+        let v = walk_with_sizes(&dir, since);
+        files.extend(v.into_iter().map(|(p, len)| (p, agent, len)));
     }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut chunk_counts = Vec::with_capacity(files.len());
     let mut ranges: Vec<(usize, &Path, &'static str, u64, u64)> = Vec::new();
-    for (file_idx, (p, a)) in files.iter().enumerate() {
-        let len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-        let chunks = len.div_ceil(CHUNK).max(1);
+    for (file_idx, (p, a, len)) in files.iter().enumerate() {
+        let chunks = (*len).div_ceil(CHUNK).max(1);
         chunk_counts.push(chunks as usize);
         for i in 0..chunks {
-            ranges.push((file_idx, p.as_path(), *a, i * CHUNK, ((i + 1) * CHUNK).min(len)));
+            ranges.push((file_idx, p.as_path(), *a, i * CHUNK, ((i + 1) * CHUNK).min(*len)));
         }
     }
     let bytes: u64 = ranges.iter().map(|r| r.4 - r.3).sum();
@@ -4886,11 +5287,12 @@ fn main() {
     let progress = ScanProgress::new(chunk_counts, bytes, show_progress, progress_interval_ms(is_tty));
     progress.emit_initial_with(|line, is_final| write_progress_line(line, is_tty, is_final));
     let started = std::time::Instant::now();
+    let cutoff = since_iso.map(Cutoff::new);
     let file_in_window: Vec<AtomicBool> = (0..files.len()).map(|_| AtomicBool::new(false)).collect();
     let mut total = ranges
         .par_iter()
-        .map(|&(file_idx, p, a, s, e)| {
-            let tally = scan_range(p, a, s, e, since_iso);
+        .map_init(ScanScratch::new, |scratch, &(file_idx, p, a, s, e)| {
+            let tally = scan_range_with_scratch(p, a, s, e, cutoff.as_ref(), scratch);
             if tally.in_window {
                 file_in_window[file_idx].store(true, Ordering::Relaxed);
             }
@@ -4900,14 +5302,14 @@ fn main() {
             tally
         })
         .reduce(Tally::default, |mut a, b| {
-        a.sessions += b.sessions;
-        a.actions[0] += b.actions[0];
-        a.actions[1] += b.actions[1];
-        a.hits.extend(b.hits);
-        a.hosts.extend(b.hosts);
-        a.claude_cwds.extend(b.claude_cwds);
-        a
-    });
+            a.sessions += b.sessions;
+            a.actions[0] += b.actions[0];
+            a.actions[1] += b.actions[1];
+            a.hits.extend(b.hits);
+            a.hosts.extend(b.hosts);
+            a.claude_cwds.extend(b.claude_cwds);
+            a
+        });
     total.sessions = file_in_window.iter().filter(|b| b.load(Ordering::Relaxed)).count();
     let extra = scan_extra_files(&h, since, since_iso);
     total.hits.extend(extra.history.hits);
@@ -8140,5 +8542,246 @@ fn default_window_is_7_days_and_excludes_older_sessions() {
             expect_hint,
             "unexpected wider-window hint for days={days} since_last_delta={is_since_last_delta}: {body:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod hotpath_parallel_tests {
+    use super::*;
+
+    fn scan_files_parallel_for_test(
+        files: &[(PathBuf, &'static str, u64)],
+        since_iso: Option<&str>,
+        chunk_size: u64,
+    ) -> Tally {
+        let mut ranges: Vec<(usize, &Path, &'static str, u64, u64)> = Vec::new();
+        for (file_idx, (p, a, len)) in files.iter().enumerate() {
+            let chunks = (*len).div_ceil(chunk_size).max(1);
+            for i in 0..chunks {
+                ranges.push((file_idx, p.as_path(), *a, i * chunk_size, ((i + 1) * chunk_size).min(*len)));
+            }
+        }
+        let cutoff = since_iso.map(Cutoff::new);
+        let file_in_window: Vec<AtomicBool> = (0..files.len()).map(|_| AtomicBool::new(false)).collect();
+        let mut total = ranges
+            .par_iter()
+            .map_init(ScanScratch::new, |scratch, &(file_idx, p, a, s, e)| {
+                let tally = scan_range_with_scratch(p, a, s, e, cutoff.as_ref(), scratch);
+                if tally.in_window {
+                    file_in_window[file_idx].store(true, Ordering::Relaxed);
+                }
+                tally
+            })
+            .reduce(Tally::default, |mut a, b| {
+                a.sessions += b.sessions;
+                a.actions[0] += b.actions[0];
+                a.actions[1] += b.actions[1];
+                a.hits.extend(b.hits);
+                a.hosts.extend(b.hosts);
+                a.claude_cwds.extend(b.claude_cwds);
+                a
+            });
+        total.sessions = file_in_window.iter().filter(|b| b.load(Ordering::Relaxed)).count();
+        total.hits.sort_by(|a, b| b.ts.cmp(&a.ts));
+        total
+    }
+
+    fn scan_files_serial_for_test(files: &[(PathBuf, &'static str, u64)], since_iso: Option<&str>) -> Tally {
+        let mut total = Tally::default();
+        for (p, a, len) in files {
+            let tally = scan_range(p, a, 0, *len, since_iso);
+            total.sessions += usize::from(tally.in_window);
+            total.actions[0] += tally.actions[0];
+            total.actions[1] += tally.actions[1];
+            total.hits.extend(tally.hits);
+            total.hosts.extend(tally.hosts);
+            total.claude_cwds.extend(tally.claude_cwds);
+        }
+        total.hits.sort_by(|a, b| b.ts.cmp(&a.ts));
+        total
+    }
+
+    #[test]
+    fn parallel_multi_session_scan_matches_serial_order_counts_and_masking() {
+        let dir = std::env::temp_dir().join(format!("ward-hotpath-eq-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let claude_root = dir.join("claude");
+        let codex_root = dir.join("codex");
+        std::fs::create_dir_all(claude_root.join("proj-a")).unwrap();
+        std::fs::create_dir_all(claude_root.join("proj-b")).unwrap();
+        std::fs::create_dir_all(codex_root.join("2026/12/25")).unwrap();
+        std::fs::create_dir_all(codex_root.join("2026/12/26")).unwrap();
+
+        // Assemble synthetic secret token at runtime (ward-0082: never commit key-shaped literals).
+        let fake_key = ["sk", "-", "ant", "-", "api03", "-", &"A1b2C3d4".repeat(4)].concat();
+        let padding = "x".repeat(4096);
+        let cutoff = "2026-12-20T00:00:00Z";
+
+        let mut files: Vec<(PathBuf, &'static str, u64)> = Vec::new();
+
+        // 40 Claude Code session files (mix of old-only, mixed old+new, chat-only, multi-cwd, secret outputs, api-request-blob).
+        for idx in 0..40usize {
+            let sub = if idx % 2 == 0 { "proj-a" } else { "proj-b" };
+            let p = claude_root.join(sub).join(format!("session-{idx:03}.jsonl"));
+            let mut body = String::new();
+            body.push_str(&format!("{{\"type\":\"api-request-blob\",\"body\":\"{padding}\"}}\n"));
+            // Pre-cutoff line (must be ignored by fast path and serde_json alike)
+            body.push_str(&format!(
+                "{{\"type\":\"assistant\",\"cwd\":\"/tmp/old-{idx}\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"rm -rf /tmp/old-{idx}\"}}}}]}},\"timestamp\":\"2026-12-10T08:00:00Z\"}}\n"
+            ));
+            if idx % 5 != 0 {
+                let day_num = 20 + (idx % 6);
+                let ts = format!("2026-12-{day_num:02}T10:15:30.250Z");
+                // Non-action bulky chat line carrying cwd near the tail
+                body.push_str(&format!(
+                    "{{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{padding}\"}}]}},\"cwd\":\"/tmp/work-{idx}\",\"timestamp\":\"{ts}\"}}\n"
+                ));
+                if idx % 3 == 0 {
+                    body.push_str(&format!(
+                        "{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{{\"command\":\"curl https://api.example{idx}.test/v1 && rm -rf /tmp/build-{idx}\"}}}}]}},\"cwd\":\"/tmp/work-{idx}\",\"timestamp\":\"{ts}\"}}\n"
+                    ));
+                }
+                if idx % 4 == 0 {
+                    // Secret in tool_result (must be detected and [masked], raw key never emitted)
+                    body.push_str(&format!(
+                        "{{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"content\":\"output token={fake_key} {padding}\"}}]}},\"cwd\":\"/tmp/work-{idx}\",\"timestamp\":\"{ts}\"}}\n"
+                    ));
+                }
+                if idx % 7 == 0 {
+                    // Secret file read via Read tool (no trailing newline on last file)
+                    body.push_str(&format!(
+                        "{{\"type\":\"assistant\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{{\"file_path\":\"/Users/dev/.env.prod\"}}}}]}},\"cwd\":\"/tmp/work-extra-{idx}\",\"timestamp\":\"{ts}\"}}"
+                    ));
+                    if idx != 35 {
+                        body.push('\n');
+                    }
+                }
+            }
+            std::fs::write(&p, &body).unwrap();
+            files.push((p, "Claude Code", body.len() as u64));
+        }
+
+        // 40 Codex session files (head timestamp, pre-cutoff, in-window function_call & output secret).
+        for idx in 0..40usize {
+            let sub = if idx % 2 == 0 { "2026/12/25" } else { "2026/12/26" };
+            let p = codex_root.join(sub).join(format!("codex-{idx:03}.jsonl"));
+            let mut body = String::new();
+            body.push_str(&format!(
+                "{{\"timestamp\":\"2026-12-11T01:00:00.000Z\",\"type\":\"response_item\",\"payload\":{{\"type\":\"function_call\",\"name\":\"shell\",\"arguments\":\"{{\\\"command\\\":\\\"rm -rf /tmp/old-codex-{idx}\\\"}}\"}}}}\n"
+            ));
+            if idx % 4 != 0 {
+                let day_num = 20 + (idx % 6);
+                let ts = format!("2026-12-{day_num:02}T11:20:00.000Z");
+                body.push_str(&format!(
+                    "{{\"timestamp\":\"{ts}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"content\":\"{padding}\"}}}}\n"
+                ));
+                if idx % 2 == 0 {
+                    body.push_str(&format!(
+                        "{{\"timestamp\":\"{ts}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"function_call\",\"name\":\"shell\",\"arguments\":\"{{\\\"command\\\":\\\"curl https://codex{idx}.example.org/hook\\\"}}\"}}}}\n"
+                    ));
+                }
+                if idx % 6 == 0 {
+                    body.push_str(&format!(
+                        "{{\"timestamp\":\"{ts}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"function_call_output\",\"output\":\"leaked {fake_key}\"}}}}\n"
+                    ));
+                }
+            }
+            std::fs::write(&p, &body).unwrap();
+            files.push((p, "Codex", body.len() as u64));
+        }
+
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+
+        // Verify parallel walk_with_sizes matches expected file set and byte lengths.
+        let epoch_since = UNIX_EPOCH;
+        let mut walked = walk_with_sizes(&claude_root, epoch_since);
+        walked.extend(walk_with_sizes(&codex_root, epoch_since));
+        walked.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(walked.len(), files.len());
+        for ((wp, wlen), (fp, _, flen)) in walked.iter().zip(files.iter()) {
+            assert_eq!(wp, fp);
+            assert_eq!(wlen, flen);
+        }
+
+        let serial = scan_files_serial_for_test(&files, Some(cutoff));
+        assert!(serial.sessions > 0);
+        assert!(serial.hits.iter().any(|h| h.kind == Kind::SecretLeak));
+        for h in &serial.hits {
+            assert!(!h.text.contains(&fake_key), "raw secret leaked in hit: {:?}", h.text);
+        }
+
+        // Parallel scan across aggressive small chunk boundaries and production CHUNK must match serial identically.
+        for chunk_size in [128u64, 1024, 8192, CHUNK] {
+            let parallel = scan_files_parallel_for_test(&files, Some(cutoff), chunk_size);
+            assert_eq!(parallel.sessions, serial.sessions, "sessions mismatch for chunk_size={chunk_size}");
+            assert_eq!(parallel.actions, serial.actions, "actions mismatch for chunk_size={chunk_size}");
+            assert_eq!(parallel.hits, serial.hits, "hits order/content/masking mismatch for chunk_size={chunk_size}");
+            assert_eq!(parallel.hosts, serial.hosts, "hosts mismatch for chunk_size={chunk_size}");
+            assert_eq!(parallel.claude_cwds, serial.claude_cwds, "claude_cwds mismatch for chunk_size={chunk_size}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn top_level_timestamp_fast_path_matches_serde_json_cases() {
+        let cutoff = "2026-12-20T00:00:00Z";
+        let cases: &[(&str, &str, Option<&str>, bool)] = &[
+            (
+                "codex_head_in_window",
+                r#"{"timestamp":"2026-12-22T09:00:00.000Z","type":"response_item","payload":{}}"#,
+                Some("2026-12-22T09:00:00.000Z"),
+                true,
+            ),
+            (
+                "codex_head_before_cutoff",
+                r#"{"timestamp":"2026-12-10T09:00:00.000Z","type":"response_item","payload":{}}"#,
+                Some("2026-12-10T09:00:00.000Z"),
+                false,
+            ),
+            (
+                "claude_tail_in_window_with_nested_old_ts",
+                r#"{"type":"user","message":{"content":[{"type":"text","text":"{\"timestamp\":\"2026-12-01T00:00:00Z\"}"}]},"timestamp":"2026-12-22T10:00:00Z","uuid":"u1"}"#,
+                Some("2026-12-22T10:00:00Z"),
+                true,
+            ),
+            (
+                "nested_only_timestamp_not_mistaken_for_top_level",
+                r#"{"type":"user","message":{"content":[{"type":"text","text":"nested"},{"timestamp":"2026-12-25T00:00:00Z"}]}}"#,
+                None,
+                false,
+            ),
+            (
+                "missing_timestamp_object",
+                r#"{"type":"summary","summary":"no ts"}"#,
+                None,
+                false,
+            ),
+            (
+                "tz_offset_in_window",
+                r#"{"type":"assistant","message":{"content":[]},"timestamp":"2026-12-20T09:00:00+09:00"}"#,
+                Some("2026-12-20T09:00:00+09:00"),
+                true,
+            ),
+            (
+                "malformed_json_returns_none",
+                r#"{"timestamp":"2026-12-22T09:00:00Z", BROKEN"#,
+                None,
+                false,
+            ),
+        ];
+
+        for &(name, line, expected_ts, expected_in_window) in cases {
+            assert_eq!(
+                extract_top_level_timestamp_bytes(line.as_bytes()),
+                expected_ts,
+                "fast extractor mismatch for case {name}"
+            );
+            assert_eq!(
+                has_line_timestamp_in_window(line, cutoff),
+                expected_in_window,
+                "has_line_timestamp_in_window mismatch for case {name}"
+            );
+        }
     }
 }
