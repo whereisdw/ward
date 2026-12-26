@@ -263,23 +263,25 @@
       </section>
 
       <section id="cli-install">
-        <h2>Install the local ward CLI (Apple Silicon, Homebrew, Intel Mac &amp; Linux)</h2>
+        <h2>Install the local ward CLI (Apple Silicon, Homebrew, mise, Intel Mac &amp; Linux)</h2>
         <p>The Raycast extension calls your local <code>ward</code> binary on disk.</p>
         <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified):</p>
         <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p>Or install via <a href="https://mise.jdx.dev/">mise</a> on Apple Silicon macOS (<code>mise 2026.12.18+</code>, records the tool entry in <code>~/.config/mise/config.toml</code>):</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. Apart from installing the <code>ward</code> binary itself, the only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during the <code>curl</code> install, the tool entry written to <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
         </p>
       </section>
 
       <section id="what-raycast-audits">
         <h2>What the Raycast audit inspects &amp; static analysis scope</h2>
         <p>
-          <code>ward</code> reads local transcripts from <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code>) and counts four risk categories:
+          <code>ward</code> reads local transcripts from <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code>), prompt history (<code>~/.claude/history.jsonl</code>, <code>~/.codex/history.jsonl</code>), and persistent approval rules (<code>.claude/settings.local.json</code>, <code>~/.codex/rules/default.rules</code>), counting four risk categories for executed agent actions:
         </p>
         <ul>
           <li><strong>Secret-file reads &amp; writes:</strong> touches to <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials, or macOS Keychain dumps (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
@@ -287,6 +289,9 @@
           <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> (see the <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>).</li>
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count.</li>
         </ul>
+        <p>
+          <strong>Persistent approval rules (separate from agent action counts):</strong> <code>ward</code> also inspects <code>.claude/settings.local.json</code> in each working folder that had Claude Code sessions during the scan window (flagging broad destructive or secret-file <code>permissions.allow</code> rules and raw secrets) and checks <code>~/.codex/rules/default.rules</code> when it was modified within the scan window (for <code>--since-last</code>, since your last check; unchanged files are skipped). Findings from both files are reported separately from the four executed agent action counts (under <code>rules_findings</code> in <code>ward audit --json</code>).
+        </p>
         <p>
           <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
         </p>
