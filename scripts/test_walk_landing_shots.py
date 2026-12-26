@@ -454,6 +454,163 @@ for a in sys.argv[1:]:
                     self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
                     self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
 
+    def test_spawn_cdp_process_fd34_pipe_communication_when_parent_fds_3_4_closed(self) -> None:
+        harness = f"""
+import errno, importlib.machinery, importlib.util, os, sys
+
+loader = importlib.machinery.SourceFileLoader("ward_walk_fd34_test", {str(WALK_SCRIPT)!r})
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+
+def close_if_open(fd):
+    try:
+        os.close(fd)
+    except OSError as exc:
+        if exc.errno != errno.EBADF:
+            raise
+
+def assert_closed(fd):
+    try:
+        os.fstat(fd)
+    except OSError as exc:
+        assert exc.errno == errno.EBADF, f"expected EBADF for fd {{fd}}, got {{exc}}"
+    else:
+        raise AssertionError(f"expected fd {{fd}} to be closed in parent")
+
+child_cmd = [
+    sys.executable,
+    "-c",
+    "import os; data = os.read(3, 64); os.write(4, b'ack:' + data)",
+]
+
+def run_exchange(p2c_r, p2c_w, c2p_r, c2p_w, payload):
+    proc = mod._spawn_cdp_process(child_cmd, p2c_r, p2c_w, c2p_r, c2p_w)
+    os.close(p2c_r)
+    os.close(c2p_w)
+    os.write(p2c_w, payload)
+    os.close(p2c_w)
+    reply = os.read(c2p_r, 64)
+    os.close(c2p_r)
+    err = proc.stderr.read() if proc.stderr is not None else b""
+    if proc.stderr is not None:
+        proc.stderr.close()
+    rc = proc.wait(timeout=10)
+    assert rc == 0, f"child exited {{rc}}: {{err!r}}"
+    assert reply == b"ack:" + payload, f"unexpected reply {{reply!r}} for {{payload!r}}"
+
+# Case 1: parent fd 3 and 4 explicitly closed while pipe fds are >= 5
+close_if_open(3)
+close_if_open(4)
+d1, d2 = os.pipe()
+assert (d1, d2) == (3, 4), f"expected dummy fds (3, 4), got {{(d1, d2)}}"
+p2c_r, p2c_w = os.pipe()
+c2p_r, c2p_w = os.pipe()
+os.close(d1)
+os.close(d2)
+assert_closed(3)
+assert_closed(4)
+assert min(p2c_r, p2c_w, c2p_r, c2p_w) >= 5
+run_exchange(p2c_r, p2c_w, c2p_r, c2p_w, b"closed-34")
+
+# Case 2: swap case (c2p_w == 3, p2c_r == 4)
+close_if_open(3)
+close_if_open(4)
+c2p_r_raw, c2p_w_raw = os.pipe()
+p2c_r_raw, p2c_w_raw = os.pipe()
+c2p_r_hi = os.dup(c2p_r_raw)
+os.close(c2p_r_raw)
+c2p_w_3 = os.dup(c2p_w_raw)
+os.close(c2p_w_raw)
+p2c_r_4 = os.dup(p2c_r_raw)
+os.close(p2c_r_raw)
+assert (c2p_w_3, p2c_r_4) == (3, 4), (c2p_w_3, p2c_r_4)
+run_exchange(p2c_r_4, p2c_w_raw, c2p_r_hi, c2p_w_3, b"swap-34")
+
+# Case 3: already in place (p2c_r == 3, c2p_w == 4)
+close_if_open(3)
+close_if_open(4)
+p2c_r_3, p2c_w_raw = os.pipe()
+c2p_r_raw, c2p_w_raw = os.pipe()
+p2c_w_hi = os.dup(p2c_w_raw)
+os.close(p2c_w_raw)
+c2p_w_4 = os.dup(c2p_w_raw)
+os.close(c2p_w_raw)
+assert (p2c_r_3, c2p_w_4) == (3, 4), (p2c_r_3, c2p_w_4)
+run_exchange(p2c_r_3, p2c_w_hi, c2p_r_raw, c2p_w_4, b"inplace-34")
+
+print("FD34_OK")
+"""
+        res = subprocess.run(
+            [sys.executable, "-c", harness],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+        self.assertIn("FD34_OK", res.stdout)
+
+    def test_capture_screenshot_cdp_succeeds_when_parent_fds_3_4_closed(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-cdp-closed34-") as td:
+            tmp = pathlib.Path(td)
+            landing_page = tmp / "landing.html"
+            landing_page.write_text(LANDING_HTML, encoding="utf-8")
+            cli_log = tmp / "cli.jsonl"
+            cdp_log = tmp / "cdp.jsonl"
+            shot_path = tmp / "mobile.png"
+            body = MOCK_CDP_CHROME_TEMPLATE.format(
+                cli_log=str(cli_log),
+                cdp_log=str(cdp_log),
+                mode="ok",
+                valid_png=VALID_PNG,
+                mobile_png=_fake_png(390, 844),
+            )
+            browser = _make_exec(tmp / "mock-chrome.py", f"#!{sys.executable}\n{body}\n")
+            harness = f"""
+import errno, importlib.machinery, importlib.util, os, pathlib
+
+for fd in (3, 4):
+    try:
+        os.close(fd)
+    except OSError as exc:
+        if exc.errno != errno.EBADF:
+            raise
+for fd in (3, 4):
+    try:
+        os.fstat(fd)
+    except OSError as exc:
+        assert exc.errno == errno.EBADF, f"expected EBADF for fd {{fd}}, got {{exc}}"
+    else:
+        raise AssertionError(f"expected fd {{fd}} to be closed in parent")
+
+loader = importlib.machinery.SourceFileLoader("ward_walk_cdp_closed34", {str(WALK_SCRIPT)!r})
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+
+out = mod._capture_screenshot_cdp(
+    {str(browser)!r},
+    {landing_page.as_uri()!r},
+    pathlib.Path({str(shot_path)!r}),
+    390,
+    844,
+    20.0,
+)
+print(out)
+"""
+            res = subprocess.run(
+                [sys.executable, "-c", harness],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            self.assertTrue(shot_path.is_file(), msg=f"missing screenshot: {shot_path}")
+            data = shot_path.read_bytes()
+            self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+            w, h = struct.unpack(">II", data[16:24])
+            self.assertEqual((w, h), (390, 844))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

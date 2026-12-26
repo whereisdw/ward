@@ -243,6 +243,42 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[written:]
 
 
+def _spawn_cdp_process(
+    cmd: list[str],
+    p2c_r: int,
+    p2c_w: int,
+    c2p_r: int,
+    c2p_w: int,
+) -> subprocess.Popen[bytes]:
+    def setup_fds() -> None:
+        r_fd, w_fd = p2c_r, c2p_w
+        if w_fd == 3:
+            w_fd = os.dup(w_fd)
+        if r_fd != 3:
+            os.dup2(r_fd, 3)
+        else:
+            os.set_inheritable(3, True)
+        if w_fd != 4:
+            os.dup2(w_fd, 4)
+        else:
+            os.set_inheritable(4, True)
+        for fd in {p2c_r, p2c_w, c2p_r, c2p_w, r_fd, w_fd}:
+            if fd not in (3, 4):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    return subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        close_fds=False,
+        preexec_fn=setup_fds,
+    )
+
+
 def _capture_screenshot_cdp(
     browser: str,
     url: str,
@@ -272,30 +308,8 @@ def _capture_screenshot_cdp(
         p2c_r, p2c_w = os.pipe()
         c2p_r, c2p_w = os.pipe()
 
-        def setup_fds() -> None:
-            r_fd, w_fd = p2c_r, c2p_w
-            if w_fd == 3:
-                w_fd = os.dup(w_fd)
-            if r_fd != 3:
-                os.dup2(r_fd, 3)
-            if w_fd != 4:
-                os.dup2(w_fd, 4)
-            for fd in {p2c_r, p2c_w, c2p_r, c2p_w, r_fd, w_fd}:
-                if fd not in (3, 4):
-                    try:
-                        os.close(fd)
-                    except OSError:
-                        pass
-
         try:
-            proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                pass_fds=(3, 4),
-                preexec_fn=setup_fds,
-            )
+            proc = _spawn_cdp_process(cmd, p2c_r, p2c_w, c2p_r, c2p_w)
         except Exception:
             for fd in (p2c_r, p2c_w, c2p_r, c2p_w):
                 os.close(fd)
