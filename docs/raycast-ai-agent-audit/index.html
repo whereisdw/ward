@@ -258,6 +258,12 @@
         <p>
           Once registered in Raycast, open Raycast and launch the <code>ward</code> audit command to inspect recent sessions or run a delta check (<code>ward audit --since-last</code>) after overnight or unattended agent runs. You can also copy an anonymous summary (counts only, no file paths or secrets) straight to your clipboard.
         </p>
+        <p>
+          <strong>7-day default scan (<code>v0.1.69+</code>):</strong> Running <code>ward audit</code> scans the <strong>last 7 days</strong> of local Claude Code and Codex transcripts by default for fast first results. In default text output (not <code>--json</code>, <code>--share</code>, or <code>--since-last</code> delta runs), when sessions are found in a window under 30 days, <code>ward</code> prints <code>Older history? Try: ward audit --days 30</code>; pass <code>ward audit --days 30</code> (or a wider <code>--days N</code>) whenever you want to audit older history:
+        </p>
+        <pre><code>ward audit                    # 7-day default scan (last 7 days)
+ward audit --days 30          # expand to a 30-day lookback for older history
+ward audit --since-last       # delta check since your last saved checkpoint</code></pre>
       </section>
 
       <section id="cli-install">
@@ -292,6 +298,9 @@
         </p>
         <p>
           <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
+        </p>
+        <p>
+          <strong>Parallel scanning (<code>v0.1.70</code>):</strong> To keep Raycast and CLI runs responsive on large log directories, <code>ward</code> uses Rayon to walk session subdirectories in parallel (reusing each file's <code>metadata()</code> syscall for both the <code>mtime</code> window prefilter and file size) and splits large <code>.jsonl</code> transcripts into 8 MiB chunks scanned in parallel across CPU cores with per-worker scratch buffers and a SIMD byte prefilter before UTF-8/JSON parsing — all strictly read-only with zero network calls.
         </p>
         <p>
           Prefer checking inside your editor or terminal? See the <a href="../claude-code-plugin/">Claude Code plugin guide</a> or the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>.

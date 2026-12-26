@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Offline regression gate for docs/raycast-ai-agent-audit/index.html.
 
-Verifies that the Raycast AI Agent Audit SEO guide stays aligned with ward 0.1.68+
+Verifies that the Raycast AI Agent Audit SEO guide stays aligned with ward 0.1.70+
 behavior in src/main.rs, README.md, and test_truthful_write_claims.py:
+- v0.1.69+ 7-day default scan (last 7 days), --days 30 expansion guidance, and
+  the default-text Older history? Try: ward audit --days 30 hint
+- v0.1.70 parallel scan facts (Rayon parallel directory walk, 8 MiB chunked
+  multi-core .jsonl scan, per-worker scratch buffers, SIMD byte prefilter)
 - mise install command (mise use -g aqua:whereisdw/ward), Apple Silicon macOS /
   mise 2026.12.18+ scope, and ~/.config/mise/config.toml write disclosure
 - scan targets (.claude/settings.local.json in session working folders,
@@ -10,7 +14,7 @@ behavior in src/main.rs, README.md, and test_truthful_write_claims.py:
   prompt history) and separate rules_findings reporting
 - ward-0084 (prebuilt Apple Silicon only, cargo install --git for others),
   ward-0085 (no whereisdw/homebrew-tap), ward-0088 (no unlaunched ward Pro),
-  and truthful write claims (all-0010)
+  truthful write claims (all-0010), and no raw secret-key prefixes
 """
 import pathlib
 import re
@@ -168,15 +172,72 @@ class RaycastGuideTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertTrue(ok, msg=msg)
 
+    def test_seven_day_default_and_days_30_expansion(self) -> None:
+        section = _section_html(self.html, "raycast-install")
+        for token in (
+            "v0.1.69+",
+            "7-day default scan",
+            "last 7 days",
+            "ward audit --days 30",
+            "Older history? Try: ward audit --days 30",
+            "--json",
+            "--share",
+            "--since-last",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, section)
+
+        # Confirm src/main.rs matches the 7-day default and 30-day wider-history hint
+        for main_rs_token in (
+            "const DEFAULT_DAYS: u64 = 7;",
+            "const WIDER_HISTORY_DAYS: u64 = 30;",
+            "Older history? Try: ward audit --days",
+        ):
+            with self.subTest(main_rs_token=main_rs_token):
+                self.assertIn(main_rs_token, self.main_rs)
+
+    def test_v0_1_70_parallel_scan_facts(self) -> None:
+        section = _section_html(self.html, "what-raycast-audits")
+        for token in (
+            "v0.1.70",
+            "Rayon",
+            "subdirectories in parallel",
+            "metadata()",
+            "8 MiB chunks",
+            "CPU cores",
+            "per-worker scratch buffers",
+            "SIMD byte prefilter",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, section)
+
+        # Confirm src/main.rs implements parallel walk, 8 MiB chunk scan, and prefilter
+        for main_rs_token in (
+            "use rayon::prelude::*;",
+            "par_iter()",
+            "const CHUNK: u64 = 8 << 20;",
+            "ScanScratch",
+            "regex::bytes::Regex",
+        ):
+            with self.subTest(main_rs_token=main_rs_token):
+                self.assertIn(main_rs_token, self.main_rs)
+
     def test_forbidden_claims_and_truthful_writes(self) -> None:
-        # ward-0084 / ward-0085 / ward-0088
+        # ward-0084 / ward-0085 / ward-0088 + secret-prefix guard (ward-0082)
+        secret_prefixes = ("sk-" + "ant-", "AK" + "IA", "gh" + "p_")
         for forbidden in (
             "cargo install ward-audit",
             "whereisdw/homebrew-tap",
             "ward Pro",
+            *secret_prefixes,
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, self.html)
+
+        lower_plain = self.plain.lower()
+        for forbidden_write in ("zero writes", "no writes"):
+            with self.subTest(forbidden_write=forbidden_write):
+                self.assertNotIn(forbidden_write, lower_plain)
 
         # all-0010 truthful write claims
         for pattern, reason in FORBIDDEN_WRITE_PATTERNS:
