@@ -57,8 +57,8 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ## CLI options & common commands
 
-- `ward audit` — scan the last 30 days of local Claude Code and Codex session logs (read-only).
-- `ward audit --days 7` — restrict the scan window to the last 7 days (or any positive day count).
+- `ward audit` — scan the last 7 days of local Claude Code and Codex session logs (read-only).
+- `ward audit --days 30` (or `ward audit --days 7`) — customize the scan window to any positive day count (e.g., 30 days for a fuller lookback).
 - `ward audit --since-last` — daily delta check showing only new risks since your previous local checkpoint (`~/.local/state/ward/last-audit.json`).
 - `ward audit --share` (or `ward audit --share --since-last | pbcopy`) — 5-line anonymous summary (aggregate counts + install URL; never includes repository names, file paths, hostnames, or secrets).
 - `ward audit --share --markdown` (or `ward audit --share --markdown | pbcopy`) — anonymous Markdown table summary suitable for GitHub issues, pull requests, Reddit, or status notes (no paths or secrets).

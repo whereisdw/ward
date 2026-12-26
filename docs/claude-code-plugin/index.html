@@ -260,7 +260,7 @@
 /plugin install ward@ward</code></pre>
         <p>Then run any of the three bundled slash commands:</p>
         <ul>
-          <li><code>/ward:audit</code> — runs a read-only local audit (defaults to the last 30 days, or pass <code>--days 7</code>).</li>
+          <li><code>/ward:audit</code> — runs a read-only local audit (defaults to the last 7 days, or pass <code>--days 30</code>).</li>
           <li><code>/ward:daily</code> — runs <code>ward audit --since-last</code> to show only new risks since your previous local checkpoint.</li>
           <li><code>/ward:share</code> — produces a copy-safe 5-line anonymous summary (or pass <code>--markdown</code> for a Markdown table) with counts only and no file paths or secrets.</li>
         </ul>
