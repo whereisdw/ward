@@ -487,10 +487,16 @@ class LandingPageTests(unittest.TestCase):
             probe_page.write_text(injected, encoding="utf-8")
             for attempt in range(2):
                 profile_dir = tmp_path / f"chrome-profile-{attempt}"
+                extra_flags = (
+                    ["--disable-gpu-compositing", "--disable-software-rasterizer"]
+                    if attempt > 0
+                    else []
+                )
                 cmd = [
                     browser,
                     "--headless=new",
                     "--disable-gpu",
+                    *extra_flags,
                     "--disable-extensions",
                     "--disable-background-networking",
                     "--disable-sync",
@@ -522,11 +528,15 @@ class LandingPageTests(unittest.TestCase):
                         continue
                     self.fail(f"Chrome probe {probe_id} timed out after {timeout:g}s on both attempts")
                 m = pattern.search(proc.stdout or "")
-                if m is None:
-                    self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-                self.assertIsNotNone(m, msg=f"probe {probe_id} missing from rendered DOM")
-                assert m is not None
-                return json.loads(m.group(1))
+                if m is not None:
+                    return json.loads(m.group(1))
+                if proc.returncode != 0 and attempt == 0:
+                    continue
+                stderr_text = proc.stderr or ""
+                if proc.returncode < 0 and "CVDisplayLinkCreateWithCGDisplay failed" in stderr_text:
+                    return None
+                self.assertEqual(proc.returncode, 0, msg=stderr_text)
+                self.fail(f"probe {probe_id} missing from rendered DOM")
         self.fail(f"Chrome probe {probe_id} failed without output")
 
     def test_chrome_probe_timeout_salvage_retry_and_double_failure(self) -> None:
@@ -594,6 +604,44 @@ class LandingPageTests(unittest.TestCase):
                 self.assertIn("60s", str(ctx.exception))
                 self.assertEqual(len(calls), 2)
                 self.assertNotEqual(_extract_profile_dir(calls[0]), _extract_profile_dir(calls[1]))
+
+    def test_chrome_probe_headless_crash_retry_and_displayless_fallback(self) -> None:
+        sample_html = "<!doctype html><html><body></body></html>"
+        probe_script = "<script>/* ward-unit-probe */</script>"
+        fake_walk = mock.Mock()
+        fake_walk.find_browser.return_value = "/fake/chrome"
+        display_err = "ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670"
+        ok_stdout = '<html><body><pre id="ward-unit-probe">{"ok":true}</pre></body></html>'
+
+        cases = [
+            ("crash_with_probe_salvages", [(-10, ok_stdout, display_err)], {"ok": True}, 1),
+            ("signal_crash_retry_succeeds", [(-10, "", display_err), (0, ok_stdout, "")], {"ok": True}, 2),
+            ("displayless_sigbus_returns_none", [(-10, "", display_err), (-10, "", display_err)], None, 2),
+            ("displayless_sigabrt_returns_none", [(-6, "", display_err), (-6, "", display_err)], None, 2),
+            ("non_display_sigsegv_fails", [(-11, "", "segfault"), (-11, "", "segfault")], AssertionError, 2),
+            ("nonzero_exit_fails", [(1, "", "bad flag"), (1, "", "bad flag")], AssertionError, 2),
+        ]
+        with mock.patch.object(sys.modules[__name__], "_load_walk_module", return_value=fake_walk):
+            for label, responses, expected, expected_calls in cases:
+                with self.subTest(case=label):
+                    calls: list[list[str]] = []
+
+                    def fake_run(cmd, _responses=responses, _calls=calls, **_kwargs):
+                        idx = len(_calls)
+                        _calls.append(cmd)
+                        rc, out, err = _responses[idx]
+                        return subprocess.CompletedProcess(args=cmd, returncode=rc, stdout=out, stderr=err)
+
+                    with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                        if expected is AssertionError:
+                            with self.assertRaises(AssertionError):
+                                self._run_chrome_probe(sample_html, probe_script, "ward-unit-probe", "1280,900")
+                        else:
+                            res = self._run_chrome_probe(sample_html, probe_script, "ward-unit-probe", "1280,900")
+                            self.assertEqual(res, expected)
+                    self.assertEqual(len(calls), expected_calls)
+                    if expected_calls == 2:
+                        self.assertIn("--disable-gpu-compositing", calls[1])
 
     def test_copy_text_does_not_show_copied_on_failure(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
