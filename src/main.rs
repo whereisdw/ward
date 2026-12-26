@@ -4762,6 +4762,8 @@ fn format_share_markdown(days: u64, since_last: bool, sessions: usize, actions: 
     format_share_markdown_with_rules(days, since_last, sessions, actions, counts, hosts, days_checked_7d, 0)
 }
 
+const DEFAULT_DAYS: u64 = 7;
+const WIDER_HISTORY_DAYS: u64 = 30;
 const USAGE: &str = "Usage: ward audit [--days N] [--since-last] [--share [--markdown]] [--json]";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4794,7 +4796,7 @@ fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
     {
         return Ok(Command::Help);
     }
-    let mut opts = AuditOpts { days: 30, json: false, share: false, markdown: false, since_last: false };
+    let mut opts = AuditOpts { days: DEFAULT_DAYS, json: false, share: false, markdown: false, since_last: false };
     let mut seen_audit = false;
     let mut i = 0;
     while i < args.len() {
@@ -5027,10 +5029,10 @@ fn main() {
             println!("Read-only. Nothing left this Mac.\n");
         }
     }
-    print!("{}", format_audit_body(&hits, total.hosts.len(), &rules_hits));
+    print!("{}", format_audit_body(&hits, total.hosts.len(), &rules_hits, days, prev.is_some()));
 }
 
-fn format_audit_body(hits: &[Hit], total_hosts: usize, rules_hits: &[Hit]) -> String {
+fn format_audit_body(hits: &[Hit], total_hosts: usize, rules_hits: &[Hit], days: u64, is_since_last_delta: bool) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     for k in Kind::ALL {
@@ -5054,6 +5056,9 @@ fn format_audit_body(hits: &[Hit], total_hosts: usize, rules_hits: &[Hit]) -> St
     let rules_block = format_current_rules_section(rules_hits);
     if !rules_block.is_empty() {
         out.push_str(&rules_block);
+    }
+    if !is_since_last_delta && days < WIDER_HISTORY_DAYS {
+        let _ = writeln!(out, "\nOlder history? Try: ward audit --days {WIDER_HISTORY_DAYS}");
     }
     out.push('\n');
     out
@@ -7028,7 +7033,7 @@ mod tests {
                 });
             }
         }
-        let body = format_audit_body(&hits, 3, &[]);
+        let body = format_audit_body(&hits, 3, &[], DEFAULT_DAYS, false);
         let lines: Vec<&str> = body.lines().collect();
         let checkout_idx = lines
             .iter()
@@ -7055,7 +7060,7 @@ mod tests {
 
     #[test]
     fn parse_args_valid_cases() {
-        let default = AuditOpts { days: 30, json: false, share: false, markdown: false, since_last: false };
+        let default = AuditOpts { days: DEFAULT_DAYS, json: false, share: false, markdown: false, since_last: false };
         assert_eq!(parse_args::<&str>(&[]), Ok(Command::Audit(default)));
         assert_eq!(parse_args(&["audit"]), Ok(Command::Audit(default)));
         assert_eq!(parse_args(&["--days", "7"]), Ok(Command::Audit(AuditOpts { days: 7, ..default })));
@@ -8084,5 +8089,56 @@ prefix_rule(\n\
         assert_eq!(leaks.len(), 1);
         assert!(leaks[0].text.contains("[masked]"));
         assert!(!leaks[0].text.contains(&key));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn default_window_is_7_days_and_excludes_older_sessions() {
+    assert_eq!(DEFAULT_DAYS, 7);
+    let expected = Command::Audit(AuditOpts { days: 7, json: false, share: false, markdown: false, since_last: false });
+    assert_eq!(parse_args::<&str>(&[]), Ok(expected));
+    assert_eq!(parse_args(&["audit"]), Ok(expected));
+
+    let now = SystemTime::now();
+    let now_secs = now.duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let dir = std::env::temp_dir().join(format!("ward-default-window-{}-{}", std::process::id(), now_secs));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let recent = dir.join("recent.jsonl");
+    let older = dir.join("older.jsonl");
+    let f_recent = File::create(&recent).unwrap();
+    f_recent.set_modified(now - Duration::from_secs(2 * 86_400)).unwrap();
+    let f_older = File::create(&older).unwrap();
+    f_older.set_modified(now - Duration::from_secs(10 * 86_400)).unwrap();
+
+    let (since_7d, _) = window_since(now_secs, DEFAULT_DAYS, None);
+    let mut found_7d = Vec::new();
+    walk(&dir, since_7d, &mut found_7d);
+    assert!(found_7d.contains(&recent), "expected 2-day-old session in default 7-day window: {found_7d:?}");
+    assert!(!found_7d.contains(&older), "expected 10-day-old session excluded from default 7-day window: {found_7d:?}");
+
+    let (since_30d, _) = window_since(now_secs, 30, None);
+    let mut found_30d = Vec::new();
+    walk(&dir, since_30d, &mut found_30d);
+    assert!(found_30d.contains(&recent) && found_30d.contains(&older), "expected --days 30 to include both sessions: {found_30d:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+
+    for (days, is_since_last_delta, expect_hint) in [
+        (1, false, true),
+        (DEFAULT_DAYS, false, true),
+        (29, false, true),
+        (30, false, false),
+        (365, false, false),
+        (DEFAULT_DAYS, true, false),
+    ] {
+        let body = format_audit_body(&[], 0, &[], days, is_since_last_delta);
+        assert_eq!(
+            body.contains("Older history? Try: ward audit --days 30"),
+            expect_hint,
+            "unexpected wider-window hint for days={days} since_last_delta={is_since_last_delta}: {body:?}"
+        );
     }
 }
