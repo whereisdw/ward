@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install ward with mise &amp; Aqua Registry for Local AI Agent Audits — ward</title>
+  <meta name="description" content="Install ward on Apple Silicon macOS with mise use -g aqua:whereisdw/ward (mise 2026.12.18+ and aqua-registry v4.611.0), verify SHA-256 checksums, and run a 7-day default read-only audit of Claude Code and Codex session logs — or build from source with cargo install --git on Intel Mac and Linux.">
+  <link rel="canonical" href="https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/">
+  <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ward">
+  <meta property="og:title" content="Install ward with mise &amp; Aqua Registry for Local AI Agent Audits — ward">
+  <meta property="og:description" content="Install ward on Apple Silicon macOS via mise use -g aqua:whereisdw/ward (mise 2026.12.18+ / aqua-registry v4.611.0) with SHA-256 verification and run 7-day default read-only Claude Code &amp; Codex audits.">
+  <meta property="og:url" content="https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/">
+  <meta property="og:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ward — mise and Aqua registry install with SHA-256 verification for local Claude Code and Codex audits">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Install ward with mise &amp; Aqua Registry for Local AI Agent Audits — ward">
+  <meta name="twitter:description" content="Install ward with mise use -g aqua:whereisdw/ward (mise 2026.12.18+ / aqua-registry v4.611.0), verify SHA-256 checksums, and audit Claude Code &amp; Codex logs locally.">
+  <meta name="twitter:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta name="twitter:image:alt" content="ward — mise and Aqua registry install with SHA-256 verification for local Claude Code and Codex audits">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Install ward with mise and Aqua Registry for Local AI Agent Audits",
+    "description": "How to install ward on Apple Silicon macOS with mise use -g aqua:whereisdw/ward (mise 2026.12.18+ and aqua-registry v4.611.0), verify SHA-256 release checksums, run the 7-day default read-only scan of Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) logs (or widen with --days 30), and build from source with cargo install --git on Intel Mac and Linux.",
+    "url": "https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/",
+    "mainEntityOfPage": "https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/",
+    "image": "https://whereisdw.github.io/ward/og-card.png",
+    "inLanguage": "en",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "ward",
+      "url": "https://whereisdw.github.io/ward/"
+    },
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "ward",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS, Linux",
+      "url": "https://whereisdw.github.io/ward/",
+      "codeRepository": "https://github.com/whereisdw/ward"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "ward",
+        "item": "https://whereisdw.github.io/ward/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "mise & Aqua Install Guide",
+        "item": "https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Which mise and aqua-registry versions support aqua:whereisdw/ward?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Run mise use -g aqua:whereisdw/ward on Apple Silicon macOS with mise 2026.12.18+ (which bundles aqua-registry v4.611.0 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with cargo install --git https://github.com/whereisdw/ward because prebuilt releases target Apple Silicon macOS only."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How are ward release binaries SHA-256 verified?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Every GitHub Release publishes ward-darwin-arm64.tar.gz alongside ward-darwin-arm64.tar.gz.sha256. The Aqua backend in mise and the one-line curl installer both verify the SHA-256 checksum of the downloaded archive before installing the ~2.5 MB Rust binary."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What does ward audit scan by default, and what local files are written?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward audit scans the last 7 days of local Claude Code and Codex session logs by default (pass --days 30 to widen the lookback window to 30 days). ward audit itself is read-only during a scan with zero network calls, zero telemetry, and [masked] secrets. Apart from installing the ward binary itself (~/.local/bin/ward, Homebrew, mise, or ~/.cargo/bin/ward), the only local writes are a tool entry in ~/.config/mise/config.toml when installing via mise use -g, one PATH line appended to ~/.zshrc (or your shell profile) when needed by the curl installer, and a small local checkpoint at ~/.local/state/ward/last-audit.json (timestamp, counts, and recent check dates — no file paths or secrets) when you run ward audit --since-last."
+        }
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111822;
+      --panel-2: #0d131b;
+      --border: #233042;
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+      --red: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand a {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .badge {
+      font-size: 12px;
+      color: var(--green);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.1);
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    nav {
+      display: flex;
+      gap: 16px;
+      font-size: 14px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: var(--muted);
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      color: var(--text);
+    }
+    p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    p:last-child { margin-bottom: 0; }
+    ul {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    li { margin-bottom: 8px; }
+    li:last-child { margin-bottom: 0; }
+    strong { color: var(--text); }
+    code {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    pre {
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+    }
+    .note {
+      border-left: 3px solid var(--green);
+      padding-left: 12px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .faq-list {
+      margin: 0;
+    }
+    .faq-list dt {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text);
+      margin: 12px 0 4px;
+    }
+    .faq-list dt:first-child { margin-top: 0; }
+    .faq-list dd {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    @media (max-width: 700px) {
+      .wrap { padding: 16px 16px 36px; }
+      h1 { font-size: 25px; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="brand">
+        <a href="../">ward</a>
+        <span class="badge">Read-only audit · Local-only · MIT</span>
+      </div>
+      <nav>
+        <a href="../">Overview</a>
+        <a href="../claude-code-audit/">Claude Code guide</a>
+        <a href="../codex-audit/">Codex guide</a>
+        <a href="../ai-agent-secret-leak-check/">Secret leak check</a>
+        <a href="../claude-code-plugin/">Plugin guide</a>
+        <a href="../daily-ai-agent-audit/">Daily audit</a>
+        <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a>
+        <a href="../raycast-ai-agent-audit/">Raycast guide</a>
+        <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a>
+        <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a>
+        <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a>
+        <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a>
+        <a href="https://github.com/whereisdw/ward">GitHub</a>
+      </nav>
+    </header>
+
+    <article>
+      <h1>Install ward with mise &amp; Aqua Registry for Local AI Agent Audits</h1>
+      <p class="lead">
+        Manage <code>ward</code> declaratively on Apple Silicon macOS with <code>mise use -g aqua:whereisdw/ward</code> (<code>mise 2026.12.18+</code> and <code>aqua-registry v4.611.0</code>), verify SHA-256 release checksums, and run a fast 7-day default read-only audit across local <a href="../claude-code-audit/">Claude Code</a> and <a href="../codex-audit/">OpenAI Codex CLI</a> session logs — with zero network calls, zero telemetry, and <code>[masked]</code> secrets.
+      </p>
+
+      <section id="mise-aqua-install">
+        <h2>Install via mise (Aqua backend) or alternative channels</h2>
+        <p><strong>mise on Apple Silicon macOS (<code>mise 2026.12.18+</code> / <code>aqua-registry v4.611.0</code>)</strong> — installs the prebuilt ~2.5 MB Rust binary via the Aqua backend and records the tool entry in <code>~/.config/mise/config.toml</code>:</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
+        <p>If your local <code>mise</code> installation is older than <code>2026.12.18</code>, update <code>mise</code> first so its bundled Aqua registry includes <code>aqua-registry v4.611.0</code>, or pin <code>ward</code> in a project <code>mise.toml</code> with <code>mise use aqua:whereisdw/ward</code>.</p>
+        <p><strong>Homebrew (Apple Silicon macOS)</strong> — installs the prebuilt binary from the dedicated <code>whereisdw/ward</code> tap (see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>):</p>
+        <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p><strong>One-line installer (Apple Silicon macOS)</strong> — installs to <code>~/.local/bin/ward</code>, no sudo, SHA-256 checksum verified:</p>
+        <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
+        <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source with Cargo (prebuilt releases target Apple Silicon macOS only; see the <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac Cargo guide</a>):</p>
+        <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
+        <p class="note">
+          <strong>Truthful local write disclosure:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac, and matched API keys, private keys, and passwords in common forms are printed as <code>[masked]</code>. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, the mise install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are (1) a tool entry added to <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, (2) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer, and (3) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you opt into <code>ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a> for full details.
+        </p>
+      </section>
+
+      <section id="sha256-verification">
+        <h2>SHA-256 checksum verification &amp; release integrity</h2>
+        <p>
+          Every GitHub Release for Apple Silicon macOS ships <code>ward-darwin-arm64.tar.gz</code> alongside its published <code>SHA-256</code> digest file <code>ward-darwin-arm64.tar.gz.sha256</code>.
+        </p>
+        <ul>
+          <li><strong>Automatic verification in mise / Aqua:</strong> <code>aqua:whereisdw/ward</code> (added in <code>aqua-registry v4.611.0</code>) fetches the official GitHub Release tarball and verifies its <code>SHA-256</code> checksum before placing <code>ward</code> on your mise shim path.</li>
+          <li><strong>Automatic verification in <code>install.sh</code>:</strong> the one-line <code>curl</code> installer downloads both <code>ward-darwin-arm64.tar.gz</code> and <code>ward-darwin-arm64.tar.gz.sha256</code> and aborts if <code>shasum -a 256</code> does not match.</li>
+          <li><strong>Manual verification:</strong> you can also inspect your installed binary and compare against the release checksum at any time:</li>
+        </ul>
+        <pre><code>ward --version
+mise which ward
+shasum -a 256 "$(mise which ward)"</code></pre>
+      </section>
+
+      <section id="default-7-day-scan">
+        <h2>Run the 7-day default scan (and widen with <code>--days 30</code>)</h2>
+        <p>
+          Out of the box, <code>ward audit</code> scans the <strong>last 7 days</strong> of local Claude Code and Codex session logs for fast first results. When sessions are found in normal text output and the scan window is under 30 days, <code>ward</code> prints a hint at the end (<code>Older history? Try: ward audit --days 30</code>) so you can widen the lookback window whenever you want deeper history:
+        </p>
+        <pre><code># Default 7-day read-only audit (fast first run)
+ward audit
+
+# Widen the lookback window to 30 days (or any positive day count)
+ward audit --days 30
+
+# Daily delta check — only new risks since ~/.local/state/ward/last-audit.json
+ward audit --since-last
+
+# Machine-readable JSON counts for scripts and jq filters
+ward audit --json
+
+# Anonymous Markdown table summary (no paths or secrets)
+ward audit --share --markdown | pbcopy</code></pre>
+        <p>
+          Pair the CLI with the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>, the <a href="../claude-code-plugin/">Claude Code plugin guide</a> (note: running <code>ward</code> inside Claude Code returns local scan output into your Claude conversation and sends it to Anthropic; run <code>ward audit</code> directly in your terminal for strictly offline output), the <a href="../raycast-ai-agent-audit/">Raycast extension guide</a>, or the <a href="../session-log-audit-vs-config-hooks/">session log vs. hooks comparison</a>.
+        </p>
+      </section>
+
+      <section id="what-ward-scans">
+        <h2>What ward scans &amp; static analysis scope</h2>
+        <p>
+          <code>ward</code> reads local transcripts from Claude Code (<code>~/.claude/projects/**/*.jsonl</code> and <code>~/.claude/history.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code> and <code>~/.codex/history.jsonl</code>), plus approval-rule files in <code>~/.codex/rules/default.rules</code> and per-project <code>.claude/settings.local.json</code> (for working folders active in the scan window). With <code>--since-last</code> it also reads <code>~/.local/state/ward/last-audit.json</code>. It reports four risk categories:
+        </p>
+        <ul>
+          <li><strong>Secret-file reads &amp; writes:</strong> touches to <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials, or macOS Keychain dumps (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
+          <li><strong>Live-looking secrets sent to the model:</strong> API keys and private keys in tool input or output — every matched value is always printed as <code>[masked]</code>.</li>
+          <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> (see the <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>).</li>
+          <li><strong>Outbound network commands &amp; contacted hosts:</strong> <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package installs and publishes, and web fetches alongside the distinct host count.</li>
+        </ul>
+        <p>
+          <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
+        </p>
+      </section>
+
+      <section id="faq" aria-labelledby="faq-heading">
+        <h2 id="faq-heading">Frequently asked questions</h2>
+        <dl class="faq-list">
+          <dt>Which mise and aqua-registry versions support aqua:whereisdw/ward?</dt>
+          <dd>Run <code>mise use -g aqua:whereisdw/ward</code> on Apple Silicon macOS with <code>mise 2026.12.18+</code> (which bundles <code>aqua-registry v4.611.0</code> or newer). On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code> because prebuilt releases target Apple Silicon macOS only.</dd>
+          <dt>How are ward release binaries SHA-256 verified?</dt>
+          <dd>Every GitHub Release publishes <code>ward-darwin-arm64.tar.gz</code> alongside <code>ward-darwin-arm64.tar.gz.sha256</code>. The Aqua backend in <code>mise</code> and the one-line <code>curl</code> installer both verify the <code>SHA-256</code> checksum of the downloaded archive before installing the ~2.5 MB Rust binary.</dd>
+          <dt>What does ward audit scan by default, and what local files are written?</dt>
+          <dd><code>ward audit</code> scans the last 7 days of local Claude Code and Codex session logs by default (pass <code>--days 30</code> to widen the lookback window to 30 days). <code>ward audit</code> itself is read-only during a scan with zero network calls, zero telemetry, and <code>[masked]</code> secrets. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code>, Homebrew, mise, or <code>~/.cargo/bin/ward</code>), the only local writes are a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the <code>curl</code> installer, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.</dd>
+        </dl>
+      </section>
+    </article>
+
+    <footer>
+      <span>MIT License · Free, open-source local audit tool</span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+    </footer>
+  </main>
+</body>
+</html>
