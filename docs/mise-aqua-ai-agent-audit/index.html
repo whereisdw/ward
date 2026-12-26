@@ -238,6 +238,39 @@
       background: transparent;
       padding: 0;
     }
+    .cmd-box {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .cmd-box pre {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-x: auto;
+    }
+    .copy-btn {
+      flex: 0 0 auto;
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -275,6 +308,8 @@
       .wrap { padding: 16px 16px 36px; }
       h1 { font-size: 25px; }
       pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .cmd-box { flex-direction: column; align-items: stretch; gap: 8px; }
+      .cmd-box .copy-btn { align-self: flex-start; }
     }
   </style>
 </head>
@@ -301,14 +336,14 @@
       <section id="mise-aqua-install">
         <h2>Install via mise (Aqua backend) or alternative channels</h2>
         <p><strong>mise on Apple Silicon macOS</strong> — installs the prebuilt ~2.5 MB Rust binary via the built-in Aqua backend:</p>
-        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
+        <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Requires <code>mise 2026.12.18+</code>, whose built-in Aqua registry includes <code>ward</code> (added in <code>aqua-registry v4.611.0</code>); update <code>mise</code> first if your installation is older.</p>
         <p><strong>Homebrew (Apple Silicon macOS)</strong> — installs the prebuilt binary from the dedicated <code>whereisdw/ward</code> tap (see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>):</p>
-        <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>One-line installer (Apple Silicon macOS)</strong> — installs to <code>~/.local/bin/ward</code>, no sudo, SHA-256 checksum verified:</p>
-        <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
+        <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source with Cargo (prebuilt releases target Apple Silicon macOS only; see the <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac Cargo guide</a>):</p>
-        <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
+        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p class="note">
           <strong>Truthful local write disclosure:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac, and matched API keys, private keys, and passwords in common forms are printed as <code>[masked]</code>. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, the mise install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are (1) a tool entry added to <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, (2) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer, and (3) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you opt into <code>ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a> for full details.
         </p>
@@ -324,7 +359,7 @@
           <li><strong>Automatic verification in <code>install.sh</code>:</strong> the one-line <code>curl</code> installer downloads both <code>ward-darwin-arm64.tar.gz</code> and <code>ward-darwin-arm64.tar.gz.sha256</code> and aborts if <code>shasum -a 256</code> does not match.</li>
           <li><strong>Manual archive verification:</strong> download the release tarball and its checksum file and verify them with <code>shasum -a 256 -c</code> (the published digest covers the <code>.tar.gz</code> archive, not the extracted binary). Use <code>ward --version</code> and <code>mise which ward</code> to inspect the installed version and path:</li>
         </ul>
-        <pre><code># Verify the release archive against its published SHA-256 digest
+        <div class="cmd-box"><pre><code># Verify the release archive against its published SHA-256 digest
 base=https://github.com/whereisdw/ward/releases/latest/download
 curl -fsSLO "$base/ward-darwin-arm64.tar.gz"
 curl -fsSLO "$base/ward-darwin-arm64.tar.gz.sha256"
@@ -332,7 +367,7 @@ shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256
 
 # Inspect the installed version and mise binary path
 ward --version
-mise which ward</code></pre>
+mise which ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       </section>
 
       <section id="default-7-day-scan">
@@ -340,7 +375,7 @@ mise which ward</code></pre>
         <p>
           Out of the box, <code>ward audit</code> scans the <strong>last 7 days</strong> of local Claude Code and Codex session logs for fast first results. When sessions are found in normal text output and the scan window is under 30 days, <code>ward</code> prints a hint at the end (<code>Older history? Try: ward audit --days 30</code>) so you can widen the lookback window whenever you want deeper history:
         </p>
-        <pre><code># Default 7-day read-only audit (fast first run)
+        <div class="cmd-box"><pre><code># Default 7-day read-only audit (fast first run)
 ward audit
 
 # Widen the lookback window to 30 days (or any positive day count)
@@ -353,7 +388,7 @@ ward audit --since-last
 ward audit --json
 
 # Anonymous Markdown table summary (no paths or secrets)
-ward audit --share --markdown | pbcopy</code></pre>
+ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           Pair the CLI with the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>, the <a href="../claude-code-plugin/">Claude Code plugin guide</a> (note: running <code>ward</code> inside Claude Code returns local scan output into your Claude conversation and sends it to Anthropic; run <code>ward audit</code> directly in your terminal for strictly offline output), the <a href="../raycast-ai-agent-audit/">Raycast extension guide</a>, or the <a href="../session-log-audit-vs-config-hooks/">session log vs. hooks comparison</a>.
         </p>
@@ -390,8 +425,55 @@ ward audit --share --markdown | pbcopy</code></pre>
 
     <footer>
       <span>MIT License · Free, open-source local audit tool</span>
-      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules</a> · <a href="../claude-code-overnight-audit/">Overnight audit</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
     </footer>
   </main>
+  <script>
+    (function () {
+      function execCommandFallback(text) {
+        return new Promise(function (resolve, reject) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            var ok = document.execCommand("copy");
+            document.body.removeChild(ta);
+            if (ok) { resolve(); } else { reject(new Error("Copy command failed")); }
+          } catch (err) {
+            document.body.removeChild(ta);
+            reject(err);
+          }
+        });
+      }
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text).catch(function () {
+            return execCommandFallback(text);
+          });
+        }
+        return execCommandFallback(text);
+      }
+      document.querySelectorAll("[data-copy-pre]").forEach(function (btn) {
+        var defaultLabel = btn.textContent;
+        btn.addEventListener("click", function () {
+          var box = btn.closest(".cmd-box");
+          var code = box ? box.querySelector("pre code") : null;
+          var text = code ? code.textContent.trim() : "";
+          if (!text) return;
+          copyText(text).then(function () {
+            btn.textContent = "Copied";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          }, function () {
+            btn.textContent = "Copy failed";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          });
+        });
+      });
+    })();
+  </script>
 </body>
 </html>

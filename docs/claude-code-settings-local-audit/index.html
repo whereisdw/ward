@@ -246,6 +246,39 @@
       background: transparent;
       padding: 0;
     }
+    .cmd-box {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .cmd-box pre {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-x: auto;
+    }
+    .copy-btn {
+      flex: 0 0 auto;
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -283,6 +316,8 @@
       .wrap { padding: 16px 16px 36px; }
       h1 { font-size: 25px; }
       pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .cmd-box { flex-direction: column; align-items: stretch; gap: 8px; }
+      .cmd-box .copy-btn { align-self: flex-start; }
     }
   </style>
 </head>
@@ -340,7 +375,7 @@
         <p>
           Running <code>ward audit</code> with no flags scans the <strong>last 7 days</strong> of local transcripts across <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code> and <code>~/.claude/history.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code> and <code>~/.codex/history.jsonl</code>), plus approval rules in active per-project <code>.claude/settings.local.json</code> files and <code>~/.codex/rules/default.rules</code> (when modified within the window). When sessions are found and the window is under 30 days, text output prints the built-in reminder: <code>Older history? Try: ward audit --days 30</code>.
         </p>
-        <pre><code># Default 7-day scan (logs + active .claude/settings.local.json + recent default.rules)
+        <div class="cmd-box"><pre><code># Default 7-day scan (logs + active .claude/settings.local.json + recent default.rules)
 ward audit
 
 # Expand to 30 days of local history
@@ -353,7 +388,7 @@ ward audit --since-last
 ward audit --json
 
 # Anonymous Markdown summary (counts only, no paths or secrets)
-ward audit --share --markdown</code></pre>
+ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           For shell commands in logs and allowlists, <code>ward</code> splits chained commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> reads recorded JSONL transcripts and rule files without executing commands, so behavior hidden inside external scripts or runtime variable expansion (<code>eval</code>) is outside its scope. Compare this post-hoc audit model with live hooks in the <a href="../session-log-audit-vs-config-hooks/">session log audit vs config hooks guide</a>, or explore the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>, <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>, <a href="../claude-code-plugin/">Claude Code plugin guide</a>, <a href="../raycast-ai-agent-audit/">Raycast guide</a>, and <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a>.
         </p>
@@ -394,13 +429,13 @@ ward audit --share --markdown</code></pre>
       <section id="install-and-privacy">
         <h2>Install ward &amp; truthful local write disclosure</h2>
         <p><strong>One-line installer (Apple Silicon macOS)</strong> — no sudo, SHA-256 checksum verified:</p>
-        <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
+        <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Homebrew (Apple Silicon macOS)</strong> — dedicated <code>whereisdw/ward</code> tap:</p>
-        <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>mise (Apple Silicon macOS, <code>mise 2026.12.18+</code>)</strong> — prebuilt binary via the built-in Aqua registry (<code>ward</code> was added in <code>aqua-registry v4.611.0</code>; see the <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a>):</p>
-        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
+        <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only; see the <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac Cargo guide</a>):</p>
-        <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
+        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p class="note">
           <strong>Read-only guarantee &amp; local write disclosure:</strong> <code>ward audit</code> is read-only during a scan — it never modifies <code>.claude/settings.local.json</code>, <code>~/.codex/rules/default.rules</code>, or session logs, makes zero network calls, sends zero telemetry, and prints every matched secret as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when installing globally with <code>mise use -g</code>), one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) only when you run <code>ward audit --since-last</code>.
         </p>
@@ -423,8 +458,55 @@ ward audit --share --markdown</code></pre>
 
     <footer>
       <span>MIT License · Free, open-source local audit tool</span>
-      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a> · <a href="../claude-code-overnight-audit/">Overnight audit</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
     </footer>
   </main>
+  <script>
+    (function () {
+      function execCommandFallback(text) {
+        return new Promise(function (resolve, reject) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            var ok = document.execCommand("copy");
+            document.body.removeChild(ta);
+            if (ok) { resolve(); } else { reject(new Error("Copy command failed")); }
+          } catch (err) {
+            document.body.removeChild(ta);
+            reject(err);
+          }
+        });
+      }
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text).catch(function () {
+            return execCommandFallback(text);
+          });
+        }
+        return execCommandFallback(text);
+      }
+      document.querySelectorAll("[data-copy-pre]").forEach(function (btn) {
+        var defaultLabel = btn.textContent;
+        btn.addEventListener("click", function () {
+          var box = btn.closest(".cmd-box");
+          var code = box ? box.querySelector("pre code") : null;
+          var text = code ? code.textContent.trim() : "";
+          if (!text) return;
+          copyText(text).then(function () {
+            btn.textContent = "Copied";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          }, function () {
+            btn.textContent = "Copy failed";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          });
+        });
+      });
+    })();
+  </script>
 </body>
 </html>

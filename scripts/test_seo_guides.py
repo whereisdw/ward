@@ -588,5 +588,162 @@ class SeoGuideTests(unittest.TestCase):
                         msg=f"{slug} #manual-check missing actual missed item: {required!r}",
                     )
 
+    def test_all_guides_indexed_in_sitemap_guides_llms_and_llms_full(self) -> None:
+        guide_slugs = sorted(p.parent.name for p in (ROOT / "docs").glob("*/index.html"))
+        self.assertGreaterEqual(len(guide_slugs), 14, msg=f"expected >= 14 guides, found {guide_slugs}")
+
+        # 1. docs/sitemap.xml
+        root = ET.fromstring(SITEMAP_XML.read_text(encoding="utf-8"))
+        locs = {el.text.strip() for el in root.iter() if el.tag.endswith("loc") and el.text}
+
+        # 2. docs/index.html #guides
+        landing = LANDING_HTML.read_text(encoding="utf-8")
+        guides_match = re.search(r'<section\b[^>]*\bid="guides"[^>]*>(.*?)</section>', landing, flags=re.S)
+        self.assertIsNotNone(guides_match, msg="missing #guides section in docs/index.html")
+        guides_section = guides_match.group(1)
+
+        # 3. docs/llms.txt ## Links
+        llms = LLMS_TXT.read_text(encoding="utf-8")
+        self.assertIn("## Links", llms)
+        llms_links = llms.split("## Links", 1)[1]
+
+        # 4. docs/llms-full.txt (both ## Guide summaries numbered list and ## Links)
+        llms_full = LLMS_FULL_TXT.read_text(encoding="utf-8")
+        m_summaries = re.search(r"## Guide summaries.*?(?=\n## |\Z)", llms_full, flags=re.S)
+        self.assertIsNotNone(m_summaries, msg="missing ## Guide summaries section in docs/llms-full.txt")
+        summaries_sec = m_summaries.group(0)
+        self.assertIn("## Links", llms_full)
+        llms_full_links = llms_full.split("## Links", 1)[1]
+
+        for slug in guide_slugs:
+            url = f"{PAGES_URL}{slug}/"
+            with self.subTest(slug=slug):
+                self.assertIn(url, locs, msg=f"sitemap.xml missing {url}")
+                self.assertIn(f'href="{slug}/"', guides_section, msg=f"docs/index.html #guides missing {slug}/")
+                self.assertIn(url, llms_links, msg=f"docs/llms.txt ## Links missing {url}")
+                self.assertRegex(
+                    summaries_sec,
+                    rf"(?m)^\d+\.\s+\*\*[^\n]+?\*\*\s+\(`{re.escape(url)}`\):",
+                    msg=f"docs/llms-full.txt numbered guide summaries missing {url}",
+                )
+                self.assertIn(url, llms_full_links, msg=f"docs/llms-full.txt ## Links missing {url}")
+
+    def test_all_guides_share_three_link_nav_h1_code_and_canonical_footer(self) -> None:
+        expected_nav = [
+            ("../", "Overview"),
+            ("../#guides", "All guides"),
+            (REPO_URL, "GitHub"),
+        ]
+        canonical_guides = [
+            ("claude-code-audit", "Claude Code guide"),
+            ("codex-audit", "Codex guide"),
+            ("ai-agent-secret-leak-check", "Secret leak check"),
+            ("claude-code-plugin", "Plugin guide"),
+            ("daily-ai-agent-audit", "Daily audit"),
+            ("ai-agent-command-network-audit", "Command &amp; network audit"),
+            ("raycast-ai-agent-audit", "Raycast guide"),
+            ("homebrew-cli-json-audit", "Homebrew &amp; CLI JSON"),
+            ("ai-agent-privacy-read-only-audit", "Privacy &amp; read-only"),
+            ("linux-intel-mac-cargo-audit", "Linux &amp; Intel Mac (Cargo)"),
+            ("session-log-audit-vs-config-hooks", "Session log vs. hooks"),
+            ("mise-aqua-ai-agent-audit", "mise &amp; Aqua guide"),
+            ("claude-code-settings-local-audit", "settings.local.json &amp; default.rules"),
+            ("claude-code-overnight-audit", "Overnight audit"),
+        ]
+        disk_slugs = sorted(p.parent.name for p in (ROOT / "docs").glob("*/index.html"))
+        self.assertEqual(
+            sorted(s for s, _ in canonical_guides),
+            disk_slugs,
+            msg="canonical guide list out of sync with docs/*/index.html",
+        )
+
+        for slug, _ in canonical_guides:
+            path = ROOT / "docs" / slug / "index.html"
+            html = path.read_text(encoding="utf-8")
+            with self.subTest(slug=slug):
+                # 1. Exact 3-link top nav
+                m_nav = re.search(r"<nav>(.*?)</nav>", html, flags=re.S)
+                self.assertIsNotNone(m_nav, msg=f"{slug}: missing <nav>")
+                nav_links = re.findall(r'<a\s+href="([^"]+)">(.*?)</a>', m_nav.group(1), flags=re.S)
+                self.assertEqual(nav_links, expected_nav, msg=f"{slug}: unexpected <nav> links")
+
+                # 2. Consistent h1 code wrapping and 480px scaling rule
+                self.assertRegex(
+                    html,
+                    r"h1\s+code\s*\{[^}]*overflow-wrap:\s*anywhere;",
+                    msg=f"{slug}: missing h1 code overflow-wrap rule",
+                )
+                self.assertRegex(
+                    html,
+                    r"@media\s*\(max-width:\s*480px\)\s*\{\s*h1\s+code\s*\{\s*font-size:\s*0\.8em;\s*\}\s*\}",
+                    msg=f"{slug}: missing @media (max-width: 480px) h1 code rule",
+                )
+
+                # 3. Canonical footer links in exact order and names (skipping self)
+                m_footer = re.search(r"<footer>(.*?)</footer>", html, flags=re.S)
+                self.assertIsNotNone(m_footer, msg=f"{slug}: missing <footer>")
+                footer_links = re.findall(r'<a\s+href="([^"]+)">(.*?)</a>', m_footer.group(1), flags=re.S)
+                expected_footer = [("../", "Landing page")]
+                for other_slug, label in canonical_guides:
+                    if other_slug == slug:
+                        continue
+                    expected_footer.append((f"../{other_slug}/", label))
+                expected_footer.extend([
+                    ("../llms.txt", "llms.txt"),
+                    (f"{SCHEME}crates.io/crates/ward-audit", "crates.io"),
+                    (REPO_URL, "GitHub"),
+                ])
+                self.assertEqual(footer_links, expected_footer, msg=f"{slug}: footer links mismatch")
+
+    def test_all_guides_have_inline_copy_buttons_without_390px_overlap(self) -> None:
+        guide_paths = sorted((ROOT / "docs").glob("*/index.html"))
+        self.assertGreaterEqual(len(guide_paths), 14)
+
+        for path in guide_paths:
+            slug = path.parent.name
+            html = path.read_text(encoding="utf-8")
+            with self.subTest(slug=slug):
+                # Zero external scripts
+                self.assertNotRegex(html, r"<script[^>]+src=", msg=f"{slug}: external script not allowed")
+                # Inline copy handler present
+                self.assertIn("data-copy-pre", html, msg=f"{slug}: missing data-copy-pre")
+                self.assertIn("execCommandFallback", html, msg=f"{slug}: missing inline copy fallback")
+
+                # Every command <pre><code> must be wrapped in .cmd-box with a Copy button
+                all_pres = re.findall(r"<pre><code([^>]*)>(.*?)</code></pre>", html, flags=re.S)
+                cmd_pres = [
+                    (attrs, body)
+                    for attrs, body in all_pres
+                    if "language-json" not in attrs
+                    and not body.strip().startswith("ward audit (since last check)")
+                ]
+                self.assertGreater(len(cmd_pres), 0, msg=f"{slug}: expected at least 1 command box")
+                wrapped_boxes = re.findall(
+                    r'<div\s+class="cmd-box"><pre><code([^>]*)>(.*?)</code></pre>'
+                    r'<button\s+type="button"\s+class="copy-btn"\s+data-copy-pre\b[^>]*>Copy</button></div>',
+                    html,
+                    flags=re.S,
+                )
+                self.assertEqual(
+                    len(wrapped_boxes),
+                    len(cmd_pres),
+                    msg=f"{slug}: expected {len(cmd_pres)} .cmd-box Copy wrappers, found {len(wrapped_boxes)}",
+                )
+
+                # Normal-flow flex layout + <=700px (covers 390px) vertical stacking prevents overlap
+                m_cmd_box_css = re.search(r"\.cmd-box\s*\{([^}]*)\}", html, flags=re.S)
+                self.assertIsNotNone(m_cmd_box_css, msg=f"{slug}: missing .cmd-box CSS")
+                self.assertIn("display: flex;", m_cmd_box_css.group(1))
+                m_copy_btn_css = re.search(r"\.copy-btn\s*\{([^}]*)\}", html, flags=re.S)
+                self.assertIsNotNone(m_copy_btn_css, msg=f"{slug}: missing .copy-btn CSS")
+                self.assertNotIn("position: absolute", m_copy_btn_css.group(1))
+                m_mobile = re.search(r"@media\s*\(max-width:\s*700px\)\s*\{(.*?)\n    \}", html, flags=re.S)
+                self.assertIsNotNone(m_mobile, msg=f"{slug}: missing @media (max-width: 700px)")
+                self.assertRegex(
+                    m_mobile.group(1),
+                    r"\.cmd-box\s*\{[^}]*flex-direction:\s*column;",
+                    msg=f"{slug}: .cmd-box must stack vertically at 390px so Copy button never covers command",
+                )
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
