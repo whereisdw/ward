@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>How to Audit OpenAI Codex CLI Session Logs Locally — ward</title>
-  <meta name="description" content="Read-only guide to auditing local OpenAI Codex CLI session logs (~/.codex/sessions/**/*.jsonl) with ward: secret-file hits, [masked] keys, destructive commands, network calls, chained shell parsing, Apple Silicon/Intel/Linux install, and --since-last daily checks.">
+  <meta name="description" content="Read-only guide to auditing local OpenAI Codex CLI session logs (~/.codex/sessions/**/*.jsonl) with ward: secret-file hits, [masked] keys, destructive commands, network calls, chained shell parsing, 7-day default scan, Apple Silicon (curl, Homebrew, mise) / Intel / Linux install, and --since-last daily checks.">
   <link rel="canonical" href="https://whereisdw.github.io/ward/codex-audit/">
   <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
   <link rel="icon" type="image/svg+xml" href="../favicon.svg">
@@ -28,7 +28,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "How to Audit OpenAI Codex CLI Session Logs Locally",
-    "description": "Read-only local audit guide for OpenAI Codex CLI session logs (~/.codex/sessions/**/*.jsonl) using ward: four risk categories, chained shell command parsing, static log analysis scope, Apple Silicon/Intel/Linux installation, and daily --since-last checks.",
+    "description": "Read-only local audit guide for OpenAI Codex CLI session logs (~/.codex/sessions/**/*.jsonl) using ward: four risk categories, chained shell command parsing, static log analysis scope, 7-day default scan, Apple Silicon (curl, Homebrew, mise)/Intel/Linux installation, and daily --since-last checks.",
     "url": "https://whereisdw.github.io/ward/codex-audit/",
     "mainEntityOfPage": "https://whereisdw.github.io/ward/codex-audit/",
     "image": "https://whereisdw.github.io/ward/og-card.png",
@@ -260,13 +260,13 @@
           <code>ward</code> reads local transcripts, prompt history, and approval rules directly from disk and never modifies them:
         </p>
         <ul>
-          <li><strong>OpenAI Codex CLI sessions:</strong> <code>~/.codex/sessions/**/*.jsonl</code> — tool calls and outputs, filtered by each session's timestamps within <code>--days</code> or <code>--since-last</code>.</li>
+          <li><strong>OpenAI Codex CLI sessions:</strong> <code>~/.codex/sessions/**/*.jsonl</code> — tool calls and outputs, filtered by each session's timestamps within the 7-day default window, <code>--days</code> (such as <code>--days 30</code>), or <code>--since-last</code>.</li>
           <li><strong>Codex prompt history:</strong> <code>~/.codex/history.jsonl</code> — entered prompts. <code>ward</code> scans history entries for live-looking secrets and checks <code>!</code>-prefixed lines for destructive flags; it skips the file if its modification time is older than the scan window, then filters lines by each entry's timestamp (lines without a timestamp are kept).</li>
           <li><strong>Codex approval rules:</strong> <code>~/.codex/rules/default.rules</code> — Starlark <code>prefix_rule</code> entries controlling auto-approved commands. <code>ward</code> checks the file for embedded secrets and flags allowed command prefixes (ignoring <code>forbidden</code>, <code>deny</code>, and <code>prompt</code> rules) that are destructive (including unrestricted <code>sudo</code>) or read/write secret files; unlike session logs, it is filtered by the file's modification time (skipped if last modified before the scan window, otherwise scanned in full) and reported in a separate rules section (<code>rules_findings</code> in <code>--json</code>), apart from the 4 agent-action counts.</li>
           <li><strong>Claude Code (also scanned automatically):</strong> <code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>, and <code>.claude/settings.local.json</code> in each active session folder — see the <a href="../claude-code-audit/">Claude Code session log audit guide</a>.</li>
         </ul>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. Apart from installing the <code>ward</code> binary itself, the only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry added to <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
         </p>
       </section>
 
@@ -302,16 +302,18 @@
       </section>
 
       <section id="install-and-daily">
-        <h2>Install ward (Apple Silicon, Intel Mac, Linux) and run daily --since-last checks</h2>
-        <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified — runs your first audit right away):</p>
+        <h2>Install ward (Apple Silicon, Homebrew, mise, Intel Mac &amp; Linux) and run daily --since-last checks</h2>
+        <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified — <code>curl</code> installer runs your first audit right away):</p>
         <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p>Or install via <code>mise</code> on Apple Silicon macOS (<code>mise 2026.12.18</code> or newer, <code>aqua-registry v4.611.0</code>+; records the tool entry in <code>~/.config/mise/config.toml</code>):</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
-        <p><strong>Run your first audit and daily delta checks:</strong></p>
-        <pre><code>ward audit                    # scan the last 7 days (read-only)
-ward audit --days 7           # explicit window (or --days 30 for 30 days)
+        <p><strong>Run your first audit (7-day default) and daily delta checks:</strong> <code>ward audit</code> scans the last 7 days by default; pass <code>--days 30</code> for a wider 30-day lookback.</p>
+        <pre><code>ward audit                    # scan the last 7 days by default (read-only)
+ward audit --days 30          # longer lookback window (or --days 7 for an explicit 7-day window)
 ward audit --since-last       # show only new risks since your previous local checkpoint
 ward audit --share --markdown # copy-safe Markdown summary (no paths or secrets)
 ward audit --json             # machine-readable counts for scripts</code></pre>
