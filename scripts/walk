@@ -6,6 +6,7 @@ Prints one line per step (step, elapsed ms, touch count, observed summary).
 Exits 0 if all steps succeed; prints the failing line and exits 1 if blocked,
 broken, or gated by login / human verification. Never executes payment.
 """
+import base64
 import datetime as dt
 import errno
 import html as html_lib
@@ -198,8 +199,256 @@ def _has_valid_png(path: pathlib.Path) -> bool:
     return bool(data) and data.startswith(PNG_MAGIC)
 
 
+CHROME_MIN_WINDOW_WIDTH = 500
 LANDING_FULL_WINDOW_SIZE = "1280,2200"
 LANDING_MOBILE_WINDOW_SIZE = "390,844"
+CDP_BROWSER_NAMES = frozenset(
+    {
+        *(pathlib.Path(p).name.lower() for p in MACOS_BROWSERS),
+        *(n.lower() for n in PATH_BROWSERS),
+        "google-chrome-beta",
+        "google-chrome-unstable",
+        "brave-browser",
+        "microsoft-edge",
+        "microsoft-edge-stable",
+    }
+)
+
+
+def _parse_window_size(window_size: str) -> tuple[int, int]:
+    parts = window_size.split(",")
+    if len(parts) != 2:
+        raise ValueError(f"invalid window_size: {window_size!r}")
+    width, height = int(parts[0]), int(parts[1])
+    if width <= 0 or height <= 0:
+        raise ValueError(f"window_size must be positive: {window_size!r}")
+    return width, height
+
+
+def _use_cdp_for_viewport(browser: str, width: int) -> bool:
+    if width >= CHROME_MIN_WINDOW_WIDTH:
+        return False
+    override = os.environ.get("WARD_WALK_CDP_MOBILE", "").strip().lower()
+    if override in ("1", "true", "yes"):
+        return True
+    if override in ("0", "false", "no"):
+        return False
+    return pathlib.Path(browser).name.lower() in CDP_BROWSER_NAMES
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        view = view[written:]
+
+
+def _capture_screenshot_cdp(
+    browser: str,
+    url: str,
+    shot_path: pathlib.Path,
+    width: int,
+    height: int,
+    timeout: float,
+) -> pathlib.Path:
+    with tempfile.TemporaryDirectory(prefix="ward-walk-chrome-") as profile_dir:
+        cmd = [
+            browser,
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-extensions",
+            "--disable-sync",
+            "--use-mock-keychain",
+            "--password-store=basic",
+            f"--user-data-dir={profile_dir}",
+            f"--window-size={max(width, CHROME_MIN_WINDOW_WIDTH)},{height}",
+            "--remote-debugging-pipe",
+            "about:blank",
+        ]
+        p2c_r, p2c_w = os.pipe()
+        c2p_r, c2p_w = os.pipe()
+
+        def setup_fds() -> None:
+            r_fd, w_fd = p2c_r, c2p_w
+            if w_fd == 3:
+                w_fd = os.dup(w_fd)
+            if r_fd != 3:
+                os.dup2(r_fd, 3)
+            if w_fd != 4:
+                os.dup2(w_fd, 4)
+            for fd in {p2c_r, p2c_w, c2p_r, c2p_w, r_fd, w_fd}:
+                if fd not in (3, 4):
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                pass_fds=(3, 4),
+                preexec_fn=setup_fds,
+            )
+        except Exception:
+            for fd in (p2c_r, p2c_w, c2p_r, c2p_w):
+                os.close(fd)
+            raise
+        os.close(p2c_r)
+        os.close(c2p_w)
+
+        sel = selectors.DefaultSelector()
+        sel.register(c2p_r, selectors.EVENT_READ)
+        buf = bytearray()
+        msg_id = 0
+        deadline = time.monotonic() + timeout
+        session_id: str | None = None
+        load_fired = False
+        p2c_closed = False
+        c2p_closed = False
+
+        def close_pipes() -> None:
+            nonlocal p2c_closed, c2p_closed
+            if not p2c_closed:
+                p2c_closed = True
+                try:
+                    os.close(p2c_w)
+                except OSError:
+                    pass
+            if not c2p_closed:
+                c2p_closed = True
+                try:
+                    sel.unregister(c2p_r)
+                except Exception:
+                    pass
+                try:
+                    os.close(c2p_r)
+                except OSError:
+                    pass
+
+        def send(method: str, params: dict | None = None, sid: str | None = None) -> int:
+            nonlocal msg_id
+            msg_id += 1
+            payload: dict = {"id": msg_id, "method": method}
+            if params:
+                payload["params"] = params
+            if sid:
+                payload["sessionId"] = sid
+            _write_all(p2c_w, json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\x00")
+            return msg_id
+
+        def recv_msg() -> dict:
+            nonlocal load_fired
+            while True:
+                while b"\x00" in buf:
+                    idx = buf.index(0)
+                    raw = bytes(buf[:idx])
+                    del buf[: idx + 1]
+                    if not raw:
+                        continue
+                    msg = json.loads(raw.decode("utf-8"))
+                    if (
+                        session_id is not None
+                        and msg.get("method") == "Page.loadEventFired"
+                        and msg.get("sessionId") == session_id
+                    ):
+                        load_fired = True
+                    return msg
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                events = sel.select(timeout=min(remaining, 0.2))
+                if not events:
+                    continue
+                chunk = os.read(c2p_r, 65536)
+                if not chunk:
+                    raise EOFError("CDP pipe closed before screenshot completed")
+                buf.extend(chunk)
+
+        def call(method: str, params: dict | None = None, sid: str | None = None) -> dict:
+            cid = send(method, params, sid)
+            while True:
+                msg = recv_msg()
+                if msg.get("id") == cid:
+                    if "error" in msg:
+                        err_obj = msg["error"]
+                        err_msg = err_obj.get("message", str(err_obj)) if isinstance(err_obj, dict) else str(err_obj)
+                        raise RuntimeError(f"CDP {method} failed: {err_msg}")
+                    return msg.get("result") or {}
+
+        try:
+            created = call("Target.createTarget", {"url": "about:blank"})
+            target_id = created.get("targetId")
+            if not target_id:
+                raise RuntimeError("CDP Target.createTarget returned no targetId")
+            attached = call("Target.attachToTarget", {"targetId": target_id, "flatten": True})
+            session_id = attached.get("sessionId")
+            if not session_id:
+                raise RuntimeError("CDP Target.attachToTarget returned no sessionId")
+            call("Page.enable", sid=session_id)
+            call(
+                "Emulation.setDeviceMetricsOverride",
+                {
+                    "width": width,
+                    "height": height,
+                    "deviceScaleFactor": 1,
+                    "mobile": True,
+                },
+                sid=session_id,
+            )
+            nav = call("Page.navigate", {"url": url}, sid=session_id)
+            if nav.get("errorText"):
+                raise RuntimeError(f"CDP Page.navigate failed: {nav['errorText']}")
+            while not load_fired:
+                recv_msg()
+            shot_res = call("Page.captureScreenshot", {"format": "png"}, sid=session_id)
+            b64_data = shot_res.get("data")
+            if not isinstance(b64_data, str) or not b64_data:
+                raise RuntimeError(f"screenshot file is empty: {shot_path}")
+            try:
+                data = base64.b64decode(b64_data)
+            except Exception as exc:
+                raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}") from exc
+            if not data:
+                raise RuntimeError(f"screenshot file is empty: {shot_path}")
+            if not data.startswith(PNG_MAGIC):
+                raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}")
+            shot_path.write_bytes(data)
+            try:
+                send("Browser.close")
+            except OSError:
+                pass
+            return shot_path
+        except (EOFError, BrokenPipeError) as exc:
+            close_pipes()
+            err = ""
+            try:
+                rc = proc.wait(timeout=2)
+                if proc.stderr is not None:
+                    err = proc.stderr.read().decode("utf-8", errors="replace").strip()[:160]
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                rc = proc.wait()
+            if rc != 0:
+                raise RuntimeError(f"browser exited {rc}: {err}") from exc
+            raise RuntimeError(f"CDP screenshot failed: {exc}") from exc
+        finally:
+            close_pipes()
+            sel.close()
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            if proc.stderr is not None:
+                proc.stderr.close()
 
 
 def capture_screenshot(step: str, url: str, *, window_size: str = "1280,900") -> pathlib.Path:
@@ -211,6 +460,9 @@ def capture_screenshot(step: str, url: str, *, window_size: str = "1280,900") ->
     ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     shot_path = shot_dir / f"{step}-{ts}.png"
     timeout = _screenshot_timeout()
+    width, height = _parse_window_size(window_size)
+    if _use_cdp_for_viewport(browser, width):
+        return _capture_screenshot_cdp(browser, url, shot_path, width, height, timeout)
     last_error: Exception | None = None
     for use_virtual_time in (True, False):
         with tempfile.TemporaryDirectory(prefix="ward-walk-chrome-") as profile_dir:

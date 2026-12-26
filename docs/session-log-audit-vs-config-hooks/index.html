@@ -94,7 +94,7 @@
         "name": "Is ward audit read-only, and what local writes happen during install or --since-last?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "ward audit itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the ward binary itself (~/.local/bin/ward with the curl installer, the Homebrew install directory, or ~/.cargo/bin/ward and Cargo's build cache via cargo install --git), the only local writes are one PATH line appended to ~/.zshrc (or your shell profile) when needed by the Apple Silicon curl installer and a small local checkpoint at ~/.local/state/ward/last-audit.json (timestamp, counts, and recent check dates — no file paths or secrets) when you run ward audit --since-last."
+          "text": "ward audit itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the ward binary itself (~/.local/bin/ward with the curl installer, the Homebrew install directory, the mise install directory, or ~/.cargo/bin/ward and Cargo's build cache via cargo install --git), the only local writes are one PATH line appended to ~/.zshrc (or your shell profile) when needed by the Apple Silicon curl installer, a tool entry added to ~/.config/mise/config.toml when installing via mise use -g, and a small local checkpoint at ~/.local/state/ward/last-audit.json (timestamp, counts, and recent check dates — no file paths or secrets) when you run ward audit --since-last."
         }
       }
     ]
@@ -378,25 +378,28 @@
           <li><strong>Verify that your guardrails worked:</strong> Even with strict <code>.claude/settings.json</code> rules or <code>PreToolUse</code> hooks, a daily <code>ward audit --since-last</code> confirms whether any agent still touched <code>~/.ssh</code>, <code>.env</code>, or cloud credentials, leaked a key into tool output, ran <code>rm -rf</code> / <code>git reset --hard</code> / <code>DROP TABLE</code>, or called outbound <code>curl</code> / <code>ssh</code> / <code>git push</code>.</li>
           <li><strong>Catch compound shell chains:</strong> <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies.</li>
           <li><strong>Keep secrets safe in audit output:</strong> Every live-looking API key or private key matched in tool input or output is always printed as <code>[masked]</code> — never echoed raw.</li>
-          <li><strong>Zero config to start:</strong> You can audit the last 7 days of history immediately before writing a single hook script.</li>
+          <li><strong>Zero config to start:</strong> Starting in <code>v0.1.69</code>, <code>ward audit</code> defaults to the last 7 days of history for fast first results (earlier releases such as <code>v0.1.68</code> default to 30 days), and normal <code>ward audit</code> output with sessions found prints a <code>--days 30</code> hint at the end before you write a single hook script.</li>
         </ul>
       </section>
 
       <section id="install-and-run">
-        <h2>Install and run a read-only session log audit</h2>
+        <h2>Install (curl, Homebrew, mise, Cargo) and run a read-only session log audit</h2>
         <p><strong>One-line installer (Apple Silicon macOS)</strong> — no sudo, SHA-256 checksum verified:</p>
         <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
         <p><strong>Homebrew (Apple Silicon macOS)</strong>:</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p><strong>mise (Apple Silicon macOS, <code>mise 2026.12.18+</code> / <code>aqua-registry v4.611.0</code>)</strong> — records the tool entry in <code>~/.config/mise/config.toml</code>:</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only):</p>
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
-        <p>Run a 7-day audit or a daily delta check directly in your terminal:</p>
-        <pre><code>ward audit
-ward audit --since-last
-ward audit --days 7 --json
+        <p>Starting in <code>v0.1.69</code>, run a default 7-day audit (earlier releases such as <code>v0.1.68</code> scan 30 days by default), widen with <code>--days 30</code> (normal <code>ward audit</code> output with sessions found prints a <code>--days 30</code> hint at the end when scanning <code>days &lt; 30</code>; <code>--since-last</code> deltas omit it and 0-session runs suggest <code>--days 365</code>), or run a daily delta check directly in your terminal:</p>
+        <pre><code>ward audit                    # scan the last 7 days by default in v0.1.69+ (30 days in earlier releases; --days 30 to widen)
+ward audit --days 30          # widen the lookback window to 30 days
+ward audit --since-last       # show only new risks since your previous local checkpoint
+ward audit --days 7 --json    # explicit 7-day JSON counts for scripts
 ward audit --share --markdown | pbcopy</code></pre>
         <p class="note">
-          <strong>Truthful local write &amp; privacy disclosure:</strong> <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are (1) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer and (2) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. If you invoke <code>ward</code> inside <a href="../claude-code-plugin/">Claude Code via the plugin</a>, the scan still runs locally, but its output enters your Claude conversation and is sent to Anthropic — run <code>ward audit</code> directly in your terminal for strictly offline output.
+          <strong>Truthful local write &amp; privacy disclosure:</strong> <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, the mise install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are (1) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer, (2) a tool entry added to <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and (3) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. If you invoke <code>ward</code> inside <a href="../claude-code-plugin/">Claude Code via the plugin</a>, the scan still runs locally, but its output enters your Claude conversation and is sent to Anthropic — run <code>ward audit</code> directly in your terminal for strictly offline output.
         </p>
         <p>
           <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
@@ -411,7 +414,7 @@ ward audit --share --markdown | pbcopy</code></pre>
           <dt>Why audit recorded session logs if I already use hooks or static config checks?</dt>
           <dd>Static config checks and hooks define intended rules before a run, but rules can be misconfigured, bypassed by compound shell commands (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>) or <code>bash -c</code> subshells, or absent in other agents such as Codex. Session log auditing shows what agents attempted across real sessions (including blocked or rejected tool calls) — secret-file hits (<code>~/.ssh</code>, <code>.env</code>), <code>[masked]</code> keys sent to the model, destructive commands, and outbound network calls.</dd>
           <dt>Is ward audit read-only, and what local writes happen during install or --since-last?</dt>
-          <dd><code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.</dd>
+          <dd><code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, the mise install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer, a tool entry added to <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.</dd>
         </dl>
       </section>
     </article>

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Local-Only &amp; Read-Only Privacy Guarantee for AI Coding Agent Audits — ward</title>
-  <meta name="description" content="Audit Claude Code and OpenAI Codex CLI session logs locally with ward: read-only during scans, zero network calls, zero telemetry, [masked] secrets, truthful local write disclosure (~/.zshrc and ~/.local/state/ward/last-audit.json), and anonymous --share summaries.">
+  <meta name="description" content="Audit Claude Code and OpenAI Codex CLI session logs locally with ward: read-only during scans, zero network calls, zero telemetry, [masked] secrets, truthful local write disclosure (~/.zshrc, ~/.config/mise/config.toml, and ~/.local/state/ward/last-audit.json), and anonymous --share summaries.">
   <link rel="canonical" href="https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/">
   <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
   <link rel="icon" type="image/svg+xml" href="../favicon.svg">
@@ -256,27 +256,32 @@
       <section id="privacy-guarantees">
         <h2>Core privacy &amp; read-only guarantees</h2>
         <ul>
-          <li><strong>Read-only during scans:</strong> <code>ward</code> reads Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and Codex (<code>~/.codex/sessions/**/*.jsonl</code>) session logs, <code>~/.claude/history.jsonl</code>, <code>~/.codex/history.jsonl</code>, <code>~/.codex/rules/default.rules</code>, and <code>.claude/settings.local.json</code> in each working folder of the Claude Code sessions in the scan window. With <code>--since-last</code> it also reads its own checkpoint, <code>~/.local/state/ward/last-audit.json</code>. It never modifies session logs, source files, or agent configuration.</li>
+          <li><strong>Read-only during scans:</strong> <code>ward</code> reads Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and Codex (<code>~/.codex/sessions/**/*.jsonl</code>) session logs, <code>~/.claude/history.jsonl</code>, <code>~/.codex/history.jsonl</code>, <code>~/.codex/rules/default.rules</code>, and <code>.claude/settings.local.json</code> in each working folder of the Claude Code sessions in the scan window (defaults to the last 7 days; pass <code>--days 30</code> for older history). With <code>--since-last</code> it also reads its own checkpoint, <code>~/.local/state/ward/last-audit.json</code>. It never modifies session logs, source files, or agent configuration.</li>
           <li><strong>Zero network calls &amp; zero telemetry:</strong> <code>ward</code> is a standalone ~2.5 MB MIT-licensed Rust binary that never phones home, never uploads transcripts, and works identically with Wi-Fi turned off.</li>
           <li><strong>Masked output:</strong> API keys, private keys and passwords in common forms are printed as <code>[masked]</code>.</li>
           <li><strong>Anonymous share summaries:</strong> <code>ward audit --share</code> and <code>ward audit --share --markdown</code> emit only aggregate counts and the install URL — never repository names, file paths, hostnames, or secrets.</li>
         </ul>
         <p class="note">
-          <strong>Truthful local write disclosure:</strong> <code>ward audit</code> itself is read-only during a scan. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the curl installer, or the Homebrew/Cargo install directory), the only local writes are (1) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) during install and (2) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into <code>ward audit --since-last</code>.
+          <strong>Truthful local write disclosure:</strong> <code>ward audit</code> itself is read-only during a scan. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the curl installer, or the Homebrew/mise/Cargo install directory), the only local writes are (1) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, (2) a tool entry written to <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and (3) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into <code>ward audit --since-last</code>.
         </p>
       </section>
 
       <section id="verify-offline">
-        <h2>Run and verify locally</h2>
+        <h2>Install ward (curl, Homebrew, mise, Cargo) and verify locally</h2>
         <p><strong>One-line installer (Apple Silicon macOS)</strong> — no sudo, SHA-256 checksum verified:</p>
         <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
         <p><strong>Homebrew (Apple Silicon macOS)</strong>:</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p><strong>mise (Apple Silicon macOS)</strong> — <code>mise 2026.12.18+</code> / <code>aqua-registry v4.611.0</code> (writes the tool entry to <code>~/.config/mise/config.toml</code>):</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build directly from the MIT-licensed source (prebuilt releases target Apple Silicon only):</p>
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
-        <p>Run an offline audit, inspect delta changes, or copy an anonymous summary:</p>
-        <pre><code># Read-only 7-day local scan (works completely offline)
+        <p>Run an offline audit, inspect delta changes, or copy an anonymous summary. <code>ward audit</code> defaults to the last 7 days (7-day default) for fast local checks and prints a <code>--days 30</code> hint when scanning shorter windows (<code>days &lt; 30</code>):</p>
+        <pre><code># Read-only 7-day default local scan (works completely offline)
 ward audit
+
+# Widen the local lookback window to 30 days
+ward audit --days 30
 
 # Daily delta check — updates ~/.local/state/ward/last-audit.json with counts only
 ward audit --since-last

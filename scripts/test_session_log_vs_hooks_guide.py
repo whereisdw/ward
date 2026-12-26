@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Offline regression tests for docs/session-log-audit-vs-config-hooks/index.html.
+
+Verifies that the Session Log Audit vs. Static Config & Hooks SEO guide stays
+aligned with ward's 4 install paths (curl, Homebrew, mise, Cargo), truthful
+local write disclosures across the page and FAQPage JSON-LD (~/.zshrc,
+~/.config/mise/config.toml, last-audit.json), and 7-day default scan window
+with --days 30 hint.
+"""
+import json
+import pathlib
+import re
+import sys
+import unittest
+
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from test_default_window_docs import _find_line_violations
+from test_truthful_write_claims import FORBIDDEN_WRITE_PATTERNS, _plain_text
+
+ROOT = SCRIPTS_DIR.parent
+GUIDE = ROOT / "docs" / "session-log-audit-vs-config-hooks" / "index.html"
+MAIN_RS = ROOT / "src" / "main.rs"
+README_MD = ROOT / "README.md"
+
+
+def _section_html(html: str, section_id: str) -> str:
+    m = re.search(
+        rf'<section\b[^>]*\bid="{re.escape(section_id)}"[^>]*>(.*?)</section>',
+        html,
+        flags=re.DOTALL,
+    )
+    if m is None:
+        raise AssertionError(f"missing <section id={section_id!r}> in {GUIDE.relative_to(ROOT)}")
+    return m.group(1)
+
+
+class SessionLogVsHooksGuideTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = GUIDE.read_text(encoding="utf-8")
+        cls.plain = _plain_text(GUIDE)
+        cls.main_rs = MAIN_RS.read_text(encoding="utf-8")
+        cls.readme = README_MD.read_text(encoding="utf-8")
+
+    def test_four_install_paths_including_mise_and_aqua_registry(self) -> None:
+        section = _section_html(self.html, "install-and-run")
+        for token in (
+            "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
+            "brew install whereisdw/ward/ward",
+            "mise use -g aqua:whereisdw/ward",
+            "mise 2026.12.18+",
+            "aqua-registry v4.611.0",
+            "~/.config/mise/config.toml",
+            "cargo install --git https://github.com/whereisdw/ward",
+            "Apple Silicon macOS",
+            "Intel Mac, Linux",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, section)
+
+        self.assertIn("mise use -g aqua:whereisdw/ward", self.readme)
+
+    def test_truthful_local_write_disclosures_synced_across_note_faq_and_json_ld(self) -> None:
+        for pattern, reason in FORBIDDEN_WRITE_PATTERNS:
+            with self.subTest(reason=reason):
+                m = pattern.search(self.plain)
+                if m is not None:
+                    self.fail(
+                        f"all-0010 violation in {GUIDE.relative_to(ROOT)}: "
+                        f"{reason} (matched {m.group(0)!r})"
+                    )
+
+        install_sec = _section_html(self.html, "install-and-run")
+        note_match = re.search(r'<p\s+class="note">(.*?)</p>', install_sec, flags=re.DOTALL)
+        self.assertIsNotNone(note_match, msg="missing local write disclosure note in #install-and-run")
+        assert note_match is not None
+        faq_sec = _section_html(self.html, "faq")
+
+        blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+            self.html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        faq_ld = next(
+            (d for d in (json.loads(b) for b in blocks) if isinstance(d, dict) and d.get("@type") == "FAQPage"),
+            None,
+        )
+        self.assertIsNotNone(faq_ld, msg="missing FAQPage JSON-LD block")
+        assert faq_ld is not None
+        faq_ld_text = " ".join(e["acceptedAnswer"]["text"] for e in faq_ld.get("mainEntity", []))
+
+        for surface_name, text in (
+            ("#install-and-run .note", note_match.group(1)),
+            ("#faq", faq_sec),
+            ("FAQPage JSON-LD", faq_ld_text),
+        ):
+            for token in (
+                "~/.zshrc",
+                "~/.config/mise/config.toml",
+                "mise use -g",
+                "~/.local/state/ward/last-audit.json",
+                "zero network calls",
+                "zero telemetry",
+            ):
+                with self.subTest(surface=surface_name, token=token):
+                    self.assertIn(token, text)
+
+    def test_seven_day_default_window_and_days_30_hint(self) -> None:
+        combine_sec = _section_html(self.html, "combine-both")
+        install_sec = _section_html(self.html, "install-and-run")
+
+        for section_name, section in (("#combine-both", combine_sec), ("#install-and-run", install_sec)):
+            with self.subTest(section=section_name):
+                self.assertIn("v0.1.69", section)
+                self.assertIn("v0.1.68", section)
+                self.assertIn("30 days", section)
+                self.assertIn("--days 30", section)
+
+        self.assertIn("defaults to the last 7 days", combine_sec)
+        self.assertIn("default 7-day audit", install_sec)
+        self.assertIn("v0.1.69+", install_sec)
+        self.assertIn("normal <code>ward audit</code> output with sessions found", install_sec)
+        self.assertIn("--since-last</code> deltas omit it", install_sec)
+        self.assertIn("--days 365", install_sec)
+        self.assertNotIn("(hinted when scanning <code>days &lt; 30</code>)", install_sec)
+
+        violations = []
+        for lineno, line in enumerate(self.html.splitlines(), 1):
+            for label in _find_line_violations(line):
+                violations.append(f"{GUIDE.relative_to(ROOT)}:{lineno} ({label}): {line.strip()}")
+        self.assertEqual(violations, [], msg="\n".join(violations))
+
+        prod_rs = self.main_rs.split("\n#[cfg(test)]\nmod tests {", 1)[0]
+        for prod_token in (
+            "const DEFAULT_DAYS: u64 = 7;",
+            "const WIDER_HISTORY_DAYS: u64 = 30;",
+            "if !is_since_last_delta && days < WIDER_HISTORY_DAYS",
+            "Older history? Try: ward audit --days {WIDER_HISTORY_DAYS}",
+            "Older history? Try: ward audit --days 365",
+        ):
+            with self.subTest(prod_token=prod_token):
+                self.assertIn(prod_token, prod_rs)
+
+    def test_version_and_hint_scope_claim_guard_table(self) -> None:
+        """Table-driven guard over the defect class: unqualified 7-day defaults or overly broad --days 30 hints."""
+
+        def check_claims(snippet: str) -> list[str]:
+            errors: list[str] = []
+            text = re.sub(r"<[^>]+>", "", snippet).replace("&lt;", "<")
+            if re.search(r"\b(?:defaults?\s+to\s+(?:the\s+last\s+)?7\s+days|default\s+7-day|7\s+days\s+by\s+default)\b", text, re.I):
+                if "v0.1.69" not in text:
+                    errors.append("missing_v0_1_69_qualification")
+                if not re.search(r"(?:earlier\s+releases|v0\.1\.68).*?30\s+days|30\s+days\s+in\s+earlier\s+releases", text, re.I):
+                    errors.append("missing_earlier_release_30d_note")
+            if re.search(r"hinted\s+when\s+scanning\s+days\s*<\s*30", text, re.I):
+                errors.append("overly_broad_hint_condition")
+            if "--days 30" in text and "hint" in text.lower():
+                if not re.search(r"normal\s+ward\s+audit\s+output\s+with\s+sessions\s+found", text, re.I):
+                    errors.append("unscoped_days_30_hint")
+            return errors
+
+        cases = [
+            (
+                "unqualified_7d_default",
+                "ward audit defaults to the last 7 days of history.",
+                ["missing_v0_1_69_qualification", "missing_earlier_release_30d_note"],
+            ),
+            (
+                "qualified_7d_missing_earlier_30d",
+                "Starting in v0.1.69, ward audit defaults to the last 7 days.",
+                ["missing_earlier_release_30d_note"],
+            ),
+            (
+                "overly_broad_hint_phrase",
+                "Starting in v0.1.69, run a default 7-day audit (earlier releases scan 30 days) with --days 30 (hinted when scanning days < 30).",
+                ["overly_broad_hint_condition", "unscoped_days_30_hint"],
+            ),
+            (
+                "unscoped_hint_without_normal_sessions_guard",
+                "Starting in v0.1.69, ward audit defaults to the last 7 days (v0.1.68 defaults to 30 days) and prints a --days 30 hint.",
+                ["unscoped_days_30_hint"],
+            ),
+            (
+                "valid_cli_comment_line",
+                "ward audit # scan the last 7 days by default in v0.1.69+ (30 days in earlier releases; --days 30 to widen)",
+                [],
+            ),
+            (
+                "valid_combine_both_section",
+                _section_html(self.html, "combine-both"),
+                [],
+            ),
+            (
+                "valid_install_and_run_section",
+                _section_html(self.html, "install-and-run"),
+                [],
+            ),
+        ]
+
+        for name, snippet, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(check_claims(snippet), expected)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
