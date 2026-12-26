@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Verify docs/homebrew-cli-json-audit/index.html matches ward's actual --json schema and install/scan docs."""
+
+from __future__ import annotations
+
+import html
+import json
+import pathlib
+import re
+import unittest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+GUIDE_PATH = REPO_ROOT / "docs" / "homebrew-cli-json-audit" / "index.html"
+MAIN_RS_PATH = REPO_ROOT / "src" / "main.rs"
+CARGO_TOML_PATH = REPO_ROOT / "Cargo.toml"
+
+
+def extract_cargo_version() -> str:
+    text = CARGO_TOML_PATH.read_text(encoding="utf-8")
+    match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if not match:
+        raise AssertionError("Could not find package version in Cargo.toml")
+    return match.group(1)
+
+
+def extract_main_rs_json_schema() -> dict[str, set[str]]:
+    src = MAIN_RS_PATH.read_text(encoding="utf-8")
+
+    # Extract Kind::key mappings -> counts keys
+    kind_block = re.search(
+        r"fn\s+key\s*\([^)]*\)\s*->\s*&'static\s+str\s*\{(.*?)\n\s*\}",
+        src,
+        re.DOTALL,
+    )
+    if not kind_block:
+        raise AssertionError("Could not locate Kind::key in src/main.rs")
+    counts_keys = set(re.findall(r'=>\s*"([a-z0-9_]+)"', kind_block.group(1)))
+
+    # Extract main() serde_json::json!({ ... }) payload
+    json_macro = re.search(
+        r'let\s+mut\s+out\s*=\s*serde_json::json!\(\{(.*?)\}\);',
+        src,
+        re.DOTALL,
+    )
+    if not json_macro:
+        raise AssertionError("Could not locate `let mut out = serde_json::json!({...})` in src/main.rs")
+    macro_body = json_macro.group(1)
+
+    actions_match = re.search(r'"actions"\s*:\s*\{(.*?)\}', macro_body, re.DOTALL)
+    if not actions_match:
+        raise AssertionError("Could not locate `actions` object in serde_json::json! payload")
+    actions_keys = set(re.findall(r'"([a-z0-9_]+)"\s*:', actions_match.group(1)))
+
+    # Strip nested actions block before extracting top-level keys
+    top_body = macro_body[: actions_match.start()] + macro_body[actions_match.end() :]
+    top_keys = set(re.findall(r'"([a-z0-9_]+)"\s*:', top_body)) | {"actions"}
+
+    # Extract add_since_last_json_fields keys
+    since_last_fn = re.search(
+        r"fn\s+add_since_last_json_fields\s*\(.*?\n\}",
+        src,
+        re.DOTALL,
+    )
+    if not since_last_fn:
+        raise AssertionError("Could not locate add_since_last_json_fields in src/main.rs")
+    since_last_keys = set(
+        re.findall(r'obj\.insert\(\s*"([a-z0-9_]+)"\.into\(\)', since_last_fn.group(0))
+    )
+
+    return {
+        "top_keys": top_keys,
+        "actions_keys": actions_keys,
+        "counts_keys": counts_keys,
+        "since_last_keys": since_last_keys,
+    }
+
+
+def extract_json_examples(doc_html: str) -> list[dict]:
+    blocks = re.findall(
+        r'<pre><code\s+class="language-json">(.*?)</code></pre>',
+        doc_html,
+        re.DOTALL,
+    )
+    parsed: list[dict] = []
+    for raw in blocks:
+        text = html.unescape(raw).strip()
+        obj = json.loads(text)
+        if not isinstance(obj, dict):
+            raise AssertionError(f"Expected JSON object in code block, got {type(obj).__name__}")
+        parsed.append(obj)
+    return parsed
+
+
+class HomebrewJsonGuideTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = GUIDE_PATH.read_text(encoding="utf-8")
+        cls.schema = extract_main_rs_json_schema()
+        cls.version = extract_cargo_version()
+        cls.json_examples = extract_json_examples(cls.html)
+
+    def test_base_json_example_matches_src_main_rs_schema(self) -> None:
+        base_examples = [ex for ex in self.json_examples if "since_last" not in ex]
+        self.assertEqual(
+            len(base_examples),
+            1,
+            "Expected exactly one base `ward audit --json` JSON example block",
+        )
+        ex = base_examples[0]
+        self.assertEqual(set(ex.keys()), self.schema["top_keys"])
+        self.assertEqual(ex["version"], self.version)
+        self.assertIsInstance(ex["days"], int)
+        self.assertIsInstance(ex["sessions"], int)
+        self.assertIsInstance(ex["hosts"], int)
+        self.assertIsInstance(ex["rules_findings"], int)
+
+        self.assertIsInstance(ex["actions"], dict)
+        self.assertEqual(set(ex["actions"].keys()), self.schema["actions_keys"])
+        for val in ex["actions"].values():
+            self.assertIsInstance(val, int)
+
+        self.assertIsInstance(ex["counts"], dict)
+        self.assertEqual(set(ex["counts"].keys()), self.schema["counts_keys"])
+        self.assertNotIn("rules_findings", ex["counts"])
+        for val in ex["counts"].values():
+            self.assertIsInstance(val, int)
+
+    def test_since_last_json_example_matches_src_main_rs_schema(self) -> None:
+        since_last_examples = [ex for ex in self.json_examples if "since_last" in ex]
+        self.assertEqual(
+            len(since_last_examples),
+            1,
+            "Expected exactly one `ward audit --since-last --json` JSON example block",
+        )
+        ex = since_last_examples[0]
+        expected_keys = self.schema["top_keys"] | self.schema["since_last_keys"]
+        self.assertEqual(set(ex.keys()), expected_keys)
+        self.assertEqual(ex["version"], self.version)
+        self.assertIs(ex["since_last"], True)
+        self.assertIsInstance(ex["checkpoint_saved"], bool)
+        self.assertEqual(ex["new_risks"], sum(ex["counts"].values()))
+
+    def test_all_schema_fields_are_documented_in_guide(self) -> None:
+        all_fields = (
+            self.schema["top_keys"]
+            | self.schema["actions_keys"]
+            | self.schema["counts_keys"]
+            | self.schema["since_last_keys"]
+        )
+        for field in sorted(all_fields):
+            self.assertIn(
+                f"<code>{field}</code>",
+                self.html,
+                f"Missing field documentation for `{field}` in guide",
+            )
+        # Ensure rules_findings is explicitly described as separate from the 4 counts
+        self.assertIn("rules_findings", self.html)
+        self.assertRegex(
+            self.html,
+            r"rules_findings.*separate",
+            "Guide must clarify that rules_findings is separate from the 4 executed agent action counts",
+        )
+
+    def test_mise_install_instructions_present(self) -> None:
+        self.assertIn("mise use -g aqua:whereisdw/ward", self.html)
+        self.assertIn("mise 2026.12.18+", self.html)
+        self.assertIn("Apple Silicon", self.html)
+
+    def test_settings_local_json_scan_scope_present(self) -> None:
+        self.assertIn(".claude/settings.local.json", self.html)
+        self.assertIn("~/.codex/rules/default.rules", self.html)
+        self.assertRegex(
+            self.html,
+            r"working directories.*session window|active session working directories",
+            "Guide should explain that .claude/settings.local.json is scanned for active session working directories",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
