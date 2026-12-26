@@ -125,13 +125,23 @@ def emit(step: str, ms: int, touches: int, detail: str, ok: bool = True) -> None
         sys.exit(1)
 
 
+def is_ward_audit_buy_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    params = urllib.parse.parse_qs(parsed.query)
+    return "ward-audit" in [v.lower() for v in params.get("from", [])]
+
+
 def fetch(url: str) -> tuple[int, str, str]:
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    parsed = urllib.parse.urlparse(url)
+    has_file_suffix = parsed.scheme == "file" and bool(parsed.query or parsed.fragment)
+    open_url = urllib.parse.urlunparse(parsed._replace(query="", fragment="")) if has_file_suffix else url
+    req = urllib.request.Request(open_url, headers={"User-Agent": UA})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             body = resp.read().decode("utf-8", errors="replace")
             status = resp.status if resp.status is not None else 200
-            return status, resp.geturl(), body
+            final_url = url if has_file_suffix else resp.geturl()
+            return status, final_url, body
     except urllib.error.HTTPError as e:
         return e.code, url, e.read().decode("utf-8", errors="replace")
 
@@ -808,6 +818,14 @@ def main() -> None:
                 ms,
                 1,
                 f"price mismatch between pricing ({','.join(pricing_prices[:3])}) and pre-checkout ({','.join(b_prices[:3])})",
+                ok=False,
+            )
+        if (is_ward_audit_buy_url(buy_url) or is_ward_audit_buy_url(final_url)) and len(b_prices) != 1:
+            emit(
+                "pre-checkout",
+                ms,
+                1,
+                f"expected single price on from=ward-audit checkout page {final_url}, found {len(b_prices)} ({','.join(b_prices[:5])})",
                 ok=False,
             )
         b_payments = extract_payment_methods(b_html)
