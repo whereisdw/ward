@@ -155,6 +155,14 @@ if sys.platform == "darwin":
             ctypes.c_int,
         ]
         _darwin_libproc.proc_listpgrppids.restype = ctypes.c_int
+        _darwin_libproc.proc_pidinfo.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint64,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        _darwin_libproc.proc_pidinfo.restype = ctypes.c_int
     except (OSError, AttributeError):
         _darwin_libproc = None
 
@@ -175,7 +183,18 @@ def _children_via_darwin_libproc(ppid: int):
         cap *= 2
 
 
-def _pgroup_via_darwin_libproc(pgid: int):
+def _ppid_via_darwin_libproc(pid: int):
+    if _darwin_libproc is None:
+        return None
+    # PROC_PIDTBSDINFO = 3; struct proc_bsdinfo has pbi_pid at uint32[3], pbi_ppid at uint32[4]
+    buf = (ctypes.c_uint32 * 64)()
+    ret = _darwin_libproc.proc_pidinfo(pid, 3, 0, buf, ctypes.sizeof(buf))
+    if ret < 20 or int(buf[3]) != pid:
+        return None
+    return int(buf[4])
+
+
+def _pgroup_orphans_via_darwin_libproc(pgid: int):
     if _darwin_libproc is None:
         return None
     cap = 64
@@ -187,7 +206,11 @@ def _pgroup_via_darwin_libproc(pgid: int):
         if count == 0:
             return []
         if count < cap:
-            return [buf[i] for i in range(count) if buf[i] > 0]
+            return [
+                buf[i]
+                for i in range(count)
+                if buf[i] > 0 and _ppid_via_darwin_libproc(buf[i]) == 1
+            ]
         cap *= 2
 
 
@@ -214,10 +237,10 @@ def _ppid_table_via_ps():
     return table
 
 
-def _pgroup_via_ps(pgid: int):
+def _pgroup_orphans_via_ps(pgid: int):
     try:
         out = subprocess.check_output(
-            ["ps", "-eo", "pid=,pgid="],
+            ["ps", "-eo", "pid=,ppid=,pgid="],
             text=True,
             stderr=subprocess.DEVNULL,
         )
@@ -226,14 +249,15 @@ def _pgroup_via_ps(pgid: int):
     pids = []
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) != 2:
+        if len(parts) != 3:
             continue
         try:
             pid = int(parts[0])
-            p_pgid = int(parts[1])
+            ppid = int(parts[1])
+            p_pgid = int(parts[2])
         except ValueError:
             continue
-        if p_pgid == pgid and pid > 0:
+        if p_pgid == pgid and ppid == 1 and pid > 0:
             pids.append(pid)
     return pids
 
@@ -260,7 +284,8 @@ def collect_tree(root_pid: int):
 
 
 def collect_targets(root_pid: int, known_descendants):
-    """Return all descendant PIDs, including reparented orphans in our process group."""
+    """Return all descendant PIDs, including reparented (ppid=1) orphans in our process group,
+    without killing non-descendant pipeline siblings (e.g. `lane-gate | tee`)."""
     protected = {gate_pid, my_pid}
     ordered = []
     seen = set()
@@ -276,10 +301,10 @@ def collect_targets(root_pid: int, known_descendants):
         for sub in collect_tree(pid):
             _add(sub)
     if own_pgroup:
-        pg_pids = _pgroup_via_darwin_libproc(gate_pid)
-        if pg_pids is None:
-            pg_pids = _pgroup_via_ps(gate_pid)
-        for pid in pg_pids:
+        orphan_pids = _pgroup_orphans_via_darwin_libproc(gate_pid)
+        if orphan_pids is None:
+            orphan_pids = _pgroup_orphans_via_ps(gate_pid)
+        for pid in orphan_pids:
             if pid not in protected:
                 for sub in collect_tree(pid):
                     _add(sub)

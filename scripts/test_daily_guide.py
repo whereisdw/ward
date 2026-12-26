@@ -64,6 +64,57 @@ class DailyGuideTests(unittest.TestCase):
         self.assertIn("settings.local.json", self.main_rs)
         self.assertIn("default.rules", self.main_rs)
 
+    def test_daily_guide_accuracy_invariants_table(self) -> None:
+        section = _section_html(self.html, "what-daily-checks-cover")
+        ul_match = re.search(r"<ul>(.*?)</ul>", section, flags=re.DOTALL)
+        self.assertIsNotNone(ul_match, msg="missing <ul> in #what-daily-checks-cover")
+        assert ul_match is not None
+        ul_html = ul_match.group(1)
+        after_ul = section[ul_match.end() :]
+        after_ul_plain = " ".join(re.sub(r"<[^>]+>", " ", after_ul).split())
+        li_items = re.findall(r"<li\b[^>]*>.*?</li>", ul_html, flags=re.DOTALL)
+
+        cases = [
+            (
+                "four-risk-categories-list-has-4-items",
+                len(li_items) == 4,
+                f"expected 4 <li> items under 'four risk categories', got {len(li_items)}",
+            ),
+            (
+                "approval-rules-described-outside-four-category-list",
+                "Approval-rule" not in ul_html and "default.rules" in after_ul and "settings.local.json" in after_ul,
+                "approval-rule files must be described in a separate <p> after </ul>",
+            ),
+            (
+                "default-rules-modified-within-scan-window",
+                re.search(
+                    r"default\.rules[^.]*modified[^.]*(?:scan window|last check)",
+                    after_ul_plain,
+                    re.IGNORECASE,
+                )
+                is not None,
+                "default.rules must state it is only scanned when modified within the scan window",
+            ),
+            (
+                "settings-local-scoped-to-session-working-folders",
+                re.search(
+                    r"settings\.local\.json[^.]*working folder",
+                    after_ul_plain,
+                    re.IGNORECASE,
+                )
+                is not None,
+                "settings.local.json must state it applies to working folders with Claude Code sessions in the window",
+            ),
+            (
+                "no-false-still-surfaced-promise-for-unchanged-default-rules",
+                "still surfaced when logs have no new risks" not in section,
+                "must not promise unchanged default.rules are still surfaced when logs have no new risks",
+            ),
+        ]
+        for label, ok, msg in cases:
+            with self.subTest(case=label):
+                self.assertTrue(ok, msg=msg)
+
     def test_since_last_checkpoint_and_share_checked_days(self) -> None:
         section = _section_html(self.html, "daily-commands")
         for token in (

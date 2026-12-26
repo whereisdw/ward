@@ -272,15 +272,17 @@ ward audit --json                  # machine-readable JSON counts for local scri
       <section id="what-daily-checks-cover">
         <h2>What your daily audit inspects across both agents</h2>
         <p>
-          <code>ward</code> reads local transcripts from <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code>), prompt history in <code>~/.claude/history.jsonl</code> and <code>~/.codex/history.jsonl</code>, plus persistent approval rules in <code>.claude/settings.local.json</code> (in each working folder of Claude Code sessions in the scan window) and <code>~/.codex/rules/default.rules</code>. For executed agent actions, it counts four risk categories:
+          <code>ward</code> reads local transcripts from <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code>), prompt history in <code>~/.claude/history.jsonl</code> and <code>~/.codex/history.jsonl</code>, plus persistent approval rules in <code>.claude/settings.local.json</code> and <code>~/.codex/rules/default.rules</code>. For executed agent actions, it counts four risk categories:
         </p>
         <ul>
           <li><strong>Secret-file reads &amp; writes:</strong> touches to <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials, or macOS Keychain dumps (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
           <li><strong>Live-looking secrets sent to the model:</strong> API keys and private keys appearing in tool input or output — every matched value is always printed as <code>[masked]</code>.</li>
           <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count.</li>
-          <li><strong>Approval-rule files (reported separately):</strong> risky allow rules in <code>.claude/settings.local.json</code> and <code>~/.codex/rules/default.rules</code> are reported separately from executed agent action counts (and still surfaced when logs have no new risks since your last check).</li>
         </ul>
+        <p>
+          <strong>Approval-rule files (reported separately):</strong> <code>.claude/settings.local.json</code> is scanned in each working folder that had Claude Code sessions during the scan window, while <code>~/.codex/rules/default.rules</code> is only scanned when the file was modified within the scan window (for <code>--since-last</code>, since your last check; unchanged files are skipped). Findings from both files are reported separately from executed agent action counts (<code>rules_findings</code> in <code>--json</code>).
+        </p>
         <p>
           <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
         </p>
