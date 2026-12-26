@@ -45,11 +45,30 @@ def wait_for_pids(pid_file: pathlib.Path, count: int, timeout: float = 5.0):
 
 
 class LaneGateTests(unittest.TestCase):
-    def run_gate(self, *, cargo_cmd: str, unittest_cmd: str, step_timeout: str = "5"):
+    def run_gate(
+        self,
+        *,
+        cargo_cmd: str,
+        unittest_cmd: str = "",
+        unittest_dir: str = "",
+        py_jobs: str = "",
+        step_timeout: str = "5",
+    ):
         env = dict(os.environ)
         env["WARD_GATE_STEP_TIMEOUT"] = step_timeout
         env["WARD_GATE_CARGO_CMD"] = cargo_cmd
-        env["WARD_GATE_UNITTEST_CMD"] = unittest_cmd
+        if unittest_cmd:
+            env["WARD_GATE_UNITTEST_CMD"] = unittest_cmd
+        else:
+            env.pop("WARD_GATE_UNITTEST_CMD", None)
+        if unittest_dir:
+            env["WARD_GATE_UNITTEST_DIR"] = unittest_dir
+        else:
+            env.pop("WARD_GATE_UNITTEST_DIR", None)
+        if py_jobs:
+            env["WARD_GATE_PY_JOBS"] = py_jobs
+        else:
+            env.pop("WARD_GATE_PY_JOBS", None)
         return subprocess.run(
             [str(LANE_GATE)],
             cwd=REPO_ROOT,
@@ -62,8 +81,9 @@ class LaneGateTests(unittest.TestCase):
     def test_default_step_timeout_is_300_seconds(self):
         source = LANE_GATE.read_text(encoding="utf-8")
         self.assertIn("WARD_GATE_STEP_TIMEOUT:-300", source)
+        self.assertIn("WARD_GATE_PY_JOBS:-4", source)
         self.assertNotIn("start_new_session", source)
-        self.assertIn('echo "PASS lane-gate: $passed (${elapsed}s)"', source)
+        self.assertIn('print(f"PASS lane-gate: {passed_summary} ({elapsed}s)")', source)
 
     def test_pass_with_fake_cmd_marks_fake_and_keeps_single_line_output(self):
         res = self.run_gate(
@@ -89,15 +109,17 @@ class LaneGateTests(unittest.TestCase):
             r"^PASS lane-gate \(fake cmd\): shell-syntax, python-syntax, cargo-test, python-unittest \(\d+s\)\n$",
         )
 
-    def test_cargo_failure_reports_rc_without_running_unittest(self):
+    def test_cargo_failure_kills_inflight_unittest_and_reports_rc(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            marker = pathlib.Path(tmpdir) / "ran_unittest"
+            pid_file = pathlib.Path(tmpdir) / "py.pid"
             res = self.run_gate(
-                cargo_cmd="echo 'test fake::boom ... FAILED'; exit 101",
-                unittest_cmd=f"touch '{marker}'",
+                cargo_cmd="sleep 0.15; echo 'test fake::boom ... FAILED'; exit 101",
+                unittest_cmd=f"sleep 60 & echo $! > '{pid_file}'; wait",
             )
             self.assertEqual(res.returncode, 101)
-            self.assertFalse(marker.exists())
+            pids = wait_for_pids(pid_file, 1, timeout=1.0)
+            for pid in pids:
+                self.assertTrue(wait_until_dead(pid), f"in-flight unittest pid {pid} still alive")
             self.assertIn("test fake::boom ... FAILED", res.stderr)
             self.assertRegex(
                 res.stdout,
@@ -105,18 +127,155 @@ class LaneGateTests(unittest.TestCase):
             )
             self.assertNotIn("timeout", res.stdout)
 
-    def test_unittest_failure_reports_rc_and_passed_steps(self):
+    def test_unittest_failure_reports_rc_last_test_and_passed_steps(self):
         res = self.run_gate(
             cargo_cmd="echo 'test fake::ok ... ok'",
-            unittest_cmd="echo 'test_bad (test_fake.FakeCase.test_bad) ... FAIL' >&2; exit 1",
+            unittest_cmd="sleep 0.1; echo 'test_bad (test_fake.FakeCase.test_bad) ... FAIL' >&2; exit 1",
         )
         self.assertEqual(res.returncode, 1)
         self.assertIn("test_bad (test_fake.FakeCase.test_bad) ... FAIL", res.stderr)
         self.assertRegex(
             res.stdout,
-            r"^FAIL lane-gate: python-unittest \(rc=1; passed=\[shell-syntax, python-syntax, cargo-test\]; \d+s\)\n$",
+            r"^last test: test_bad \(test_fake\.FakeCase\.test_bad\)\n"
+            r"FAIL lane-gate: python-unittest \(rc=1; passed=\[shell-syntax, python-syntax, cargo-test\]; \d+s\)\n$",
         )
         self.assertNotIn("timeout", res.stdout)
+
+    def test_parallel_per_file_unittest_and_cargo_concurrency_and_counts(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            for idx in range(4):
+                (tmp_path / f"test_mod_{idx}.py").write_text(
+                    "import time, unittest\n"
+                    f"class Case{idx}(unittest.TestCase):\n"
+                    "    def test_a(self):\n"
+                    "        time.sleep(0.35)\n"
+                    "    def test_b(self):\n"
+                    "        self.assertEqual(1 + 1, 2)\n",
+                    encoding="utf-8",
+                )
+            t0 = time.monotonic()
+            res = self.run_gate(
+                cargo_cmd="sleep 0.35; echo 'test fake::ok ... ok'",
+                unittest_dir=tmpdir,
+                py_jobs="4",
+                step_timeout="5",
+            )
+            elapsed = time.monotonic() - t0
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(res.stderr, "")
+            # 4 files + cargo each sleeping 0.35s would take >=1.75s sequentially
+            self.assertLess(elapsed, 1.5, f"expected concurrent run, took {elapsed:.2f}s")
+            self.assertRegex(
+                res.stdout,
+                r"^PASS lane-gate \(fake cmd\): shell-syntax, python-syntax, cargo-test, "
+                r"python-unittest \(4 files, 8 tests\) \(\d+s\)\n$",
+            )
+
+    def test_parallel_single_file_failure_prints_last_test_and_kills_siblings_and_cargo(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            cargo_pid_file = tmp_path / "cargo.pid"
+            sib_pid_file = tmp_path / "sibling.pid"
+            (tmp_path / "test_a_fail.py").write_text(
+                "import time, unittest\n"
+                "class FailCase(unittest.TestCase):\n"
+                "    def test_ok_first(self):\n"
+                "        time.sleep(0.2)\n"
+                "    def test_boom(self):\n"
+                "        self.assertEqual(1, 2)\n",
+                encoding="utf-8",
+            )
+            (tmp_path / "test_b_slow.py").write_text(
+                "import pathlib, subprocess, unittest\n"
+                "class SlowCase(unittest.TestCase):\n"
+                "    def test_hang(self):\n"
+                "        p = subprocess.Popen(['sleep', '60'])\n"
+                f"        pathlib.Path({str(sib_pid_file)!r}).write_text(str(p.pid), encoding='utf-8')\n"
+                "        p.wait()\n",
+                encoding="utf-8",
+            )
+            res = self.run_gate(
+                cargo_cmd=f"sleep 60 & echo $! > '{cargo_pid_file}'; wait",
+                unittest_dir=tmpdir,
+                py_jobs="4",
+                step_timeout="5",
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            for pf in (cargo_pid_file, sib_pid_file):
+                for pid in wait_for_pids(pf, 1, timeout=0.5):
+                    self.assertTrue(wait_until_dead(pid), f"pid {pid} from {pf.name} still alive")
+            self.assertIn("AssertionError: 1 != 2", res.stderr)
+            lines = res.stdout.splitlines()
+            self.assertGreaterEqual(len(lines), 2, res.stdout)
+            self.assertIn("test_a_fail.py", lines[0])
+            self.assertIn("test_boom", lines[0])
+            self.assertRegex(
+                lines[1],
+                r"^FAIL lane-gate: python-unittest \(.*test_a_fail\.py; rc=1; passed=\[.*\]; \d+s\)$",
+            )
+
+    def test_zero_test_files_or_zero_tests_fails_gate(self):
+        cases = [
+            ("zero-files", None, ("no test_*.py files found",)),
+            ("zero-tests-in-file", "# empty test module\n", ("NO TESTS RAN", "ran 0 tests")),
+        ]
+        for label, content, expected_msgs in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    if content is not None:
+                        (pathlib.Path(tmpdir) / "test_empty.py").write_text(
+                            content, encoding="utf-8"
+                        )
+                    res = self.run_gate(
+                        cargo_cmd="echo 'test fake::ok ... ok'",
+                        unittest_dir=tmpdir,
+                        py_jobs="4",
+                        step_timeout="5",
+                    )
+                    self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertTrue(
+                        any(msg in res.stderr for msg in expected_msgs),
+                        f"expected one of {expected_msgs!r} in stderr:\n{res.stderr}",
+                    )
+                    self.assertIn("FAIL lane-gate: python-unittest", res.stdout)
+
+    def test_parallel_unittest_timeout_kills_all_workers_and_reports_last_test(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            pid_file = tmp_path / "hang.pid"
+            (tmp_path / "test_fast.py").write_text(
+                "import unittest\n"
+                "class FastCase(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        self.assertTrue(True)\n",
+                encoding="utf-8",
+            )
+            (tmp_path / "test_hang.py").write_text(
+                "import pathlib, subprocess, unittest\n"
+                "class HangCase(unittest.TestCase):\n"
+                "    def test_hang_forever(self):\n"
+                "        p = subprocess.Popen(['sleep', '60'])\n"
+                f"        pathlib.Path({str(pid_file)!r}).write_text(str(p.pid), encoding='utf-8')\n"
+                "        p.wait()\n",
+                encoding="utf-8",
+            )
+            res = self.run_gate(
+                cargo_cmd="echo 'test fake::ok ... ok'",
+                unittest_dir=tmpdir,
+                py_jobs="4",
+                step_timeout="0.6",
+            )
+            self.assertEqual(res.returncode, 124, res.stdout + res.stderr)
+            pids = wait_for_pids(pid_file, 1, timeout=1.0)
+            self.assertEqual(len(pids), 1, "hanging test child did not start")
+            self.assertTrue(wait_until_dead(pids[0]), f"hanging child pid {pids[0]} still alive")
+            lines = res.stdout.splitlines()
+            self.assertGreaterEqual(len(lines), 2, res.stdout)
+            self.assertIn("test_hang.py", lines[0])
+            self.assertIn("test_hang_forever", lines[0])
+            self.assertIn("FAIL lane-gate: python-unittest timeout", lines[1])
+            self.assertIn("rc=124", lines[1])
 
     def test_cargo_timeout_kills_children_exits_124_and_prints_last_test_before_fail(self):
         with tempfile.TemporaryDirectory() as tmpdir:

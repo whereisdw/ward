@@ -19,7 +19,7 @@ gate_pid=$$
 start_ts=$(date +%s)
 passed=""
 step_timeout="${WARD_GATE_STEP_TIMEOUT:-300}"
-fake_cmd=""
+py_jobs="${WARD_GATE_PY_JOBS:-4}"
 current_tmp=""
 
 on_signal() {
@@ -33,43 +33,6 @@ trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 trap 'on_signal 129' HUP
 
-extract_last_test() {
-  log_path="$1"
-  PYTHONDONTWRITEBYTECODE=1 python3 - "$log_path" <<'PY'
-import pathlib
-import re
-import sys
-
-text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-lines = [line.strip() for line in text.splitlines() if line.strip()]
-
-for line in reversed(lines):
-    m = re.match(r"^test\s+(.+?)\s+has been running for over\b", line)
-    if m:
-        print(m.group(1))
-        sys.exit(0)
-
-for line in reversed(lines):
-    m = re.match(r"^test\s+(.+?)\s+\.\.\.", line)
-    if m:
-        print(m.group(1))
-        sys.exit(0)
-    m = re.match(r"^(test\S*\s+\([^)]+\))(?:\s+\.\.\.|$)", line)
-    if m:
-        print(m.group(1))
-        sys.exit(0)
-    m = re.match(r"^(test\S+)\s+\.\.\.", line)
-    if m:
-        print(m.group(1))
-        sys.exit(0)
-
-if lines:
-    print(lines[-1])
-else:
-    print("(no test output)")
-PY
-}
-
 fail_step() {
   name="$1"
   rc="$2"
@@ -81,16 +44,9 @@ fail_step() {
       *0*) printf '\n' >&2 ;;
     esac
   fi
+  rm -f "$tmp"
   elapsed=$(( $(date +%s) - start_ts ))
-  if [ "$rc" -eq 124 ]; then
-    last_test=$(extract_last_test "$tmp")
-    rm -f "$tmp"
-    echo "last test: $last_test"
-    echo "FAIL lane-gate: $name timeout (${step_timeout}s; rc=$rc; passed=[${passed:-none}]; ${elapsed}s)"
-  else
-    rm -f "$tmp"
-    echo "FAIL lane-gate: $name (rc=$rc; passed=[${passed:-none}]; ${elapsed}s)"
-  fi
+  echo "FAIL lane-gate: $name (rc=$rc; passed=[${passed:-none}]; ${elapsed}s)"
   exit "$rc"
 }
 
@@ -112,30 +68,69 @@ run_step() {
   fi
 }
 
-run_with_timeout() {
-  timeout_sec="$1"
-  log_path="$2"
-  shift 2
-  PYTHONDONTWRITEBYTECODE=1 python3 - "$timeout_sec" "$log_path" "$gate_pid" "$@" <<'PY'
+check_shell_syntax() {
+  for f in install.sh scripts/lane-gate scripts/release scripts/ship-fingerprint scripts/try-install; do
+    sh -n "$f" || return $?
+  done
+}
+
+check_python_syntax() {
+  PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+import ast, pathlib
+
+targets = [pathlib.Path("scripts/number"), pathlib.Path("scripts/walk")]
+targets.extend(sorted(pathlib.Path("scripts").glob("test_*.py")))
+for path in targets:
+    ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+PY
+}
+
+run_step "shell-syntax" check_shell_syntax
+run_step "python-syntax" check_python_syntax
+
+PYTHONDONTWRITEBYTECODE=1 python3 - "$step_timeout" "$py_jobs" "$gate_pid" "$start_ts" "$passed" <<'PY'
+import collections
 import ctypes
 import os
+import pathlib
+import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
+timeout_raw = sys.argv[1]
+py_jobs_raw = sys.argv[2]
+gate_pid = int(sys.argv[3])
+start_ts = int(sys.argv[4])
+base_passed = [s.strip() for s in sys.argv[5].split(",") if s.strip()]
+
 try:
-    timeout_sec = float(sys.argv[1])
+    timeout_sec = float(timeout_raw)
 except ValueError:
-    sys.stderr.write(f"invalid WARD_GATE_STEP_TIMEOUT: {sys.argv[1]!r}\n")
+    sys.stderr.write(f"invalid WARD_GATE_STEP_TIMEOUT: {timeout_raw!r}\n")
     sys.exit(2)
 if timeout_sec <= 0:
-    sys.stderr.write(f"invalid WARD_GATE_STEP_TIMEOUT: {sys.argv[1]!r}\n")
+    sys.stderr.write(f"invalid WARD_GATE_STEP_TIMEOUT: {timeout_raw!r}\n")
     sys.exit(2)
 
-log_path = sys.argv[2]
-gate_pid = int(sys.argv[3])
-cmd = sys.argv[4:]
+try:
+    py_jobs = int(py_jobs_raw)
+except ValueError:
+    sys.stderr.write(f"invalid WARD_GATE_PY_JOBS: {py_jobs_raw!r}\n")
+    sys.exit(2)
+if py_jobs < 1:
+    sys.stderr.write(f"invalid WARD_GATE_PY_JOBS: {py_jobs_raw!r}\n")
+    sys.exit(2)
+
+cargo_cmd_env = os.environ.get("WARD_GATE_CARGO_CMD", "")
+unittest_cmd_env = os.environ.get("WARD_GATE_UNITTEST_CMD", "")
+unittest_dir_env = os.environ.get("WARD_GATE_UNITTEST_DIR", "")
+fake_cmd = bool(cargo_cmd_env or unittest_cmd_env or unittest_dir_env)
+unittest_dir = unittest_dir_env or "scripts"
+
 my_pid = os.getpid()
 own_pgroup = gate_pid == os.getpgrp()
 
@@ -283,9 +278,10 @@ def collect_tree(root_pid: int):
     return ordered
 
 
-def collect_targets(root_pid: int, known_descendants):
-    """Return all descendant PIDs, including reparented (ppid=1) orphans in our process group,
-    without killing non-descendant pipeline siblings (e.g. `lane-gate | tee`)."""
+def collect_all_targets(root_pids, known_descendants):
+    """Return all descendant PIDs of active workers, including reparented (ppid=1)
+    orphans in our process group, without killing non-descendant pipeline siblings
+    (e.g. `lane-gate | tee`)."""
     protected = {gate_pid, my_pid}
     ordered = []
     seen = set()
@@ -295,8 +291,9 @@ def collect_targets(root_pid: int, known_descendants):
             seen.add(pid)
             ordered.append(pid)
 
-    for pid in collect_tree(root_pid):
-        _add(pid)
+    for root_pid in root_pids:
+        for pid in collect_tree(root_pid):
+            _add(pid)
     for pid in known_descendants:
         for sub in collect_tree(pid):
             _add(sub)
@@ -321,8 +318,9 @@ def is_alive(pid: int) -> bool:
         return True
 
 
-def kill_tree(proc: subprocess.Popen, known_descendants, grace_sec: float = 0.5):
-    tracked = list(collect_targets(proc.pid, known_descendants))
+def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5):
+    root_pids = [p.pid for p in procs]
+    tracked = list(collect_all_targets(root_pids, known_descendants))
     tracked_set = set(tracked)
 
     for pid in reversed(tracked):
@@ -333,7 +331,7 @@ def kill_tree(proc: subprocess.Popen, known_descendants, grace_sec: float = 0.5)
 
     deadline = time.monotonic() + grace_sec
     while time.monotonic() < deadline:
-        for pid in collect_targets(proc.pid, known_descendants):
+        for pid in collect_all_targets(root_pids, known_descendants):
             if pid not in tracked_set:
                 tracked.append(pid)
                 tracked_set.add(pid)
@@ -341,19 +339,20 @@ def kill_tree(proc: subprocess.Popen, known_descendants, grace_sec: float = 0.5)
                     os.kill(pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-        if proc.poll() is None:
-            try:
-                proc.wait(timeout=0.05)
-            except subprocess.TimeoutExpired:
-                pass
-        else:
+        all_done = True
+        for p in procs:
+            if p.poll() is None:
+                all_done = False
+                try:
+                    p.wait(timeout=0.05)
+                except subprocess.TimeoutExpired:
+                    pass
+        if all_done:
+            if not any(pid not in root_pids and is_alive(pid) for pid in tracked):
+                break
             time.sleep(0.05)
-        if proc.poll() is not None and not any(
-            pid != proc.pid and is_alive(pid) for pid in tracked
-        ):
-            break
 
-    for pid in collect_targets(proc.pid, known_descendants):
+    for pid in collect_all_targets(root_pids, known_descendants):
         if pid not in tracked_set:
             tracked.append(pid)
             tracked_set.add(pid)
@@ -364,109 +363,367 @@ def kill_tree(proc: subprocess.Popen, known_descendants, grace_sec: float = 0.5)
         except ProcessLookupError:
             pass
 
+    for p in procs:
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def extract_last_test(log_path: pathlib.Path) -> str:
     try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        pass
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "(no test output)"
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+
+    for line in reversed(lines):
+        m = re.match(r"^test\s+(.+?)\s+has been running for over\b", line)
+        if m:
+            return m.group(1)
+
+    for line in reversed(lines):
+        m = re.match(r"^(?:FAIL|ERROR):\s+(.+)$", line)
+        if m:
+            return m.group(1)
+
+    for line in reversed(lines):
+        m = re.match(r"^test\s+(.+?)\s+\.\.\.", line)
+        if m:
+            return m.group(1)
+        m = re.match(r"^(test\S*\s+\([^)]+\))(?:\s+\.\.\.|$)", line)
+        if m:
+            return m.group(1)
+        m = re.match(r"^(test\S+)\s+\.\.\.", line)
+        if m:
+            return m.group(1)
+
+    if lines:
+        return lines[-1]
+    return "(no test output)"
 
 
-with open(log_path, "wb") as log_file:
-    proc = None
-    known_descendants = set()
-    killing = False
+def parse_unittest_count(log_path: pathlib.Path) -> int:
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    return sum(int(m.group(1)) for m in re.finditer(r"^Ran\s+(\d+)\s+tests?\s+in\b", text, re.MULTILINE))
 
-    def _forward_signal(signum, _frame):
-        global killing
-        if killing:
-            return
-        killing = True
-        if proc is not None:
-            kill_tree(proc, known_descendants, grace_sec=0.4)
-        sys.exit(128 + signum)
 
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, _forward_signal)
-
-    # Keep child in the same process group so external SIGTERM/SIGINT/SIGHUP/SIGKILL
-    # to the gate terminates test processes together.
-    proc = subprocess.Popen(
-        cmd,
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
+def parse_cargo_passed_count(log_path: pathlib.Path) -> int:
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    return sum(
+        int(m.group(1))
+        for m in re.finditer(r"test result:\s+ok\.\s+(\d+)\s+passed;", text)
     )
 
-    deadline = time.monotonic() + timeout_sec
-    rc = None
-    while True:
-        known_descendants.update(collect_tree(proc.pid))
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            kill_tree(proc, known_descendants, grace_sec=0.5)
-            sys.exit(124)
-        try:
-            rc = proc.wait(timeout=min(0.05, remaining))
+
+def dump_log_to_stderr(log_path: pathlib.Path):
+    if not log_path or not log_path.exists():
+        return
+    data = log_path.read_bytes()
+    if not data:
+        return
+    sys.stderr.flush()
+    os.write(2, data)
+    if not data.endswith(b"\n"):
+        os.write(2, b"\n")
+
+
+class Worker:
+    def __init__(self, kind: str, label: str, proc: subprocess.Popen, log_path: pathlib.Path, log_fh, started_at: float):
+        self.kind = kind
+        self.label = label
+        self.proc = proc
+        self.log_path = log_path
+        self.log_fh = log_fh
+        self.started_at = started_at
+
+    def close_log(self):
+        if self.log_fh is not None:
+            try:
+                self.log_fh.close()
+            except OSError:
+                pass
+            self.log_fh = None
+
+
+tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="ward-lane-gate."))
+active_workers = []
+known_descendants = set()
+killing = False
+
+
+def cleanup_tmp():
+    for w in active_workers:
+        w.close_log()
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _forward_signal(signum, _frame):
+    global killing
+    if killing:
+        return
+    killing = True
+    if active_workers:
+        kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.4)
+    cleanup_tmp()
+    sys.exit(128 + signum)
+
+
+for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(_sig, _forward_signal)
+
+
+def spawn_worker(kind: str, label: str, cmd, env=None) -> Worker:
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{kind}-{label}")
+    log_path = tmp_dir / f"{safe_name}-{len(active_workers)}-{time.monotonic_ns()}.log"
+    log_fh = open(log_path, "wb")
+    # Keep children in the same process group so external SIGTERM/SIGINT/SIGHUP/SIGKILL
+    # to the gate terminates all test processes together.
+    proc = subprocess.Popen(
+        cmd,
+        stdout=log_fh,
+        stderr=subprocess.STDOUT,
+        env=env,
+    )
+    w = Worker(kind, label, proc, log_path, log_fh, time.monotonic())
+    active_workers.append(w)
+    return w
+
+
+def fail_and_exit(step_name: str, rc: int, log_path, passed_list, detail: str = "", is_timeout: bool = False, extra_msg: str = ""):
+    if active_workers:
+        kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.5)
+    for w in active_workers:
+        w.close_log()
+    if extra_msg:
+        sys.stderr.write(extra_msg)
+        if not extra_msg.endswith("\n"):
+            sys.stderr.write("\n")
+        sys.stderr.flush()
+    if log_path is not None:
+        dump_log_to_stderr(log_path)
+    last_test = extract_last_test(log_path) if log_path is not None else "(no test output)"
+    cleanup_tmp()
+    elapsed = int(time.time()) - start_ts
+    passed_str = ", ".join(passed_list) if passed_list else "none"
+    if detail:
+        print(f"last test: {detail}: {last_test}")
+    elif is_timeout or step_name == "python-unittest":
+        print(f"last test: {last_test}")
+    if is_timeout:
+        if detail:
+            print(f"FAIL lane-gate: {step_name} timeout ({detail}; {timeout_raw}s; rc={rc}; passed=[{passed_str}]; {elapsed}s)")
+        else:
+            print(f"FAIL lane-gate: {step_name} timeout ({timeout_raw}s; rc={rc}; passed=[{passed_str}]; {elapsed}s)")
+    else:
+        if detail:
+            print(f"FAIL lane-gate: {step_name} ({detail}; rc={rc}; passed=[{passed_str}]; {elapsed}s)")
+        else:
+            print(f"FAIL lane-gate: {step_name} (rc={rc}; passed=[{passed_str}]; {elapsed}s)")
+    sys.exit(rc)
+
+
+try:
+    t0 = time.monotonic()
+    cargo_deadline = t0 + timeout_sec
+    py_deadline = t0 + timeout_sec
+
+    passed_steps = list(base_passed)
+    cargo_done = False
+    cargo_tests_total = 0
+    py_done = False
+    py_files_total = 0
+    py_files_done = 0
+    py_tests_total = 0
+
+    py_env = dict(os.environ)
+    py_env["PYTHONDONTWRITEBYTECODE"] = "1"
+    py_env["PYTHONUNBUFFERED"] = "1"
+
+    # Start cargo-test
+    if cargo_cmd_env:
+        cargo_cmd = ["sh", "-c", cargo_cmd_env]
+    else:
+        cargo_cmd = ["cargo", "test"]
+    spawn_worker("cargo-test", "cargo-test", cargo_cmd)
+
+    # Start python-unittest (either fake cmd or parallel per-file workers)
+    py_queue = collections.deque()
+    if unittest_cmd_env:
+        spawn_worker("python-unittest", "", ["sh", "-c", unittest_cmd_env], env=py_env)
+    else:
+        test_dir_path = pathlib.Path(unittest_dir)
+        test_files = sorted(test_dir_path.glob("test_*.py"))
+        py_files_total = len(test_files)
+        if py_files_total == 0:
+            fail_and_exit(
+                "python-unittest",
+                1,
+                None,
+                passed_steps,
+                extra_msg=f"no test_*.py files found in {unittest_dir}\n",
+            )
+        py_queue.extend(test_files)
+
+        def _refill_py_workers():
+            running_py = sum(1 for w in active_workers if w.kind == "python-unittest")
+            while running_py < py_jobs and py_queue:
+                tf = py_queue.popleft()
+                rel = str(tf)
+                cmd = [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "discover",
+                    "-v",
+                    "-s",
+                    unittest_dir,
+                    "-p",
+                    tf.name,
+                ]
+                spawn_worker("python-unittest", rel, cmd, env=py_env)
+                running_py += 1
+
+        _refill_py_workers()
+
+    while not (cargo_done and py_done):
+        now = time.monotonic()
+        for w in active_workers:
+            known_descendants.update(collect_tree(w.proc.pid))
+
+        # Check finished workers
+        still_active = []
+        for w in active_workers:
+            rc = w.proc.poll()
+            if rc is None:
+                still_active.append(w)
+                continue
+            w.close_log()
+            norm_rc = 128 - rc if rc < 0 else rc
+            if w.kind == "cargo-test":
+                if norm_rc != 0:
+                    active_workers = [x for x in active_workers if x is not w]
+                    fail_and_exit("cargo-test", norm_rc, w.log_path, passed_steps)
+                if not cargo_cmd_env:
+                    cargo_tests_total = parse_cargo_passed_count(w.log_path)
+                    if cargo_tests_total == 0:
+                        active_workers = [x for x in active_workers if x is not w]
+                        fail_and_exit(
+                            "cargo-test",
+                            1,
+                            w.log_path,
+                            passed_steps,
+                            extra_msg="cargo test ran 0 tests\n",
+                        )
+                try:
+                    w.log_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                cargo_done = True
+                passed_steps.append("cargo-test")
+            else:
+                if norm_rc != 0:
+                    active_workers = [x for x in active_workers if x is not w]
+                    fail_and_exit(
+                        "python-unittest",
+                        norm_rc,
+                        w.log_path,
+                        passed_steps,
+                        detail=w.label,
+                    )
+                if not unittest_cmd_env:
+                    file_count = parse_unittest_count(w.log_path)
+                    if file_count == 0:
+                        active_workers = [x for x in active_workers if x is not w]
+                        fail_and_exit(
+                            "python-unittest",
+                            1,
+                            w.log_path,
+                            passed_steps,
+                            detail=w.label,
+                            extra_msg=f"{w.label} ran 0 tests\n",
+                        )
+                    py_tests_total += file_count
+                    py_files_done += 1
+                try:
+                    w.log_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        active_workers = still_active
+
+        if not unittest_cmd_env and not py_done:
+            _refill_py_workers()
+            if not py_queue and not any(w.kind == "python-unittest" for w in active_workers):
+                if py_files_done != py_files_total or py_tests_total == 0:
+                    fail_and_exit(
+                        "python-unittest",
+                        1,
+                        None,
+                        passed_steps,
+                        extra_msg=f"python-unittest ran {py_files_done}/{py_files_total} files, {py_tests_total} tests\n",
+                    )
+                py_done = True
+                passed_steps.append("python-unittest")
+        elif unittest_cmd_env and not py_done:
+            if not any(w.kind == "python-unittest" for w in active_workers):
+                py_done = True
+                passed_steps.append("python-unittest")
+
+        if cargo_done and py_done:
             break
-        except subprocess.TimeoutExpired:
-            continue
-    sys.exit(128 - rc if rc < 0 else rc)
+
+        # Check step timeouts
+        now = time.monotonic()
+        if not cargo_done and now >= cargo_deadline:
+            cargo_w = next((w for w in active_workers if w.kind == "cargo-test"), None)
+            fail_and_exit(
+                "cargo-test",
+                124,
+                cargo_w.log_path if cargo_w else None,
+                passed_steps,
+                is_timeout=True,
+            )
+        if not py_done and now >= py_deadline:
+            py_workers = [w for w in active_workers if w.kind == "python-unittest"]
+            # Report the oldest (longest-running) hung worker
+            culprit = min(py_workers, key=lambda w: w.started_at) if py_workers else None
+            fail_and_exit(
+                "python-unittest",
+                124,
+                culprit.log_path if culprit else None,
+                passed_steps,
+                detail=culprit.label if culprit else "",
+                is_timeout=True,
+            )
+
+        time.sleep(0.05)
+
+    cleanup_tmp()
+    elapsed = int(time.time()) - start_ts
+
+    # Format final PASS summary with deterministic step order and counts
+    summary_parts = list(base_passed)
+    if cargo_cmd_env:
+        summary_parts.append("cargo-test")
+    else:
+        summary_parts.append(f"cargo-test ({cargo_tests_total} tests)")
+    if unittest_cmd_env:
+        summary_parts.append("python-unittest")
+    else:
+        summary_parts.append(f"python-unittest ({py_files_done} files, {py_tests_total} tests)")
+    passed_summary = ", ".join(summary_parts)
+
+    if fake_cmd:
+        print(f"PASS lane-gate (fake cmd): {passed_summary} ({elapsed}s)")
+    else:
+        print(f"PASS lane-gate: {passed_summary} ({elapsed}s)")
+finally:
+    cleanup_tmp()
 PY
-}
-
-run_step_timed() {
-  name="$1"
-  shift
-  tmp=$(mktemp "${TMPDIR:-/tmp}/ward-lane-gate.XXXXXX")
-  current_tmp="$tmp"
-  if run_with_timeout "$step_timeout" "$tmp" "$@"; then
-    current_tmp=""
-    rm -f "$tmp"
-    if [ -z "$passed" ]; then
-      passed="$name"
-    else
-      passed="$passed, $name"
-    fi
-  else
-    fail_step "$name" "$?" "$tmp"
-  fi
-}
-
-check_shell_syntax() {
-  for f in install.sh scripts/lane-gate scripts/release scripts/ship-fingerprint scripts/try-install; do
-    sh -n "$f" || return $?
-  done
-}
-
-check_python_syntax() {
-  PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
-import ast, pathlib
-
-targets = [pathlib.Path("scripts/number"), pathlib.Path("scripts/walk")]
-targets.extend(sorted(pathlib.Path("scripts").glob("test_*.py")))
-for path in targets:
-    ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-PY
-}
-
-run_step "shell-syntax" check_shell_syntax
-run_step "python-syntax" check_python_syntax
-
-if [ -n "${WARD_GATE_CARGO_CMD:-}" ]; then
-  fake_cmd="1"
-  run_step_timed "cargo-test" sh -c "$WARD_GATE_CARGO_CMD"
-else
-  run_step_timed "cargo-test" cargo test
-fi
-
-if [ -n "${WARD_GATE_UNITTEST_CMD:-}" ]; then
-  fake_cmd="1"
-  run_step_timed "python-unittest" sh -c "$WARD_GATE_UNITTEST_CMD"
-else
-  run_step_timed "python-unittest" env PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 python3 -m unittest discover -v -s scripts -p 'test_*.py'
-fi
-
-elapsed=$(( $(date +%s) - start_ts ))
-if [ -n "$fake_cmd" ]; then
-  echo "PASS lane-gate (fake cmd): $passed (${elapsed}s)"
-else
-  echo "PASS lane-gate: $passed (${elapsed}s)"
-fi
