@@ -81,7 +81,8 @@ class WalkLandingScreenshotTests(unittest.TestCase):
                 f"""
 import pathlib, sys
 args = sys.argv[1:]
-pathlib.Path({str(args_log)!r}).write_text("\\n".join(args), encoding="utf-8")
+with pathlib.Path({str(args_log)!r}).open("a", encoding="utf-8") as f:
+    f.write("\\n".join(args) + "\\n")
 shot = None
 for a in args:
     if a.startswith("--screenshot="):
@@ -100,7 +101,7 @@ shot.write_bytes({VALID_PNG!r})
             )
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
-            m = re.search(r"shot=([^\s]+)", res.stdout)
+            m = re.search(r"(?<![a-z_])shot=([^\s,)]+)", res.stdout)
             self.assertIsNotNone(m, msg=f"missing shot=<path> in stdout: {res.stdout!r}")
             shot_path = pathlib.Path(m.group(1))
             self.assertEqual(shot_path.parent.resolve(), shot_dir.resolve())
@@ -232,9 +233,13 @@ for a in sys.argv[1:]:
             now[0] += 0.125
             return 200, url, LANDING_HTML
 
-        def fake_capture(url: str) -> pathlib.Path:
+        def fake_capture(url: str) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
             now[0] += 0.5
-            return pathlib.Path("/tmp/fake-landing.png")
+            return (
+                pathlib.Path("/tmp/fake-landing.png"),
+                pathlib.Path("/tmp/fake-landing-full.png"),
+                pathlib.Path("/tmp/fake-landing-mobile.png"),
+            )
 
         buf = io.StringIO()
         env_patch = {
@@ -245,7 +250,7 @@ for a in sys.argv[1:]:
             mock.patch.dict(os.environ, env_patch),
             mock.patch.object(mod.time, "monotonic", side_effect=fake_monotonic),
             mock.patch.object(mod, "fetch", side_effect=fake_fetch),
-            mock.patch.object(mod, "capture_landing_screenshot", side_effect=fake_capture),
+            mock.patch.object(mod, "capture_landing_screenshots", side_effect=fake_capture),
             contextlib.redirect_stdout(buf),
         ):
             mod.main()

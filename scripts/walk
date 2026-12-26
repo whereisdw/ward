@@ -188,7 +188,11 @@ def _has_valid_png(path: pathlib.Path) -> bool:
     return bool(data) and data.startswith(PNG_MAGIC)
 
 
-def capture_screenshot(step: str, url: str) -> pathlib.Path:
+LANDING_FULL_WINDOW_SIZE = "1280,2200"
+LANDING_MOBILE_WINDOW_SIZE = "390,844"
+
+
+def capture_screenshot(step: str, url: str, *, window_size: str = "1280,900") -> pathlib.Path:
     browser = find_browser()
     if not browser:
         raise RuntimeError("no headless Chrome/Chromium browser found (set WARD_WALK_BROWSER)")
@@ -213,7 +217,7 @@ def capture_screenshot(step: str, url: str) -> pathlib.Path:
                 "--use-mock-keychain",
                 "--password-store=basic",
                 f"--user-data-dir={profile_dir}",
-                "--window-size=1280,900",
+                f"--window-size={window_size}",
             ]
             if use_virtual_time:
                 cmd.append("--virtual-time-budget=5000")
@@ -247,6 +251,13 @@ def capture_screenshot(step: str, url: str) -> pathlib.Path:
 
 def capture_landing_screenshot(url: str) -> pathlib.Path:
     return capture_screenshot("landing", url)
+
+
+def capture_landing_screenshots(url: str) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    shot_path = capture_landing_screenshot(url)
+    full_shot = capture_screenshot("landing-full", url, window_size=LANDING_FULL_WINDOW_SIZE)
+    mobile_shot = capture_screenshot("landing-mobile", url, window_size=LANDING_MOBILE_WINDOW_SIZE)
+    return shot_path, full_shot, mobile_shot
 
 
 def has_local_sessions(home_dir: pathlib.Path) -> bool:
@@ -529,11 +540,16 @@ def main() -> None:
         emit("landing", ms, 1, f"missing value prop or install command at {final_url}", ok=False)
     t_shot = time.monotonic()
     try:
-        shot_path = capture_landing_screenshot(final_url)
+        shot_path, full_shot, mobile_shot = capture_landing_screenshots(final_url)
     except Exception as e:
         emit("landing", int((time.monotonic() - t0) * 1000), 1, f"screenshot failed: {e}", ok=False)
     shot_ms = int((time.monotonic() - t_shot) * 1000)
-    emit("landing", ms, 1, f"{final_url} HTTP {status}, value prop + install command visible, shot_ms={shot_ms}ms, shot={shot_path}")
+    emit(
+        "landing",
+        ms,
+        1,
+        f"{final_url} HTTP {status}, value prop + install command visible, shot_ms={shot_ms}ms, shot={shot_path}, full_shot={full_shot}, mobile_shot={mobile_shot}",
+    )
     if os.environ.get("WARD_WALK_LANDING_ONLY") == "1":
         return
 

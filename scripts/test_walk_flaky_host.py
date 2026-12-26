@@ -257,12 +257,12 @@ exit 2
             res, shot_dir = self._run_landing(tmp, sh_body)
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
-            m = re.search(r"shot=([^\s]+)", res.stdout)
+            m = re.search(r"(?<![a-z_])shot=([^\s,)]+)", res.stdout)
             self.assertIsNotNone(m, msg=f"missing shot path: {res.stdout!r}")
             shot_path = pathlib.Path(m.group(1))
             self.assertEqual(shot_path.parent.resolve(), shot_dir.resolve())
             self.assertTrue(shot_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
-            self.assertEqual(len(calls_log.read_text(encoding="utf-8").splitlines()), 1)
+            self.assertEqual(len(calls_log.read_text(encoding="utf-8").splitlines()), 3)
 
     def test_capture_screenshot_retries_once_on_nonzero_exit_without_valid_png_table(self) -> None:
         cases = (
@@ -301,14 +301,14 @@ cp "{png_src}" "$shot"
                     res, shot_dir = self._run_landing(tmp, sh_body)
                     self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
                     self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
-                    m = re.search(r"shot=([^\s]+)", res.stdout)
+                    m = re.search(r"(?<![a-z_])shot=([^\s,)]+)", res.stdout)
                     self.assertIsNotNone(m, msg=f"missing shot path: {res.stdout!r}")
                     shot_path = pathlib.Path(m.group(1))
                     self.assertEqual(shot_path.parent.resolve(), shot_dir.resolve())
                     self.assertTrue(shot_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
                     self.assertEqual(
                         calls_log.read_text(encoding="utf-8").splitlines(),
-                        ["vtb=True", "vtb=False"],
+                        ["vtb=True", "vtb=False"] * 3,
                     )
 
     def test_capture_screenshot_fails_with_browser_exited_when_both_attempts_exit_nonzero(self) -> None:
