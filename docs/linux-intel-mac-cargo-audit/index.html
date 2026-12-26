@@ -239,6 +239,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -304,12 +310,18 @@
       <section id="linux-intel-commands">
         <h2>Run local audits, daily deltas, and JSON exports</h2>
         <p>After Cargo places <code>ward</code> in <code>~/.cargo/bin</code>, <code>ward audit</code> scans the last 7 days (7-day default in <code>cargo install --git</code> builds and <code>v0.1.69+</code>). In default text output (not with <code>--json</code>, <code>--share</code>, or <code>--since-last</code> delta runs), when sessions are found in a window under 30 days, <code>ward</code> prints <code>Older history? Try: ward audit --days 30</code> so you can widen the scan on demand:</p>
-        <div class="cmd-box"><pre><code>ward audit                    # scan the last 7 days (7-day default, read-only)
-ward audit --days 7           # explicit 7-day window
-ward audit --days 30          # widen the scan to the last 30 days
-ward audit --since-last       # show only new risks since your previous local checkpoint
-ward audit --share --markdown # anonymous Markdown summary (no paths or secrets)
-ward audit --json             # machine-readable JSON counts for scripts</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">scan the last 7 days (7-day default, read-only)</p>
+      <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">explicit 7-day window</p>
+      <div class="cmd-box"><pre><code>ward audit --days 7</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">widen the scan to the last 30 days (<code>--days 30</code>)</p>
+      <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">show only new risks since your previous local checkpoint</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">anonymous Markdown summary (no paths or secrets)</p>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">machine-readable JSON counts for scripts</p>
+      <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           You can also run daily delta checks after overnight runs (see the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>), invoke <code>/ward:audit</code> inside Claude Code via the <a href="../claude-code-plugin/">Claude Code plugin</a>, or launch audits from macOS via the <a href="../raycast-ai-agent-audit/">Raycast extension guide</a>.
         </p>
@@ -371,7 +383,14 @@ ward audit --json             # machine-readable JSON counts for scripts</code><
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

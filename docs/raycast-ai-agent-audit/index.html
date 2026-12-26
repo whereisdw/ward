@@ -239,6 +239,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -296,9 +302,12 @@
         <p>
           <strong>7-day default scan (<code>v0.1.69+</code>):</strong> Running <code>ward audit</code> scans the <strong>last 7 days</strong> of local Claude Code and Codex transcripts by default for fast first results. In default text output (not <code>--json</code>, <code>--share</code>, or <code>--since-last</code> delta runs), when sessions are found in a window under 30 days, <code>ward</code> prints <code>Older history? Try: ward audit --days 30</code>; pass <code>ward audit --days 30</code> (or a wider <code>--days N</code>) whenever you want to audit older history:
         </p>
-        <div class="cmd-box"><pre><code>ward audit                    # 7-day default scan (last 7 days)
-ward audit --days 30          # expand to a 30-day lookback for older history
-ward audit --since-last       # delta check since your last saved checkpoint</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">7-day default scan (last 7 days)</p>
+      <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">expand to a 30-day lookback for older history (<code>--days 30</code>)</p>
+      <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">delta check since your last saved checkpoint</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       </section>
 
       <section id="cli-install">
@@ -382,7 +391,14 @@ ward audit --since-last       # delta check since your last saved checkpoint</co
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

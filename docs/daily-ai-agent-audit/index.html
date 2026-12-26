@@ -239,6 +239,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -288,12 +294,18 @@
 
       <section id="daily-commands">
         <h2>Morning delta check &amp; reporting commands</h2>
-        <div class="cmd-box"><pre><code>ward audit --since-last            # show only new risks since your previous local checkpoint
-ward audit --share --since-last    # 5-line anonymous delta summary with checked N/7 days
-ward audit --days 7                # review the past week of agent activity
-ward audit --share                 # 5-line anonymous summary (counts + install URL, no paths or secrets)
-ward audit --share --markdown      # anonymous Markdown table summary for notes or team updates
-ward audit --json                  # machine-readable JSON counts for local scripts</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">show only new risks since your previous local checkpoint</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">5-line anonymous delta summary with checked N/7 days</p>
+      <div class="cmd-box"><pre><code>ward audit --share --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">review the past week of agent activity</p>
+      <div class="cmd-box"><pre><code>ward audit --days 7</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">5-line anonymous summary (counts + install URL, no paths or secrets)</p>
+      <div class="cmd-box"><pre><code>ward audit --share</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">anonymous Markdown table summary for notes or team updates</p>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">machine-readable JSON counts for local scripts</p>
+      <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           On your first <code>ward audit --since-last</code> run, <code>ward</code> saves a baseline checkpoint; on subsequent runs, the status line prints <code>checked N/7 days</code>. Combining <code>--share --since-last</code> (or <code>--share --markdown --since-last</code>) includes <code>checked N/7 days</code> in the anonymous summary with no file paths or secrets. Inside Claude Code, you can also run <code>/ward:daily</code> via the <a href="../claude-code-plugin/">Claude Code plugin</a> without leaving your session.
         </p>
@@ -375,7 +387,14 @@ ward audit --json                  # machine-readable JSON counts for local scri
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

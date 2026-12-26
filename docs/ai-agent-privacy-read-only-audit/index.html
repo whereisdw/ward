@@ -239,6 +239,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -310,18 +316,15 @@
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build directly from the MIT-licensed source (prebuilt releases target Apple Silicon only):</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Run an offline audit, inspect delta changes, or copy an anonymous summary. <code>ward audit</code> defaults to the last 7 days (7-day default) for fast local checks and prints a <code>--days 30</code> hint when scanning shorter windows (<code>days &lt; 30</code>):</p>
-        <div class="cmd-box"><pre><code># Read-only 7-day default local scan (works completely offline)
-ward audit
-
-# Widen the local lookback window to 30 days
-ward audit --days 30
-
-# Daily delta check — updates ~/.local/state/ward/last-audit.json with counts only
-ward audit --since-last
-
-# Anonymous 5-line or Markdown table summary (no paths or secrets)
-ward audit --share
-ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Read-only 7-day default local scan (works completely offline)</p>
+      <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Widen the local lookback window to 30 days</p>
+      <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Daily delta check — updates ~/.local/state/ward/last-audit.json with counts only</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Anonymous 5-line or Markdown table summary (no paths or secrets)</p>
+      <div class="cmd-box"><pre><code>ward audit --share</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           You can also run local-only checks from <a href="../raycast-ai-agent-audit/">Raycast</a>, on a <a href="../daily-ai-agent-audit/">daily schedule</a>, or scripted via <a href="../homebrew-cli-json-audit/">Homebrew and CLI JSON</a>. If you instead invoke <code>ward</code> inside <a href="../claude-code-plugin/">Claude Code via the plugin</a>, the scan itself still runs locally, but its output is returned into your Claude conversation and sent to Anthropic — run <code>ward audit</code> directly in your terminal when you want strictly offline, local-only output.
         </p>
@@ -383,7 +386,14 @@ ward audit --share --markdown | pbcopy</code></pre><button type="button" class="
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

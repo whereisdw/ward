@@ -239,6 +239,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -348,11 +354,16 @@
         <p>
           By default, <code>ward audit</code> runs a 7-day default scan (the last 7 days) and prints <code>Older history? Try: ward audit --days 30</code> when sessions are found in a window under 30 days (outside <code>--since-last</code> delta runs).
         </p>
-        <div class="cmd-box"><pre><code>ward audit                    # 7-day default scan (last 7 days, read-only)
-ward audit --days 30          # wider 30-day lookback for older history
-ward audit --since-last       # show only new risks since your previous local checkpoint
-ward audit --share --markdown # copy-safe Markdown summary (no paths or secrets)
-ward audit --json             # machine-readable counts for scripts</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">7-day default scan (last 7 days, read-only)</p>
+      <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">wider 30-day lookback for older history (<code>--days 30</code>)</p>
+      <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">show only new risks since your previous local checkpoint</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">copy-safe Markdown summary (no paths or secrets)</p>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">machine-readable counts for scripts</p>
+      <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       </section>
     </article>
 
@@ -395,7 +406,14 @@ ward audit --json             # machine-readable counts for scripts</code></pre>
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

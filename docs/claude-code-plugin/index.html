@@ -239,6 +239,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -289,8 +295,8 @@
       <section id="plugin-install">
         <h2>Install the ward plugin inside Claude Code</h2>
         <p>Add the GitHub marketplace and install the plugin directly from any Claude Code session:</p>
-        <div class="cmd-box"><pre><code>/plugin marketplace add whereisdw/ward
-/plugin install ward@ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <div class="cmd-box"><pre><code>/plugin marketplace add whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <div class="cmd-box"><pre><code>/plugin install ward@ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Then run any of the three bundled slash commands:</p>
         <ul>
           <li><code>/ward:audit</code> — runs a read-only local audit (7-day default: scans the last 7 days, or pass <code>--days 30</code>; in default text output — not with <code>--json</code>, <code>--share</code>, or <code>--since-last</code> delta runs — when sessions are found in a window under 30 days, <code>ward</code> prints <code>Older history? Try: ward audit --days 30</code>).</li>
@@ -371,7 +377,14 @@
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

@@ -279,6 +279,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -331,14 +337,12 @@
         <p>
           Two steps cover the whole overnight loop without sifting through megabytes of raw JSONL transcripts. Because every <code>--since-last</code> invocation immediately updates <code>~/.local/state/ward/last-audit.json</code>, pick <strong>one</strong> morning command below rather than running both back-to-back:
         </p>
-        <div class="cmd-box"><pre><code># 1) Before bed: record a clean baseline checkpoint (~/.local/state/ward/last-audit.json)
-ward audit --since-last
-
-# 2) Next morning — choose ONE (each --since-last run updates the checkpoint):
-# Option A: detailed terminal view of new overnight risks
-ward audit --since-last
-# Option B: 5-line anonymous summary copied to clipboard (counts only, no paths or secrets)
-# ward audit --since-last --share | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">1) Before bed: record a clean baseline checkpoint (~/.local/state/ward/last-audit.json)</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">2) Next morning — choose ONE (each --since-last run updates the checkpoint). Option A: detailed terminal view of new overnight risks</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Option B: 5-line anonymous summary copied to clipboard (counts only, no paths or secrets)</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last --share | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <ul>
           <li><strong>One morning <code>--since-last</code> run per checkpoint:</strong> Every <code>--since-last</code> run (including <code>--share</code>, <code>--markdown</code>, and <code>--json</code>) immediately advances <code>~/.local/state/ward/last-audit.json</code> to the current UTC timestamp. Running <code>ward audit --since-last</code> and then <code>ward audit --since-last --share</code> right afterward compares against the checkpoint you just saved and reports 0 overnight risks.</li>
           <li><strong>Delta-only morning view:</strong> <code>ward audit --since-last</code> compares local Claude Code (<code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>) and Codex (<code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>) transcripts against the UTC timestamp saved in <code>~/.local/state/ward/last-audit.json</code>.</li>
@@ -377,14 +381,12 @@ ward audit --since-last
         <p>
           Running <code>ward audit</code> without <code>--since-last</code> scans the <strong>last 7 days</strong> of local transcripts by default and prints <code>Older history? Try: ward audit --days 30</code> whenever sessions are found and the window is under 30 days.
         </p>
-        <div class="cmd-box"><pre><code># Default 7-day local scan
-ward audit
-
-# Expand to 30 days of local history
-ward audit --days 30
-
-# Morning delta check + 5-line anonymous summary
-ward audit --since-last --share</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Default 7-day local scan</p>
+      <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Expand to 30 days of local history</p>
+      <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Morning delta check + 5-line anonymous summary</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last --share</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL and approval-rule files without executing commands, so behavior hidden inside external scripts or runtime variable expansion (<code>eval</code>) is outside its scope. Explore related workflows in the <a href="../claude-code-audit/">Claude Code guide</a>, <a href="../codex-audit/">Codex guide</a>, <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>, <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>, <a href="../claude-code-plugin/">Claude Code plugin guide</a>, <a href="../raycast-ai-agent-audit/">Raycast guide</a>, <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a>, and <a href="../session-log-audit-vs-config-hooks/">session log audit vs config hooks guide</a>.
         </p>
@@ -457,7 +459,14 @@ ward audit --since-last --share</code></pre><button type="button" class="copy-bt
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

@@ -239,6 +239,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -359,11 +365,16 @@
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Audit commands and network activity locally:</strong></p>
-        <div class="cmd-box"><pre><code>ward audit                    # scan the last 7 days (read-only)
-ward audit --days 7           # explicit window (or --days 30 for 30 days)
-ward audit --since-last       # show only new risks since your previous local checkpoint
-ward audit --share --markdown # anonymous Markdown summary (no paths or secrets)
-ward audit --json             # machine-readable JSON counts for scripts</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">scan the last 7 days (read-only)</p>
+      <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">explicit window (or --days 30 for 30 days)</p>
+      <div class="cmd-box"><pre><code>ward audit --days 7</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">show only new risks since your previous local checkpoint</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">anonymous Markdown summary (no paths or secrets)</p>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">machine-readable JSON counts for scripts</p>
+      <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           Want a daily check after overnight runs? See the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a> or run <code>/ward:audit</code> in-session via the <a href="../claude-code-plugin/">Claude Code plugin</a>.
         </p>
@@ -409,7 +420,14 @@ ward audit --json             # machine-readable JSON counts for scripts</code><
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

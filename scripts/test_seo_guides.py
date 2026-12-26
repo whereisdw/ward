@@ -745,5 +745,119 @@ class SeoGuideTests(unittest.TestCase):
                     msg=f"{slug}: .cmd-box must stack vertically at 390px so Copy button never covers command",
                 )
 
+    def test_all_guide_copy_boxes_are_paste_safe_and_single_action(self) -> None:
+        guide_paths = sorted((ROOT / "docs").glob("*/index.html"))
+        self.assertGreaterEqual(len(guide_paths), 14)
+
+        # Table-driven verification of comment-stripping rules on representative inputs
+        sanitizer_cases = [
+            (
+                "trailing-paren-comment",
+                "ward audit                    # scan the last 7 days (read-only)",
+                "ward audit",
+            ),
+            (
+                "comment-only-header-line",
+                "# Default 7-day local scan\nward audit",
+                "ward audit",
+            ),
+            (
+                "mixed-comments-and-blanks",
+                "# 1) Before bed\nward audit --since-last\n\n# Option B\n# ward audit --since-last --share | pbcopy",
+                "ward audit --since-last",
+            ),
+            (
+                "indented-comment-and-trailing",
+                "  # comment\nward audit --days 30   # widen to 30 days (macOS)\n",
+                "ward audit --days 30",
+            ),
+            (
+                "slash-command-untouched",
+                "/plugin marketplace add whereisdw/ward",
+                "/plugin marketplace add whereisdw/ward",
+            ),
+            (
+                "pipeline-without-comments",
+                "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
+                "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
+            ),
+        ]
+
+        def _strip_comments_py(raw: str) -> str:
+            out = []
+            for line in raw.splitlines():
+                cleaned = re.sub(r"\s+#.*$", "", line).strip()
+                if not cleaned or cleaned.startswith("#"):
+                    continue
+                out.append(cleaned)
+            return "\n".join(out)
+
+        for label, raw_in, expected in sanitizer_cases:
+            with self.subTest(sanitizer_case=label):
+                self.assertEqual(_strip_comments_py(raw_in), expected)
+
+        for path in guide_paths:
+            slug = path.parent.name
+            html = path.read_text(encoding="utf-8")
+            with self.subTest(slug=slug):
+                # Inline script must sanitize comments defensively before copying
+                self.assertIn("sanitizeCopyText", html, msg=f"{slug}: inline copy script missing sanitizeCopyText")
+
+                boxes = re.findall(
+                    r'<div\s+class="cmd-box"><pre><code[^>]*>(.*?)</code></pre>'
+                    r'<button\s+type="button"\s+class="copy-btn"\s+data-copy-pre\b[^>]*>Copy</button></div>',
+                    html,
+                    flags=re.S,
+                )
+                self.assertGreater(len(boxes), 0, msg=f"{slug}: expected >= 1 .cmd-box")
+
+                for idx, raw_code in enumerate(boxes, 1):
+                    text = html_lib.unescape(re.sub(r"<[^>]+>", "", raw_code)).strip()
+                    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+                    self.assertGreater(len(lines), 0, msg=f"{slug} box #{idx}: empty command box")
+
+                    # 1. No '#' comment lines or inline trailing '# ...' comments (breaks macOS default zsh)
+                    for ln in lines:
+                        self.assertFalse(
+                            ln.startswith("#"),
+                            msg=f"{slug} box #{idx}: comment line must not be inside copyable .cmd-box: {ln!r}",
+                        )
+                        self.assertNotRegex(
+                            ln,
+                            r"\s+#",
+                            msg=f"{slug} box #{idx}: trailing # comment breaks default zsh: {ln!r}",
+                        )
+
+                    # 2. Never bundle multiple 'ward audit' invocations in one copy box
+                    ward_audit_lines = [ln for ln in lines if ln.startswith("ward audit")]
+                    self.assertLessEqual(
+                        len(ward_audit_lines),
+                        1,
+                        msg=f"{slug} box #{idx}: multiple ward audit commands bundled in one box: {ward_audit_lines!r}",
+                    )
+
+                    # 3. Never bundle multiple Claude Code slash commands in one copy box
+                    slash_lines = [ln for ln in lines if ln.startswith("/")]
+                    if slash_lines:
+                        self.assertEqual(
+                            len(lines),
+                            1,
+                            msg=f"{slug} box #{idx}: slash command must be alone in its own box: {lines!r}",
+                        )
+                        continue
+
+                    # 4. Every shell command box must parse cleanly under zsh -f -n
+                    res = subprocess.run(
+                        ["zsh", "-f", "-n", "-c", text],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                    )
+                    self.assertEqual(
+                        res.returncode,
+                        0,
+                        msg=f"{slug} box #{idx}: zsh -f -n failed ({res.stderr.strip()}) for {text!r}",
+                    )
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

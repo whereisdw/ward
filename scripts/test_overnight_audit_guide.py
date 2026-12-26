@@ -263,7 +263,7 @@ class OvernightAuditGuideTests(unittest.TestCase):
         workflow_sec = _section_html(self.html, "overnight-workflow")
         for token in (
             "ward audit --since-last",
-            "# ward audit --since-last --share | pbcopy",
+            "ward audit --since-last --share | pbcopy",
             "choose ONE",
             "updates the checkpoint",
             "~/.local/state/ward/last-audit.json",

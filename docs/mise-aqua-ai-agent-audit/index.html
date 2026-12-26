@@ -271,6 +271,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -359,15 +365,15 @@
           <li><strong>Automatic verification in <code>install.sh</code>:</strong> the one-line <code>curl</code> installer downloads both <code>ward-darwin-arm64.tar.gz</code> and <code>ward-darwin-arm64.tar.gz.sha256</code> and aborts if <code>shasum -a 256</code> does not match.</li>
           <li><strong>Manual archive verification:</strong> download the release tarball and its checksum file and verify them with <code>shasum -a 256 -c</code> (the published digest covers the <code>.tar.gz</code> archive, not the extracted binary). Use <code>ward --version</code> and <code>mise which ward</code> to inspect the installed version and path:</li>
         </ul>
-        <div class="cmd-box"><pre><code># Verify the release archive against its published SHA-256 digest
-base=https://github.com/whereisdw/ward/releases/latest/download
+        <p class="cmd-label">Verify the release archive against its published SHA-256 digest</p>
+      <div class="cmd-box"><pre><code>base=https://github.com/whereisdw/ward/releases/latest/download
 curl -fsSLO "$base/ward-darwin-arm64.tar.gz"
 curl -fsSLO "$base/ward-darwin-arm64.tar.gz.sha256"
-shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256
-
-# Inspect the installed version and mise binary path
-ward --version
-mise which ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Inspect the installed version</p>
+      <div class="cmd-box"><pre><code>ward --version</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Inspect the mise binary path</p>
+      <div class="cmd-box"><pre><code>mise which ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       </section>
 
       <section id="default-7-day-scan">
@@ -375,20 +381,16 @@ mise which ward</code></pre><button type="button" class="copy-btn" data-copy-pre
         <p>
           Out of the box, <code>ward audit</code> scans the <strong>last 7 days</strong> of local Claude Code and Codex session logs for fast first results. When sessions are found in normal text output and the scan window is under 30 days, <code>ward</code> prints a hint at the end (<code>Older history? Try: ward audit --days 30</code>) so you can widen the lookback window whenever you want deeper history:
         </p>
-        <div class="cmd-box"><pre><code># Default 7-day read-only audit (fast first run)
-ward audit
-
-# Widen the lookback window to 30 days (or any positive day count)
-ward audit --days 30
-
-# Daily delta check — only new risks since ~/.local/state/ward/last-audit.json
-ward audit --since-last
-
-# Machine-readable JSON counts for scripts and jq filters
-ward audit --json
-
-# Anonymous Markdown table summary (no paths or secrets)
-ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Default 7-day read-only audit (fast first run)</p>
+      <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Widen the lookback window to 30 days (or any positive day count)</p>
+      <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Daily delta check — only new risks since ~/.local/state/ward/last-audit.json</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Machine-readable JSON counts for scripts and jq filters</p>
+      <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Anonymous Markdown table summary (no paths or secrets)</p>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           Pair the CLI with the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>, the <a href="../claude-code-plugin/">Claude Code plugin guide</a> (note: running <code>ward</code> inside Claude Code returns local scan output into your Claude conversation and sends it to Anthropic; run <code>ward audit</code> directly in your terminal for strictly offline output), the <a href="../raycast-ai-agent-audit/">Raycast extension guide</a>, or the <a href="../session-log-audit-vs-config-hooks/">session log vs. hooks comparison</a>.
         </p>
@@ -462,7 +464,14 @@ ward audit --share --markdown | pbcopy</code></pre><button type="button" class="
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

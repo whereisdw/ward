@@ -279,6 +279,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -375,20 +381,16 @@
         <p>
           Running <code>ward audit</code> with no flags scans the <strong>last 7 days</strong> of local transcripts across <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code> and <code>~/.claude/history.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code> and <code>~/.codex/history.jsonl</code>), plus approval rules in active per-project <code>.claude/settings.local.json</code> files and <code>~/.codex/rules/default.rules</code> (when modified within the window). When sessions are found and the window is under 30 days, text output prints the built-in reminder: <code>Older history? Try: ward audit --days 30</code>.
         </p>
-        <div class="cmd-box"><pre><code># Default 7-day scan (logs + active .claude/settings.local.json + recent default.rules)
-ward audit
-
-# Expand to 30 days of local history
-ward audit --days 30
-
-# Daily delta check since ~/.local/state/ward/last-audit.json
-ward audit --since-last
-
-# Machine-readable JSON with separate rules_findings
-ward audit --json
-
-# Anonymous Markdown summary (counts only, no paths or secrets)
-ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Default 7-day scan (logs + active .claude/settings.local.json + recent default.rules)</p>
+      <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Expand to 30 days of local history</p>
+      <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Daily delta check since ~/.local/state/ward/last-audit.json</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Machine-readable JSON with separate rules_findings</p>
+      <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Anonymous Markdown summary (counts only, no paths or secrets)</p>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           For shell commands in logs and allowlists, <code>ward</code> splits chained commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> reads recorded JSONL transcripts and rule files without executing commands, so behavior hidden inside external scripts or runtime variable expansion (<code>eval</code>) is outside its scope. Compare this post-hoc audit model with live hooks in the <a href="../session-log-audit-vs-config-hooks/">session log audit vs config hooks guide</a>, or explore the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>, <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>, <a href="../claude-code-plugin/">Claude Code plugin guide</a>, <a href="../raycast-ai-agent-audit/">Raycast guide</a>, and <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a>.
         </p>
@@ -495,7 +497,14 @@ ward audit --share --markdown</code></pre><button type="button" class="copy-btn"
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

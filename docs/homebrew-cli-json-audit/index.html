@@ -239,6 +239,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .note {
       border-left: 3px solid var(--green);
       padding-left: 12px;
@@ -304,20 +310,17 @@
       <section id="cli-automation">
         <h2>Automate local audits with --json, --share --markdown, --days 7, and --since-last</h2>
         <p>Use the CLI flags in shell scripts, scheduled local checks, or weekly status notes without exposing private file paths or raw credentials:</p>
-        <div class="cmd-box"><pre><code># Machine-readable JSON counts for local scripts and jq filters
-ward audit --json
-
-# Weekly 7-day audit window
-ward audit --days 7
-ward audit --days 7 --json
-
-# Anonymous Markdown table summary copied to clipboard (no paths or secrets)
-ward audit --share --markdown
-ward audit --share --markdown | pbcopy
-
-# Daily delta check — only new risks since ~/.local/state/ward/last-audit.json
-ward audit --since-last
-ward audit --since-last --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Machine-readable JSON counts for local scripts and jq filters</p>
+      <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Weekly 7-day audit window</p>
+      <div class="cmd-box"><pre><code>ward audit --days 7</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <div class="cmd-box"><pre><code>ward audit --days 7 --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Anonymous Markdown table summary copied to clipboard (no paths or secrets)</p>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Daily delta check — only new risks since ~/.local/state/ward/last-audit.json</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <div class="cmd-box"><pre><code>ward audit --since-last --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           For interactive workflows, pair the CLI with the <a href="../claude-code-plugin/">Claude Code plugin guide</a>, the <a href="../raycast-ai-agent-audit/">Raycast extension guide</a>, or the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>.
         </p>
@@ -445,7 +448,14 @@ ward audit --since-last --json</code></pre><button type="button" class="copy-btn
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";

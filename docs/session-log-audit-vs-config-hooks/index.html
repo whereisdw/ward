@@ -271,6 +271,12 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
     .table-wrap {
       overflow-x: auto;
       margin: 10px 0;
@@ -425,11 +431,15 @@
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only):</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Starting in <code>v0.1.69</code>, run a default 7-day audit (earlier releases such as <code>v0.1.68</code> scan 30 days by default), widen with <code>--days 30</code> (normal <code>ward audit</code> output with sessions found prints a <code>--days 30</code> hint at the end when scanning <code>days &lt; 30</code>; <code>--since-last</code> deltas omit it and 0-session runs suggest <code>--days 365</code>), or run a daily delta check directly in your terminal:</p>
-        <div class="cmd-box"><pre><code>ward audit                    # scan the last 7 days by default in v0.1.69+ (30 days in earlier releases; --days 30 to widen)
-ward audit --days 30          # widen the lookback window to 30 days
-ward audit --since-last       # show only new risks since your previous local checkpoint
-ward audit --days 7 --json    # explicit 7-day JSON counts for scripts
-ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">scan the last 7 days by default in v0.1.69+ (30 days in earlier releases; --days 30 to widen)</p>
+      <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">widen the lookback window to 30 days</p>
+      <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">show only new risks since your previous local checkpoint</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">explicit 7-day JSON counts for scripts</p>
+      <div class="cmd-box"><pre><code>ward audit --days 7 --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <div class="cmd-box"><pre><code>ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p class="note">
           <strong>Truthful local write &amp; privacy disclosure:</strong> <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the <code>curl</code> installer, the Homebrew install directory, the mise install directory, or <code>~/.cargo/bin/ward</code> and Cargo's build cache via <code>cargo install --git</code>), the only local writes are (1) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) when needed by the Apple Silicon <code>curl</code> installer, (2) a tool entry added to <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and (3) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. If you invoke <code>ward</code> inside <a href="../claude-code-plugin/">Claude Code via the plugin</a>, the scan still runs locally, but its output enters your Claude conversation and is sent to Anthropic — run <code>ward audit</code> directly in your terminal for strictly offline output.
         </p>
@@ -490,7 +500,14 @@ ward audit --share --markdown | pbcopy</code></pre><button type="button" class="
         btn.addEventListener("click", function () {
           var box = btn.closest(".cmd-box");
           var code = box ? box.querySelector("pre code") : null;
-          var text = code ? code.textContent.trim() : "";
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
           if (!text) return;
           copyText(text).then(function () {
             btn.textContent = "Copied";
