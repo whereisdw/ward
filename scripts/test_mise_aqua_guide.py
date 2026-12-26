@@ -117,6 +117,34 @@ def _find_checksum_command_violations(doc_html: str) -> list[str]:
     return violations
 
 
+_MISE_REGISTRY_VIOLATION_RULES = (
+    (
+        re.compile(
+            r"\b(?:bundles?|bundled[^.]{0,40}\bincludes?|ships?|contains?)\s+(?:aqua-registry\s+)?v4\.611\.0\b",
+            re.IGNORECASE,
+        ),
+        "false claim that mise bundles/includes aqua-registry v4.611.0",
+    ),
+    (
+        re.compile(r"\bmise\s+use\s+aqua:whereisdw/ward\b", re.IGNORECASE),
+        "project-pin command `mise use aqua:whereisdw/ward` fails on older mise and writes mise.toml",
+    ),
+    (
+        re.compile(r"\bmise\.toml\b", re.IGNORECASE),
+        "undisclosed project `mise.toml` write path",
+    ),
+)
+
+
+def _find_mise_registry_claim_violations(text: str) -> list[str]:
+    """Reject false 'mise bundles aqua-registry v4.611.0' claims and broken project-pin fallbacks."""
+    violations: list[str] = []
+    for pattern, reason in _MISE_REGISTRY_VIOLATION_RULES:
+        for match in pattern.finditer(text):
+            violations.append(f"{reason}: {match.group(0)!r}")
+    return violations
+
+
 class MiseAquaGuideTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -227,6 +255,47 @@ class MiseAquaGuideTests(unittest.TestCase):
                 self.assertIn(token, sha_sec)
 
         self.assertEqual(_find_checksum_command_violations(self.html), [])
+
+        faq_ld = next(d for d in self.json_ld if isinstance(d, dict) and d.get("@type") == "FAQPage")
+        faq_ld_text = " ".join(e["acceptedAnswer"]["text"] for e in faq_ld.get("mainEntity", []))
+        article_ld = next(d for d in self.json_ld if isinstance(d, dict) and d.get("@type") == "TechArticle")
+        for surface_name, text in (
+            ("guide plain text", self.plain),
+            ("FAQPage JSON-LD", faq_ld_text),
+            ("TechArticle JSON-LD", article_ld.get("description", "")),
+        ):
+            with self.subTest(mise_claim_surface=surface_name):
+                self.assertEqual(_find_mise_registry_claim_violations(text), [])
+
+        for surface_name, text in (
+            ("#mise-aqua-install", install_sec),
+            ("#faq", _section_html(self.html, "faq")),
+            ("FAQPage JSON-LD", faq_ld_text),
+        ):
+            with self.subTest(registry_wording=surface_name):
+                self.assertIn("aqua-registry v4.611.0", text)
+                self.assertIn("2026.12.18", text)
+
+    def test_mise_registry_claim_rule_table(self) -> None:
+        cases = (
+            ("bundles v4.611.0", "mise 2026.12.18+ (which bundles aqua-registry v4.611.0 or newer).", True),
+            ("bundled registry includes v4.611.0", "update mise first so its bundled Aqua registry includes aqua-registry v4.611.0.", True),
+            ("ships v4.611.0", "mise 2026.12.18+ ships aqua-registry v4.611.0 by default.", True),
+            ("contains v4.611.0", "mise 2026.12.18+ contains v4.611.0.", True),
+            ("project pin fallback", "or pin ward in a project mise.toml with mise use aqua:whereisdw/ward.", True),
+            ("mise use without -g", "Run mise use aqua:whereisdw/ward on older mise.", True),
+            ("undisclosed mise.toml", "This writes ward to mise.toml in your repo.", True),
+            ("valid built-in ward + added in v4.611.0", "mise 2026.12.18+ (whose built-in Aqua registry includes ward; ward was added in aqua-registry v4.611.0).", False),
+            ("valid upgrade-only advice", "If your local mise installation is older than 2026.12.18, update mise to 2026.12.18+ first so its built-in Aqua registry includes ward (added in aqua-registry v4.611.0).", False),
+            ("valid global install", "Run mise use -g aqua:whereisdw/ward on Apple Silicon macOS.", False),
+        )
+        for label, sample, expect_violation in cases:
+            with self.subTest(case=label):
+                violations = _find_mise_registry_claim_violations(sample)
+                if expect_violation:
+                    self.assertTrue(violations, msg=f"expected violation for {label!r}")
+                else:
+                    self.assertEqual(violations, [], msg=f"unexpected violation for {label!r}: {violations}")
 
     def test_checksum_command_rule_table_and_archive_roundtrip(self) -> None:
         cases = (

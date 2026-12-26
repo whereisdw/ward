@@ -78,7 +78,7 @@
         "name": "Which mise and aqua-registry versions support aqua:whereisdw/ward?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Run mise use -g aqua:whereisdw/ward on Apple Silicon macOS with mise 2026.12.18+ (which bundles aqua-registry v4.611.0 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with cargo install --git https://github.com/whereisdw/ward because prebuilt releases target Apple Silicon macOS only."
+          "text": "Run mise use -g aqua:whereisdw/ward on Apple Silicon macOS with mise 2026.12.18+, whose built-in Aqua registry includes ward (ward was added in aqua-registry v4.611.0). On Intel Mac, Linux, or any platform with Rust, build from source with cargo install --git https://github.com/whereisdw/ward because prebuilt releases target Apple Silicon macOS only."
         }
       },
       {
@@ -306,7 +306,7 @@
         <h2>Install via mise (Aqua backend) or alternative channels</h2>
         <p><strong>mise on Apple Silicon macOS (<code>mise 2026.12.18+</code> / <code>aqua-registry v4.611.0</code>)</strong> — installs the prebuilt ~2.5 MB Rust binary via the Aqua backend and records the tool entry in <code>~/.config/mise/config.toml</code>:</p>
         <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
-        <p>If your local <code>mise</code> installation is older than <code>2026.12.18</code>, update <code>mise</code> first so its bundled Aqua registry includes <code>aqua-registry v4.611.0</code>, or pin <code>ward</code> in a project <code>mise.toml</code> with <code>mise use aqua:whereisdw/ward</code>.</p>
+        <p>If your local <code>mise</code> installation is older than <code>2026.12.18</code>, update <code>mise</code> to <code>2026.12.18+</code> first so its built-in Aqua registry includes <code>ward</code> (added in <code>aqua-registry v4.611.0</code>).</p>
         <p><strong>Homebrew (Apple Silicon macOS)</strong> — installs the prebuilt binary from the dedicated <code>whereisdw/ward</code> tap (see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>):</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
         <p><strong>One-line installer (Apple Silicon macOS)</strong> — installs to <code>~/.local/bin/ward</code>, no sudo, SHA-256 checksum verified:</p>
@@ -383,7 +383,7 @@ ward audit --share --markdown | pbcopy</code></pre>
         <h2 id="faq-heading">Frequently asked questions</h2>
         <dl class="faq-list">
           <dt>Which mise and aqua-registry versions support aqua:whereisdw/ward?</dt>
-          <dd>Run <code>mise use -g aqua:whereisdw/ward</code> on Apple Silicon macOS with <code>mise 2026.12.18+</code> (which bundles <code>aqua-registry v4.611.0</code> or newer). On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code> because prebuilt releases target Apple Silicon macOS only.</dd>
+          <dd>Run <code>mise use -g aqua:whereisdw/ward</code> on Apple Silicon macOS with <code>mise 2026.12.18+</code>, whose built-in Aqua registry includes <code>ward</code> (<code>ward</code> was added in <code>aqua-registry v4.611.0</code>). On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code> because prebuilt releases target Apple Silicon macOS only.</dd>
           <dt>How are ward release binaries SHA-256 verified?</dt>
           <dd>Every GitHub Release publishes <code>ward-darwin-arm64.tar.gz</code> alongside <code>ward-darwin-arm64.tar.gz.sha256</code>. The Aqua backend in <code>mise</code> and the one-line <code>curl</code> installer both verify the <code>SHA-256</code> checksum of the downloaded archive before installing the ~2.5 MB Rust binary.</dd>
           <dt>What does ward audit scan by default, and what local files are written?</dt>
