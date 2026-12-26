@@ -3950,8 +3950,49 @@ fn should_show_progress(json: bool, share: bool, file_count: usize) -> bool {
     !json && !share && file_count > 0
 }
 
-fn format_scan_progress(done: usize, total: usize, bytes: u64) -> String {
-    format!("Scanning {}/{} session logs ({:.1} GB)…", thousands(done), thousands(total), bytes as f64 / 1e9)
+fn format_eta(done: usize, total: usize, elapsed_ms: u64) -> Option<String> {
+    if done == 0 || done >= total || elapsed_ms == 0 {
+        return None;
+    }
+    let remaining_files = (total - done) as u128;
+    let remaining_ms = (elapsed_ms as u128 * remaining_files + (done as u128 / 2)) / (done as u128);
+    let remaining_secs = ((remaining_ms + 500) / 1000).max(1) as u64;
+    if remaining_secs < 60 {
+        Some(format!("~{remaining_secs}s left"))
+    } else {
+        let mins = remaining_secs / 60;
+        let secs = remaining_secs % 60;
+        if secs == 0 {
+            Some(format!("~{mins}m left"))
+        } else {
+            Some(format!("~{mins}m {secs}s left"))
+        }
+    }
+}
+
+fn format_scan_progress(done: usize, total: usize, bytes: u64, elapsed_ms: u64) -> String {
+    let clamped = done.min(total);
+    let pct = if total == 0 {
+        0
+    } else if clamped >= total {
+        100
+    } else {
+        ((clamped.saturating_mul(100) + total / 2) / total).min(99)
+    };
+    match format_eta(clamped, total, elapsed_ms) {
+        Some(eta) => format!(
+            "Scanning {pct}% · {eta} · {}/{} session logs ({:.1} GB)…",
+            thousands(clamped),
+            thousands(total),
+            bytes as f64 / 1e9
+        ),
+        None => format!(
+            "Scanning {pct}% · {}/{} session logs ({:.1} GB)…",
+            thousands(clamped),
+            thousands(total),
+            bytes as f64 / 1e9
+        ),
+    }
 }
 
 struct ScanProgressState {
@@ -3991,7 +4032,7 @@ impl ScanProgress {
             return;
         }
         let _guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let line = format_scan_progress(0, self.total, self.bytes);
+        let line = format_scan_progress(0, self.total, self.bytes, 0);
         emit(&line, false);
     }
 
@@ -4019,7 +4060,7 @@ impl ScanProgress {
         }
         state.last_emit_ms = elapsed_ms;
         state.last_emitted_done = clamped;
-        let line = format_scan_progress(clamped, self.total, self.bytes);
+        let line = format_scan_progress(clamped, self.total, self.bytes, elapsed_ms);
         emit(&line, is_final);
         Some((line, is_final))
     }
@@ -4986,28 +5027,36 @@ fn main() {
             println!("Read-only. Nothing left this Mac.\n");
         }
     }
+    print!("{}", format_audit_body(&hits, total.hosts.len(), &rules_hits));
+}
+
+fn format_audit_body(hits: &[Hit], total_hosts: usize, rules_hits: &[Hit]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
     for k in Kind::ALL {
-        let c = count(k);
+        let c = hits.iter().filter(|h| h.kind == k).count();
         let mark = if c == 0 { "✓" } else if matches!(k, Kind::SecretFile | Kind::SecretLeak) { "✗" } else { "!" };
-        let extra = if k == Kind::Network && !total.hosts.is_empty() { format!(" · {}", host_count(total.hosts.len())) } else { String::new() };
-        println!("  {mark} {:>6}  {:<40} ({}{extra})", n(c), k.label(), k.hint());
+        let extra = if k == Kind::Network && total_hosts > 0 { format!(" · {}", host_count(total_hosts)) } else { String::new() };
+        let _ = writeln!(out, "  {mark} {:>6}  {:<40} ({}{extra})", thousands(c), k.label(), k.hint());
     }
+    let _ = writeln!(out, "\nDaily check: run `ward audit --since-last` tomorrow to see only new risks since today.");
+    let _ = writeln!(out, "ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase): https://lidnight.app/en/buy/?from=ward-audit");
     for k in Kind::ALL {
         let ex: Vec<&Hit> = hits.iter().filter(|h| h.kind == k).take(EXAMPLES).collect();
         if ex.is_empty() {
             continue;
         }
-        println!("\n  {} — latest {}:", k.label(), ex.len());
+        let _ = writeln!(out, "\n  {} — latest {}:", k.label(), ex.len());
         for e in ex {
-            println!("    {}  {:<11}  {}", e.ts, e.agent, e.text);
+            let _ = writeln!(out, "    {}  {:<11}  {}", e.ts, e.agent, e.text);
         }
     }
-    let rules_block = format_current_rules_section(&rules_hits);
+    let rules_block = format_current_rules_section(rules_hits);
     if !rules_block.is_empty() {
-        print!("{rules_block}");
+        out.push_str(&rules_block);
     }
-    println!("\nDaily check: run `ward audit --since-last` tomorrow to see only new risks since today.");
-    println!("ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase): https://lidnight.app/en/buy/?from=ward-audit\n");
+    out.push('\n');
+    out
 }
 
 #[cfg(test)]
@@ -6762,11 +6811,21 @@ mod tests {
         assert!(delta_out.contains(&format!("[whereisdw/ward]({REPO})")));
     }
 
+    fn parse_progress_done(line: &str) -> usize {
+        line.split(" · ")
+            .last()
+            .and_then(|s| s.split('/').next())
+            .unwrap()
+            .replace(',', "")
+            .parse()
+            .unwrap()
+    }
+
     #[test]
     fn scan_progress() {
         assert_eq!(
-            format_scan_progress(1_200, 7_825, 16_400_000_000),
-            "Scanning 1,200/7,825 session logs (16.4 GB)…"
+            format_scan_progress(1_200, 7_825, 16_400_000_000, 3_000),
+            "Scanning 15% · ~17s left · 1,200/7,825 session logs (16.4 GB)…"
         );
 
         let tracker = ScanProgress::new(vec![2, 1, 1, 1], 2_500_000_000, true, 250);
@@ -6777,14 +6836,14 @@ mod tests {
         // Once the interval elapses, progress emits monotonically.
         assert_eq!(
             tracker.record_chunk_done(1, 250),
-            Some(("Scanning 2/4 session logs (2.5 GB)…".to_string(), false))
+            Some(("Scanning 50% · ~1s left · 2/4 session logs (2.5 GB)…".to_string(), false))
         );
         // Within the next 250ms window, intermediate progress is throttled again.
         assert_eq!(tracker.record_chunk_done(2, 400), None);
         // Completing the final session always emits total/total with is_final = true.
         assert_eq!(
             tracker.record_chunk_done(3, 450),
-            Some(("Scanning 4/4 session logs (2.5 GB)…".to_string(), true))
+            Some(("Scanning 100% · 4/4 session logs (2.5 GB)…".to_string(), true))
         );
 
         // Disabled progress (--json / --share) emits nothing, even on completion.
@@ -6801,7 +6860,7 @@ mod tests {
         assert_eq!(single_multi.record_chunk_done(0, 20), None);
         assert_eq!(
             single_multi.record_chunk_done(0, 30),
-            Some(("Scanning 1/1 session logs (0.1 GB)…".to_string(), true))
+            Some(("Scanning 100% · 1/1 session logs (0.1 GB)…".to_string(), true))
         );
 
         let two_multi = ScanProgress::new(vec![3, 2], 500_000_000, true, 0);
@@ -6810,11 +6869,11 @@ mod tests {
         assert_eq!(two_multi.record_chunk_done(0, 30), None);
         assert_eq!(
             two_multi.record_chunk_done(0, 40),
-            Some(("Scanning 1/2 session logs (0.5 GB)…".to_string(), false))
+            Some(("Scanning 50% · ~1s left · 1/2 session logs (0.5 GB)…".to_string(), false))
         );
         assert_eq!(
             two_multi.record_chunk_done(1, 50),
-            Some(("Scanning 2/2 session logs (0.5 GB)…".to_string(), true))
+            Some(("Scanning 100% · 2/2 session logs (0.5 GB)…".to_string(), true))
         );
 
         // 2) Parallel completions must emit strictly monotonically increasing counts under a single lock.
@@ -6833,12 +6892,7 @@ mod tests {
                 if step % 3 == 0 {
                     std::thread::yield_now();
                 }
-                let count_str = line
-                    .strip_prefix("Scanning ")
-                    .and_then(|s| s.split('/').next())
-                    .unwrap()
-                    .replace(',', "");
-                let done: usize = count_str.parse().unwrap();
+                let done = parse_progress_done(line);
                 emitted.lock().unwrap().push((done, is_final));
             });
         });
@@ -6871,9 +6925,9 @@ mod tests {
                 assert_eq!(
                     lines,
                     vec![
-                        "Scanning 0/2 session logs (1.0 GB)…",
-                        "Scanning 1/2 session logs (1.0 GB)…",
-                        "Scanning 2/2 session logs (1.0 GB)…",
+                        "Scanning 0% · 0/2 session logs (1.0 GB)…",
+                        "Scanning 50% · ~1s left · 1/2 session logs (1.0 GB)…",
+                        "Scanning 100% · 2/2 session logs (1.0 GB)…",
                     ]
                 );
             } else {
@@ -6892,14 +6946,14 @@ mod tests {
         let tty_tracker = ScanProgress::new(vec![1, 1, 1], 3_000_000_000, true, progress_interval_ms(true));
         let mut tty_buf = Vec::new();
         tty_tracker.emit_initial_with(|line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
-        tty_tracker.record_chunk_done_with(0, 300, |line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
-        tty_tracker.record_chunk_done_with(1, 600, |line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
-        tty_tracker.record_chunk_done_with(2, 900, |line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
+        tty_tracker.record_chunk_done_with(0, 5_000, |line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
+        tty_tracker.record_chunk_done_with(1, 10_000, |line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
+        tty_tracker.record_chunk_done_with(2, 15_000, |line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
         let tty_out = String::from_utf8(tty_buf).unwrap();
         assert!(!tty_out.contains('\n'), "TTY progress must stay on one line, got: {tty_out:?}");
         assert_eq!(
             tty_out,
-            "\r\x1b[2KScanning 0/3 session logs (3.0 GB)…\r\x1b[2KScanning 1/3 session logs (3.0 GB)…\r\x1b[2KScanning 2/3 session logs (3.0 GB)…\r\x1b[2K"
+            "\r\x1b[2KScanning 0% · 0/3 session logs (3.0 GB)…\r\x1b[2KScanning 33% · ~10s left · 1/3 session logs (3.0 GB)…\r\x1b[2KScanning 67% · ~5s left · 2/3 session logs (3.0 GB)…\r\x1b[2K"
         );
         assert!(tty_out.ends_with("\r\x1b[2K"), "TTY completion must clear the progress line: {tty_out:?}");
 
@@ -6919,22 +6973,84 @@ mod tests {
         assert!(!non_tty_out.contains("\x1b[2K"), "non-TTY progress must not emit ANSI clear: {non_tty_out:?}");
         let lines: Vec<&str> = non_tty_out.lines().collect();
         assert!(lines.len() <= 6, "expected <= 6 non-TTY lines for 10s scan, got {}: {lines:?}", lines.len());
-        assert_eq!(lines.first(), Some(&"Scanning 0/40 session logs (4.0 GB)…"));
-        assert_eq!(lines.last(), Some(&"Scanning 40/40 session logs (4.0 GB)…"));
-        let counts: Vec<usize> = lines
-            .iter()
-            .map(|l| {
-                l.strip_prefix("Scanning ")
-                    .and_then(|s| s.split('/').next())
-                    .unwrap()
-                    .replace(',', "")
-                    .parse::<usize>()
-                    .unwrap()
-            })
-            .collect();
+        assert_eq!(lines.first(), Some(&"Scanning 0% · 0/40 session logs (4.0 GB)…"));
+        assert_eq!(lines.last(), Some(&"Scanning 100% · 40/40 session logs (4.0 GB)…"));
+        let counts: Vec<usize> = lines.iter().map(|l| parse_progress_done(l)).collect();
         for pair in counts.windows(2) {
             assert!(pair[0] < pair[1], "non-TTY progress counts not strictly increasing: {counts:?}");
         }
+    }
+
+    #[test]
+    fn scan_progress_percent_eta_and_checkout_link_above_fold() {
+        // 1) Progress line shows overall percentage and estimated remaining time.
+        assert_eq!(
+            format_scan_progress(4_851, 7_825, 16_400_000_000, 24_500),
+            "Scanning 62% · ~15s left · 4,851/7,825 session logs (16.4 GB)…"
+        );
+        assert_eq!(
+            format_scan_progress(1, 10, 1_000_000_000, 13_900),
+            "Scanning 10% · ~2m 5s left · 1/10 session logs (1.0 GB)…"
+        );
+        assert_eq!(
+            format_scan_progress(999, 1_000, 1_000_000_000, 10_000),
+            "Scanning 99% · ~1s left · 999/1,000 session logs (1.0 GB)…"
+        );
+        assert_eq!(
+            format_scan_progress(0, 0, 0, 0),
+            "Scanning 0% · 0/0 session logs (0.0 GB)…"
+        );
+
+        // 2) TTY output overwrites on one line with % and ETA, then clears on finish.
+        let tracker = ScanProgress::new(vec![1; 10], 1_000_000_000, true, 250);
+        let mut tty_buf = Vec::new();
+        tracker.emit_initial_with(|line, is_final| write_progress_line_to(&mut tty_buf, line, true, is_final));
+        for i in 0..10 {
+            let elapsed_ms = ((i + 1) as u64) * 1_000;
+            tracker.record_chunk_done_with(i, elapsed_ms, |line, is_final| {
+                write_progress_line_to(&mut tty_buf, line, true, is_final);
+            });
+        }
+        let tty_out = String::from_utf8(tty_buf).unwrap();
+        assert!(!tty_out.contains('\n'), "TTY progress must overwrite in place: {tty_out:?}");
+        assert!(tty_out.contains("\r\x1b[2KScanning 60% · ~4s left · 6/10 session logs"), "got: {tty_out:?}");
+        assert!(tty_out.ends_with("\r\x1b[2K"), "TTY completion must clear progress line: {tty_out:?}");
+
+        // 3) Checkout link appears right after the 4 summary rows and above the latest examples (above the fold).
+        let mut hits = Vec::new();
+        for k in Kind::ALL {
+            for i in 0..EXAMPLES {
+                hits.push(Hit {
+                    kind: k,
+                    ts: format!("2026-12-26 12:0{i}"),
+                    agent: "Claude Code",
+                    text: format!("sample-{i}"),
+                });
+            }
+        }
+        let body = format_audit_body(&hits, 3, &[]);
+        let lines: Vec<&str> = body.lines().collect();
+        let checkout_idx = lines
+            .iter()
+            .position(|l| l.contains("https://lidnight.app/en/buy/?from=ward-audit"))
+            .expect("audit output must include Lidnight Pro checkout link");
+        let first_example_idx = lines
+            .iter()
+            .position(|l| l.contains(" — latest "))
+            .expect("audit output must include latest examples");
+        assert!(
+            checkout_idx < first_example_idx,
+            "checkout link (line {checkout_idx}) must appear above latest examples (line {first_example_idx})\n{body}"
+        );
+        assert!(
+            checkout_idx <= 7,
+            "checkout link should appear within top lines of audit body (got line {checkout_idx})\n{body}"
+        );
+        assert!(
+            lines[checkout_idx].contains("separate Mac app Lidnight Pro"),
+            "ward-0088 wording must stay intact: {}",
+            lines[checkout_idx]
+        );
     }
 
     #[test]
