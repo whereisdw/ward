@@ -9,12 +9,15 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 README_MD = ROOT / "README.md"
 LANDING_HTML = ROOT / "docs" / "index.html"
 LLMS_TXT = ROOT / "docs" / "llms.txt"
+LLMS_FULL_TXT = ROOT / "docs" / "llms-full.txt"
 OG_CARD_PNG = ROOT / "docs" / "og-card.png"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 CRATES_URL = f"{SCHEME}crates.io/crates/ward-audit"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
+MISE_INSTALL = "mise use -g aqua:whereisdw/ward"
+MISE_MIN_VERSION = "mise 2026.12.18 or newer"
 CARGO_GIT_INSTALL = f"cargo install --git {REPO_URL}"
 
 
@@ -101,6 +104,8 @@ class ReadmeSyncTests(unittest.TestCase):
             "Linux",
             ONE_LINE_INSTALL,
             BREW_INSTALL,
+            MISE_INSTALL,
+            MISE_MIN_VERSION,
             CARGO_GIT_INSTALL,
         ):
             self.assertIn(expected, readme_faq_sec, msg=f"README.md ## FAQ missing {expected!r}")
@@ -171,6 +176,96 @@ class ReadmeSyncTests(unittest.TestCase):
             "eval",
         ):
             self.assertIn(token, html, msg=f"docs/index.html missing chained-command / static-scope detail: {token!r}")
+
+    def test_mise_install_synced_across_readme_landing_and_llms(self) -> None:
+        for path in (README_MD, LANDING_HTML, LLMS_TXT, LLMS_FULL_TXT):
+            self.assertTrue(path.is_file(), msg=f"missing file: {path}")
+
+        readme = README_MD.read_text(encoding="utf-8")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        llms = LLMS_TXT.read_text(encoding="utf-8")
+        llms_full = LLMS_FULL_TXT.read_text(encoding="utf-8")
+
+        # 1. README.md: mise line appears below the curl block and does not repeat Apple Silicon macOS
+        readme_install = _extract_markdown_section(readme, "Install (Apple Silicon macOS)")
+        self.assertTrue(readme_install, msg="README.md missing ## Install (Apple Silicon macOS) section")
+        self.assertIn(ONE_LINE_INSTALL, readme_install)
+        self.assertIn(MISE_INSTALL, readme_install)
+        self.assertIn(MISE_MIN_VERSION, readme_install)
+        self.assertGreater(
+            readme_install.index(MISE_INSTALL),
+            readme_install.index(ONE_LINE_INSTALL),
+            msg="README.md mise install line must appear below the curl block",
+        )
+        mise_lines = [line for line in readme_install.splitlines() if MISE_INSTALL in line]
+        self.assertEqual(len(mise_lines), 1, msg="expected exactly one mise line in README.md install section")
+        self.assertNotIn(
+            "Apple Silicon macOS",
+            mise_lines[0],
+            msg="README.md mise line should not duplicate 'Apple Silicon macOS' from the section heading",
+        )
+
+        # 2. docs/index.html: #hero-install has mise command + copy button + version note, and FAQ/JSON-LD synced
+        hero_install_match = re.search(
+            r'<section\b[^>]*\bid="hero-install"[^>]*>(.*?)</section>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(hero_install_match, msg="docs/index.html missing #hero-install")
+        assert hero_install_match is not None
+        hero_install = hero_install_match.group(1)
+        self.assertIn(f'<code id="mise-cmd">{MISE_INSTALL}</code>', hero_install)
+        self.assertRegex(
+            hero_install,
+            r'<button\b[^>]*\bid="copy-mise-btn"[^>]*\bdata-copy-target="mise-cmd"[^>]*>Copy</button>',
+        )
+        self.assertIn(MISE_MIN_VERSION, hero_install)
+
+        faq_match = re.search(r'<section\b[^>]*\bid="faq"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
+        self.assertIsNotNone(faq_match, msg="docs/index.html missing #faq")
+        assert faq_match is not None
+        for token in (MISE_INSTALL, MISE_MIN_VERSION):
+            self.assertIn(token, faq_match.group(1), msg=f"docs/index.html #faq missing {token!r}")
+
+        # 3. docs/llms.txt and docs/llms-full.txt: Install and FAQ sections both include mise
+        llms_install = _extract_markdown_section(llms, "Install")
+        llms_faq = _parse_markdown_faq(_extract_markdown_section(llms, "FAQ"))
+        llms_full_install_match = re.search(
+            r"^## Install[^\n]*\n(.*?)(?=^## |\Z)",
+            llms_full,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(llms_full_install_match, msg="docs/llms-full.txt missing ## Install section")
+        assert llms_full_install_match is not None
+        llms_full_install = llms_full_install_match.group(1)
+        llms_full_faq = _parse_markdown_faq(_extract_markdown_section(llms_full, "FAQ"))
+
+        for label, section in (("docs/llms.txt ## Install", llms_install), ("docs/llms-full.txt ## Install", llms_full_install)):
+            for token in (MISE_INSTALL, MISE_MIN_VERSION):
+                self.assertIn(token, section, msg=f"{label} missing {token!r}")
+
+        install_q = "How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?"
+        readme_faq = _parse_markdown_faq(_extract_markdown_section(readme, "FAQ"))
+        self.assertEqual(
+            _normalize_text(llms_full_faq[install_q]),
+            _normalize_text(readme_faq[install_q]),
+            msg="docs/llms-full.txt install FAQ drifted from README.md",
+        )
+        self.assertEqual(
+            _normalize_text(llms_faq[install_q]),
+            _normalize_text(readme_faq[install_q]),
+            msg="docs/llms.txt install FAQ drifted from README.md",
+        )
+
+        # 4. Guard against PyPI install claims across all 4 public docs
+        for label, content in (
+            ("README.md", readme),
+            ("docs/index.html", html),
+            ("docs/llms.txt", llms),
+            ("docs/llms-full.txt", llms_full),
+        ):
+            for forbidden in ("pip install ward", "uv tool install ward", "pypi.org/project/ward"):
+                self.assertNotIn(forbidden, content, msg=f"{label} contains forbidden PyPI text: {forbidden!r}")
 
 
 if __name__ == "__main__":

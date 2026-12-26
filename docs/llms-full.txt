@@ -4,7 +4,7 @@
 
 `ward` is a free, MIT-licensed, single-binary Rust CLI (~2.5 MB) that performs fast, read-only local audits of AI coding agent session logs — Claude Code (`~/.claude/projects/**/*.jsonl`) and OpenAI Codex CLI (`~/.codex/sessions/**/*.jsonl`) — in seconds, with zero network calls and zero telemetry.
 
-## Install (3 methods)
+## Install (4 methods)
 
 Prebuilt binaries are released for Apple Silicon macOS only. On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git`.
 
@@ -24,7 +24,15 @@ Installs from the dedicated `whereisdw/ward` tap into the Homebrew install direc
 brew install whereisdw/ward/ward
 ```
 
-### 3. Build from source with Rust Cargo (Intel Mac, Linux, or any platform with Rust)
+### 3. mise (Apple Silicon macOS)
+
+Requires mise 2026.12.18 or newer (uses the aqua registry backend):
+
+```sh
+mise use -g aqua:whereisdw/ward
+```
+
+### 4. Build from source with Rust Cargo (Intel Mac, Linux, or any platform with Rust)
 
 Writes `~/.cargo/bin/ward` and Cargo's own build cache without touching your shell profile:
 
@@ -72,7 +80,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 ## Read-only guarantee, truthful local write disclosure & plugin privacy
 
 - **Read-only during scans:** `ward audit` itself is read-only during a scan with zero network calls and zero telemetry. Nothing leaves your machine when run directly in your terminal, and API keys, private keys and passwords in common forms are printed as `[masked]`.
-- **Truthful local write disclosure:** Apart from installing the `ward` binary itself (`~/.local/bin/ward` with the `curl` installer, the Homebrew install directory, or `~/.cargo/bin/ward` and Cargo's build cache via `cargo install --git`), the only local writes are:
+- **Truthful local write disclosure:** Apart from installing the `ward` binary itself (`~/.local/bin/ward` with the `curl` installer, the Homebrew install directory, the mise install directory, or `~/.cargo/bin/ward` and Cargo's build cache via `cargo install --git`), the only local writes are:
   1. One `PATH` line appended to `~/.zshrc` (or your shell profile) when needed by the Apple Silicon `curl` installer (`cargo install --git` does not modify your shell profile).
   2. A small local checkpoint at `~/.local/state/ward/last-audit.json` containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into `ward audit --since-last`.
 - **Claude Code plugin transmission disclosure:** When you invoke `ward` inside Claude Code via the plugin (`/ward:audit`, `/ward:daily`, `/ward:share`), the scan itself still runs locally, but its output is returned into your Claude conversation and sent to Anthropic. Run `ward audit` directly in your terminal when you want strictly offline, local-only output.
@@ -95,7 +103,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ### Does ward send my session logs or secrets anywhere?
 
-No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. Apart from installing the `ward` binary itself (`~/.local/bin/ward`, Homebrew, or `~/.cargo/bin/ward`), the only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`. Note that if you run `ward` through the Claude Code plugin, the local scan output enters your Claude conversation and is sent to Anthropic.
+No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. Apart from installing the `ward` binary itself (`~/.local/bin/ward`, Homebrew, mise, or `~/.cargo/bin/ward`), the only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`. Note that if you run `ward` through the Claude Code plugin, the local scan output enters your Claude conversation and is sent to Anthropic.
 
 ### Which AI coding agents and log files does ward audit?
 
@@ -103,7 +111,7 @@ No. `ward audit` itself is read-only during a scan with zero network calls and z
 
 ### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
 
-Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (checksum verified, no sudo) or `brew install whereisdw/ward/ward`. On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git https://github.com/whereisdw/ward`.
+Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (checksum verified, no sudo), `brew install whereisdw/ward/ward`, or `mise use -g aqua:whereisdw/ward` (mise 2026.12.18 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git https://github.com/whereisdw/ward`.
 
 ## Links
 

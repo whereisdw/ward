@@ -42,13 +42,13 @@ Read-only. Nothing left this Mac.
 brew install whereisdw/ward/ward
 ```
 
-Or with mise (mise 2026.12.18 or newer, Apple Silicon macOS): `mise use -g aqua:whereisdw/ward`
-
 Or without Homebrew (installs to `~/.local/bin/ward`, no sudo, checksum verified):
 
 ```sh
 curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
 ```
+
+Or with mise (mise 2026.12.18 or newer): `mise use -g aqua:whereisdw/ward`
 
 Then run:
 
@@ -132,7 +132,7 @@ No. `ward audit` itself is read-only during a scan with zero network calls and z
 
 ### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
 
-Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (checksum verified, no sudo) or `brew install whereisdw/ward/ward`. On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git https://github.com/whereisdw/ward`.
+Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (checksum verified, no sudo), `brew install whereisdw/ward/ward`, or `mise use -g aqua:whereisdw/ward` (mise 2026.12.18 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git https://github.com/whereisdw/ward`.
 
 ## Guides
 

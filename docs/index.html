@@ -86,7 +86,7 @@
         "name": "How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Prebuilt binaries are provided for Apple Silicon macOS via curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh (checksum verified, no sudo) or brew install whereisdw/ward/ward. On Intel Mac, Linux, or any platform with Rust, build from source with cargo install --git https://github.com/whereisdw/ward."
+          "text": "Prebuilt binaries are provided for Apple Silicon macOS via curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh (checksum verified, no sudo), brew install whereisdw/ward/ward, or mise use -g aqua:whereisdw/ward (mise 2026.12.18 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with cargo install --git https://github.com/whereisdw/ward."
         }
       }
     ]
@@ -468,6 +468,7 @@
       <div class="install-alt">
         <span>Apple Silicon macOS · no sudo · checksum verified · curl installer runs your first <code>ward audit</code> automatically · <a id="inspect-install-link" href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a></span>
         <span>Homebrew: <code id="brew-cmd">brew install whereisdw/ward/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-brew-btn" data-copy-target="brew-cmd" aria-label="Copy Homebrew install command">Copy</button></span>
+        <span>mise (mise 2026.12.18 or newer): <code id="mise-cmd">mise use -g aqua:whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-mise-btn" data-copy-target="mise-cmd" aria-label="Copy mise install command">Copy</button></span>
         <span>Other platforms (Rust): <code id="cargo-cmd">cargo install --git https://github.com/whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-cargo-btn" data-copy-target="cargo-cmd" aria-label="Copy Cargo install command">Copy</button></span>
       </div>
     </section>
@@ -544,7 +545,7 @@
         </div>
         <div class="faq-item">
           <dt>How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?</dt>
-          <dd>Prebuilt binaries are provided for Apple Silicon macOS via <code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (checksum verified, no sudo) or <code>brew install whereisdw/ward/ward</code>. On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</dd>
+          <dd>Prebuilt binaries are provided for Apple Silicon macOS via <code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (checksum verified, no sudo), <code>brew install whereisdw/ward/ward</code>, or <code>mise use -g aqua:whereisdw/ward</code> (mise 2026.12.18 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</dd>
         </div>
       </dl>
     </section>
