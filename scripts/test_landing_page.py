@@ -121,7 +121,7 @@ class LandingPageTests(unittest.TestCase):
         )
         metrics = self._run_chrome_probe(html, probe_script, "ward-layout-probe", "1280,900")
         if metrics is None:
-            self.skipTest("no headless Chrome/Chromium available for viewport geometry check")
+            self.skipTest("no usable headless Chrome/Chromium available for viewport geometry check")
         self.assertFalse(metrics.get("_overflowX"), msg=f"horizontal overflow at 1280x900: {metrics}")
         for elem_id in required_ids:
             box = metrics.get(elem_id)
@@ -643,6 +643,19 @@ class LandingPageTests(unittest.TestCase):
                     if expected_calls == 2:
                         self.assertIn("--disable-gpu-compositing", calls[1])
 
+    def test_chrome_probe_callers_skip_explicitly_when_probe_returns_none(self) -> None:
+        caller_methods = (
+            ("hero_fold", self.test_hero_key_elements_fit_above_1280x900_fold),
+            ("copy_failure", self.test_copy_text_does_not_show_copied_on_failure),
+            ("mobile_layout", self.test_mobile_install_command_not_clipped_and_no_overflow),
+        )
+        with mock.patch.object(self, "_run_chrome_probe", return_value=None):
+            for label, method in caller_methods:
+                with self.subTest(caller=label):
+                    with self.assertRaises(unittest.SkipTest) as ctx:
+                        method()
+                    self.assertIn("headless Chrome/Chromium", str(ctx.exception))
+
     def test_copy_text_does_not_show_copied_on_failure(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
         html = LANDING_HTML.read_text(encoding="utf-8")
@@ -674,9 +687,10 @@ class LandingPageTests(unittest.TestCase):
             "</script>"
         )
         result = self._run_chrome_probe(html, probe_script, "ward-copy-probe", "1280,900")
-        if result is not None:
-            self.assertNotEqual(result.get("label"), "Copied", msg=f"false Copied shown on copy failure: {result}")
-            self.assertEqual(result.get("label"), "Copy failed", msg=f"unexpected failure label: {result}")
+        if result is None:
+            self.skipTest("no usable headless Chrome/Chromium available for copy failure DOM check")
+        self.assertNotEqual(result.get("label"), "Copied", msg=f"false Copied shown on copy failure: {result}")
+        self.assertEqual(result.get("label"), "Copy failed", msg=f"unexpected failure label: {result}")
 
     def test_mobile_install_command_not_clipped_and_no_overflow(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
@@ -723,19 +737,20 @@ class LandingPageTests(unittest.TestCase):
             "</script>"
         )
         metrics = self._run_chrome_probe(html, probe_script, "ward-mobile-probe", "390,844")
-        if metrics is not None:
-            self.assertFalse(metrics["overflowX"], msg=f"horizontal overflow at 390x844: {metrics}")
-            self.assertGreaterEqual(metrics["cmdWidth"], 260, msg=f"#install-cmd squeezed too narrow on mobile: {metrics}")
-            self.assertLessEqual(
-                metrics["cmdScrollWidth"],
-                metrics["cmdClientWidth"] + 2,
-                msg=f"#install-cmd clipped horizontally on mobile: {metrics}",
-            )
-            self.assertGreaterEqual(
-                metrics["btnTop"],
-                metrics["cmdBottom"] - 2,
-                msg=f"#copy-btn should stack below #install-cmd on mobile: {metrics}",
-            )
+        if metrics is None:
+            self.skipTest("no usable headless Chrome/Chromium available for mobile viewport geometry check")
+        self.assertFalse(metrics["overflowX"], msg=f"horizontal overflow at 390x844: {metrics}")
+        self.assertGreaterEqual(metrics["cmdWidth"], 260, msg=f"#install-cmd squeezed too narrow on mobile: {metrics}")
+        self.assertLessEqual(
+            metrics["cmdScrollWidth"],
+            metrics["cmdClientWidth"] + 2,
+            msg=f"#install-cmd clipped horizontally on mobile: {metrics}",
+        )
+        self.assertGreaterEqual(
+            metrics["btnTop"],
+            metrics["cmdBottom"] - 2,
+            msg=f"#copy-btn should stack below #install-cmd on mobile: {metrics}",
+        )
 
     def test_landing_page_has_below_fold_faq_and_faqpage_json_ld(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
