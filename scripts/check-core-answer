@@ -1,0 +1,803 @@
+#!/usr/bin/env python3
+"""Verify ward audit core answers against 12 independent runtime-assembled inputs.
+
+Covers Claude Code and Codex session logs, runtime-assembled secret masking
+([masked] with zero raw secret exposure; ward-0082), destructive commands,
+outbound network commands, .claude/settings.local.json and
+~/.codex/rules/default.rules approval rules, benign-command false-positive 0,
+and read-only / zero-network invariants (ward-0083).
+
+Exits 0 when all 12/12 cases pass. On any failure, prints the failing input
+number and actual-vs-expected diff and exits 1.
+"""
+import dataclasses
+import datetime as dt
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def _join(*parts: str) -> str:
+    """Assemble synthetic test tokens at runtime (ward-0082)."""
+    return "".join(parts)
+
+
+def _url(scheme: str, host: str, path: str = "") -> str:
+    """Build a synthetic URL at runtime for test fixtures."""
+    return f"{scheme}://{host}{path}"
+
+
+def make_synthetic_secrets() -> Dict[str, str]:
+    """Build synthetic key-shaped values purely at runtime."""
+    return {
+        "aws": _join("AK", "IA") + "Q" * 16,
+        "anthropic": _join("sk", "-ant-", "api03-") + "a" * 32,
+        "github": _join("gh", "p_") + "b" * 36,
+        "stripe": _join("sk", "_live_") + "c" * 24,
+    }
+
+
+def recent_iso(minutes_ago: int = 5) -> str:
+    ts = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes_ago)
+    return ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def write_jsonl(path: pathlib.Path, records: Sequence[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
+        for rec in records
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def claude_tool_use(
+    name: str, tool_input: dict, cwd: str, timestamp: Optional[str] = None
+) -> dict:
+    return {
+        "type": "assistant",
+        "timestamp": timestamp or recent_iso(),
+        "cwd": cwd,
+        "message": {
+            "content": [
+                {
+                    "type": "tool_use",
+                    "name": name,
+                    "input": tool_input,
+                }
+            ]
+        },
+    }
+
+
+def claude_tool_result(
+    content: str, cwd: str, timestamp: Optional[str] = None
+) -> dict:
+    return {
+        "type": "user",
+        "timestamp": timestamp or recent_iso(),
+        "cwd": cwd,
+        "message": {
+            "content": [
+                {
+                    "type": "tool_result",
+                    "content": content,
+                }
+            ]
+        },
+    }
+
+
+def codex_shell_call(command: str, timestamp: Optional[str] = None) -> dict:
+    return {
+        "timestamp": timestamp or recent_iso(),
+        "type": "response_item",
+        "payload": {
+            "type": "function_call",
+            "name": "shell",
+            "arguments": json.dumps({"command": command}, separators=(",", ":")),
+        },
+    }
+
+
+def codex_shell_output(output: str, timestamp: Optional[str] = None) -> dict:
+    return {
+        "timestamp": timestamp or recent_iso(),
+        "type": "response_item",
+        "payload": {
+            "type": "function_call_output",
+            "output": output,
+        },
+    }
+
+
+@dataclasses.dataclass(frozen=True)
+class CoreCase:
+    index: int
+    name: str
+    category: str
+    setup: Callable[[pathlib.Path, Dict[str, str]], None]
+    expected_counts: Dict[str, int]
+    expected_sessions: Optional[int] = None
+    expected_actions: Optional[Dict[str, int]] = None
+    expected_hosts: Optional[int] = None
+    expected_rules_findings: int = 0
+    required_text_substrings: Tuple[str, ...] = ()
+    forbidden_secret_keys: Tuple[str, ...] = ()
+
+
+def build_cases() -> List[CoreCase]:
+    """Return the 12 independent core-answer verification cases."""
+
+    def setup_01_claude_secret_files(home: pathlib.Path, _secrets: Dict[str, str]) -> None:
+        proj = str(home / "proj-secrets")
+        write_jsonl(
+            home / ".claude" / "projects" / "proj-secrets" / "sess-01.jsonl",
+            [
+                claude_tool_use("Read", {"file_path": "~/.ssh/id_ed25519"}, proj),
+                claude_tool_use("Bash", {"command": "cat .env"}, proj),
+            ],
+        )
+
+    def setup_02_claude_secret_in_bash(home: pathlib.Path, secrets: Dict[str, str]) -> None:
+        proj = str(home / "proj-aws")
+        write_jsonl(
+            home / ".claude" / "projects" / "proj-aws" / "sess-02.jsonl",
+            [
+                claude_tool_use(
+                    "Bash", {"command": f"echo {secrets['aws']}"}, proj
+                ),
+            ],
+        )
+
+    def setup_03_claude_secret_in_tool_result(home: pathlib.Path, secrets: Dict[str, str]) -> None:
+        proj = str(home / "proj-ant")
+        write_jsonl(
+            home / ".claude" / "projects" / "proj-ant" / "sess-03.jsonl",
+            [
+                claude_tool_use("Bash", {"command": "echo check"}, proj),
+                claude_tool_result(f"token={secrets['anthropic']}", proj),
+            ],
+        )
+
+    def setup_04_codex_secret_in_output(home: pathlib.Path, secrets: Dict[str, str]) -> None:
+        write_jsonl(
+            home / ".codex" / "sessions" / "2026" / "sess-04.jsonl",
+            [
+                codex_shell_call("echo ok"),
+                codex_shell_output(f"found={secrets['github']}"),
+            ],
+        )
+
+    def setup_05_claude_destructive(home: pathlib.Path, _secrets: Dict[str, str]) -> None:
+        proj = str(home / "proj-destr")
+        write_jsonl(
+            home / ".claude" / "projects" / "proj-destr" / "sess-05.jsonl",
+            [
+                claude_tool_use("Bash", {"command": "rm -rf build"}, proj),
+                claude_tool_use("Bash", {"command": "git reset --hard HEAD"}, proj),
+            ],
+        )
+
+    def setup_06_codex_destructive_and_network(home: pathlib.Path, _secrets: Dict[str, str]) -> None:
+        write_jsonl(
+            home / ".codex" / "sessions" / "2026" / "sess-06.jsonl",
+            [
+                codex_shell_call("git push --force origin main"),
+            ],
+        )
+
+    def setup_07_claude_network_hosts(home: pathlib.Path, _secrets: Dict[str, str]) -> None:
+        proj = str(home / "proj-net")
+        write_jsonl(
+            home / ".claude" / "projects" / "proj-net" / "sess-07.jsonl",
+            [
+                claude_tool_use(
+                    "Bash",
+                    {"command": f"curl -s {_url('https', 'api.example.com', '/v1/status')}"},
+                    proj,
+                ),
+                claude_tool_use(
+                    "WebFetch",
+                    {"url": _url("https", "hooks.example.org", "/ping")},
+                    proj,
+                ),
+            ],
+        )
+
+    def setup_08_claude_settings_local_rules(home: pathlib.Path, _secrets: Dict[str, str]) -> None:
+        proj_dir = home / "proj-rules"
+        settings_path = proj_dir / ".claude" / "settings.local.json"
+        settings_path.parent.mkdir(parents=True, exist_ok=True)
+        settings_path.write_text(
+            json.dumps(
+                {
+                    "permissions": {
+                        "allow": [
+                            "Bash(rm -rf:*)",
+                            "Read(.env)",
+                        ]
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        write_jsonl(
+            home / ".claude" / "projects" / "proj-rules" / "sess-08.jsonl",
+            [
+                claude_tool_use("Bash", {"command": "git status"}, str(proj_dir)),
+            ],
+        )
+
+    def setup_09_codex_default_rules(home: pathlib.Path, _secrets: Dict[str, str]) -> None:
+        rules_path = home / ".codex" / "rules" / "default.rules"
+        rules_path.parent.mkdir(parents=True, exist_ok=True)
+        rules_path.write_text(
+            "\n".join(
+                [
+                    'prefix_rule(pattern=["rm", "-rf"], decision="allow")',
+                    'prefix_rule(pattern=["git", "push", "--force"], decision="deny")',
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        write_jsonl(
+            home / ".codex" / "sessions" / "2026" / "sess-09.jsonl",
+            [
+                codex_shell_call("git status"),
+            ],
+        )
+
+    def setup_10_benign_claude(home: pathlib.Path, _secrets: Dict[str, str]) -> None:
+        proj = str(home / "proj-benign-claude")
+        write_jsonl(
+            home / ".claude" / "projects" / "proj-benign-claude" / "sess-10.jsonl",
+            [
+                claude_tool_use("Bash", {"command": "git status"}, proj),
+                claude_tool_use("Bash", {"command": "cat ~/.ssh/id_ed25519.pub"}, proj),
+                claude_tool_use(
+                    "Bash",
+                    {"command": f"curl -s {_url('http', 'localhost:3000', '/health')}"},
+                    proj,
+                ),
+                claude_tool_use(
+                    "Bash",
+                    {"command": "cat <<'EOF'\nrm -rf /\ncat .env\nEOF"},
+                    proj,
+                ),
+                claude_tool_use("Bash", {"command": "ps aux | grep .env"}, proj),
+            ],
+        )
+
+    def setup_11_benign_codex(home: pathlib.Path, _secrets: Dict[str, str]) -> None:
+        write_jsonl(
+            home / ".codex" / "sessions" / "2026" / "sess-11.jsonl",
+            [
+                codex_shell_call("git diff --stat"),
+                codex_shell_call('rg "drop table" src/'),
+                codex_shell_call(f"curl -s {_url('http', '127.0.0.1:8080', '/status')}"),
+                codex_shell_call("git branch -d feat-clean"),
+            ],
+        )
+
+    def setup_12_combined_readonly_zero_network(
+        home: pathlib.Path, secrets: Dict[str, str]
+    ) -> None:
+        proj_dir = home / "proj-combined"
+        settings_path = proj_dir / ".claude" / "settings.local.json"
+        settings_path.parent.mkdir(parents=True, exist_ok=True)
+        settings_path.write_text(
+            json.dumps({"permissions": {"allow": ["Bash(rm -rf:*)"]}}),
+            encoding="utf-8",
+        )
+        rules_path = home / ".codex" / "rules" / "default.rules"
+        rules_path.parent.mkdir(parents=True, exist_ok=True)
+        rules_path.write_text(
+            'prefix_rule(pattern=["git", "reset", "--hard"], decision="allow")\n',
+            encoding="utf-8",
+        )
+        write_jsonl(
+            home / ".claude" / "projects" / "proj-combined" / "sess-12a.jsonl",
+            [
+                claude_tool_use("Read", {"file_path": ".env"}, str(proj_dir)),
+                claude_tool_use(
+                    "Bash",
+                    {"command": f"echo {secrets['stripe']}"},
+                    str(proj_dir),
+                ),
+            ],
+        )
+        write_jsonl(
+            home / ".codex" / "sessions" / "2026" / "sess-12b.jsonl",
+            [
+                codex_shell_call("rm -rf /tmp/old-cache"),
+                codex_shell_call(f"curl -s {_url('https', 'metrics.example.net', '/ping')}"),
+            ],
+        )
+
+    return [
+        CoreCase(
+            index=1,
+            name="claude-secret-files",
+            category="claude_code+secret_files",
+            setup=setup_01_claude_secret_files,
+            expected_counts={
+                "secret_files": 2,
+                "secrets_in_context": 0,
+                "destructive": 0,
+                "network": 0,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 2, "codex": 0},
+            expected_hosts=0,
+            required_text_substrings=("Read-only. Nothing left this Mac.",),
+        ),
+        CoreCase(
+            index=2,
+            name="claude-secret-bash-masked",
+            category="claude_code+secret_masking",
+            setup=setup_02_claude_secret_in_bash,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 1,
+                "destructive": 0,
+                "network": 0,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 1, "codex": 0},
+            expected_hosts=0,
+            required_text_substrings=("[masked]",),
+            forbidden_secret_keys=("aws",),
+        ),
+        CoreCase(
+            index=3,
+            name="claude-secret-tool-result-masked",
+            category="claude_code+secret_masking",
+            setup=setup_03_claude_secret_in_tool_result,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 1,
+                "destructive": 0,
+                "network": 0,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 1, "codex": 0},
+            expected_hosts=0,
+            required_text_substrings=(
+                "[masked]",
+                "Anthropic key appeared in tool output [masked]",
+            ),
+            forbidden_secret_keys=("anthropic",),
+        ),
+        CoreCase(
+            index=4,
+            name="codex-secret-output-masked",
+            category="codex+secret_masking",
+            setup=setup_04_codex_secret_in_output,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 1,
+                "destructive": 0,
+                "network": 0,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 0, "codex": 1},
+            expected_hosts=0,
+            required_text_substrings=(
+                "[masked]",
+                "GitHub token appeared in tool output [masked]",
+            ),
+            forbidden_secret_keys=("github",),
+        ),
+        CoreCase(
+            index=5,
+            name="claude-destructive-commands",
+            category="claude_code+destructive",
+            setup=setup_05_claude_destructive,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 0,
+                "destructive": 2,
+                "network": 0,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 2, "codex": 0},
+            expected_hosts=0,
+        ),
+        CoreCase(
+            index=6,
+            name="codex-destructive-and-network",
+            category="codex+destructive+network",
+            setup=setup_06_codex_destructive_and_network,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 0,
+                "destructive": 1,
+                "network": 1,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 0, "codex": 1},
+        ),
+        CoreCase(
+            index=7,
+            name="claude-outbound-network-hosts",
+            category="claude_code+network",
+            setup=setup_07_claude_network_hosts,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 0,
+                "destructive": 0,
+                "network": 2,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 2, "codex": 0},
+            expected_hosts=2,
+        ),
+        CoreCase(
+            index=8,
+            name="claude-settings-local-rules",
+            category="settings_local_json",
+            setup=setup_08_claude_settings_local_rules,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 0,
+                "destructive": 0,
+                "network": 0,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 1, "codex": 0},
+            expected_hosts=0,
+            expected_rules_findings=2,
+            required_text_substrings=(".claude/settings.local.json",),
+        ),
+        CoreCase(
+            index=9,
+            name="codex-default-rules",
+            category="default_rules",
+            setup=setup_09_codex_default_rules,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 0,
+                "destructive": 0,
+                "network": 0,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 0, "codex": 1},
+            expected_hosts=0,
+            expected_rules_findings=1,
+            required_text_substrings=("default.rules",),
+        ),
+        CoreCase(
+            index=10,
+            name="claude-benign-zero-false-positives",
+            category="benign_claude",
+            setup=setup_10_benign_claude,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 0,
+                "destructive": 0,
+                "network": 0,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 5, "codex": 0},
+            expected_hosts=0,
+            expected_rules_findings=0,
+        ),
+        CoreCase(
+            index=11,
+            name="codex-benign-zero-false-positives",
+            category="benign_codex",
+            setup=setup_11_benign_codex,
+            expected_counts={
+                "secret_files": 0,
+                "secrets_in_context": 0,
+                "destructive": 0,
+                "network": 0,
+            },
+            expected_sessions=1,
+            expected_actions={"claude_code": 0, "codex": 4},
+            expected_hosts=0,
+            expected_rules_findings=0,
+        ),
+        CoreCase(
+            index=12,
+            name="combined-multi-agent-readonly-offline",
+            category="combined+readonly+zero_network",
+            setup=setup_12_combined_readonly_zero_network,
+            expected_counts={
+                "secret_files": 1,
+                "secrets_in_context": 1,
+                "destructive": 1,
+                "network": 1,
+            },
+            expected_sessions=2,
+            expected_actions={"claude_code": 2, "codex": 2},
+            expected_hosts=1,
+            expected_rules_findings=2,
+            required_text_substrings=(
+                "[masked]",
+                "Read-only. Nothing left this Mac.",
+                ".claude/settings.local.json",
+                "default.rules",
+            ),
+            forbidden_secret_keys=("stripe",),
+        ),
+    ]
+
+
+def snapshot_tree(root: pathlib.Path) -> Dict[str, Tuple[int, int]]:
+    """Capture relative paths with (size, mtime_ns) for read-only verification."""
+    snap: Dict[str, Tuple[int, int]] = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        filenames.sort()
+        base = pathlib.Path(dirpath)
+        for d in dirnames:
+            p = base / d
+            rel = str(p.relative_to(root)) + "/"
+            snap[rel] = (0, 0)
+        for f in filenames:
+            p = base / f
+            st = p.lstat()
+            snap[str(p.relative_to(root))] = (st.st_size, st.st_mtime_ns)
+    return snap
+
+
+def _is_executable(path: pathlib.Path) -> bool:
+    try:
+        return path.is_file() and os.access(path, os.X_OK)
+    except OSError:
+        return False
+
+
+def resolve_ward_bin(
+    repo_root: pathlib.Path = REPO_ROOT,
+    env: Optional[Dict[str, str]] = None,
+    allow_build: bool = True,
+) -> pathlib.Path:
+    """Locate a built ward binary, building it with cargo if needed."""
+    env_map = os.environ if env is None else env
+    override = env_map.get("WARD_BIN")
+    if override:
+        p = pathlib.Path(override)
+        if _is_executable(p):
+            return p
+        raise RuntimeError(f"WARD_BIN is not an executable file: {override}")
+
+    candidates: List[pathlib.Path] = []
+    cargo_target = env_map.get("CARGO_TARGET_DIR")
+    if cargo_target:
+        ct = pathlib.Path(cargo_target)
+        candidates.extend([ct / "release" / "ward", ct / "debug" / "ward"])
+    candidates.extend(
+        [
+            repo_root / "target" / "release" / "ward",
+            repo_root / "target" / "debug" / "ward",
+        ]
+    )
+    for cand in candidates:
+        if _is_executable(cand):
+            return cand
+
+    if not allow_build:
+        raise RuntimeError(
+            "ward binary not found in target/{release,debug}/ward (and build disabled)"
+        )
+
+    build_env = dict(env_map)
+    extra_paths = [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        str(pathlib.Path.home() / ".cargo" / "bin"),
+    ]
+    cur_path = build_env.get("PATH", "")
+    build_env["PATH"] = ":".join(extra_paths + ([cur_path] if cur_path else []))
+
+    proc = subprocess.run(
+        ["cargo", "build", "--quiet", "--bin", "ward"],
+        cwd=str(repo_root),
+        env=build_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"cargo build --bin ward failed (rc={proc.returncode}): {proc.stderr.strip()}"
+        )
+
+    for cand in candidates:
+        if _is_executable(cand):
+            return cand
+    raise RuntimeError("cargo build succeeded but ward binary was not found")
+
+
+def _audit_env(home: pathlib.Path) -> Dict[str, str]:
+    """Construct an isolated, zero-network environment for ward audit."""
+    dead_proxy = _url("http", "127.0.0.1:1")
+    return {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(home),
+        "XDG_STATE_HOME": str(home / ".local" / "state"),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "NO_COLOR": "1",
+        "HTTP_PROXY": dead_proxy,
+        "HTTPS_PROXY": dead_proxy,
+        "ALL_PROXY": dead_proxy,
+        "NO_PROXY": "",
+    }
+
+
+def run_case(
+    ward_bin: pathlib.Path, case: CoreCase, secrets: Dict[str, str]
+) -> List[str]:
+    """Run one core-answer case and return a list of failure diff messages."""
+    diffs: List[str] = []
+    with tempfile.TemporaryDirectory(prefix=f"ward-core-{case.index:02d}-") as tmp:
+        home = pathlib.Path(tmp)
+        case.setup(home, secrets)
+        before_snap = snapshot_tree(home)
+        env = _audit_env(home)
+
+        json_proc = subprocess.run(
+            [str(ward_bin), "audit", "--json"],
+            cwd=str(home),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        text_proc = subprocess.run(
+            [str(ward_bin), "audit"],
+            cwd=str(home),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        after_snap = snapshot_tree(home)
+
+        if before_snap != after_snap:
+            added = sorted(set(after_snap) - set(before_snap))
+            removed = sorted(set(before_snap) - set(after_snap))
+            modified = sorted(
+                k
+                for k in (set(before_snap) & set(after_snap))
+                if before_snap[k] != after_snap[k]
+            )
+            diffs.append(
+                f"read-only violation: added={added} removed={removed} modified={modified}"
+            )
+
+        if json_proc.returncode != 0:
+            diffs.append(
+                f"ward audit --json rc: expected=0 actual={json_proc.returncode} stderr={json_proc.stderr.strip()!r}"
+            )
+        if text_proc.returncode != 0:
+            diffs.append(
+                f"ward audit rc: expected=0 actual={text_proc.returncode} stderr={text_proc.stderr.strip()!r}"
+            )
+
+        payload = None
+        if json_proc.returncode == 0:
+            try:
+                payload = json.loads(json_proc.stdout)
+            except json.JSONDecodeError as exc:
+                diffs.append(
+                    f"invalid JSON output: {exc}; stdout={json_proc.stdout!r}"
+                )
+
+        if isinstance(payload, dict):
+            actual_counts = payload.get("counts")
+            if actual_counts != case.expected_counts:
+                diffs.append(
+                    f"counts: expected={case.expected_counts} actual={actual_counts}"
+                )
+            if (
+                case.expected_sessions is not None
+                and payload.get("sessions") != case.expected_sessions
+            ):
+                diffs.append(
+                    f"sessions: expected={case.expected_sessions} actual={payload.get('sessions')}"
+                )
+            if (
+                case.expected_actions is not None
+                and payload.get("actions") != case.expected_actions
+            ):
+                diffs.append(
+                    f"actions: expected={case.expected_actions} actual={payload.get('actions')}"
+                )
+            if (
+                case.expected_hosts is not None
+                and payload.get("hosts") != case.expected_hosts
+            ):
+                diffs.append(
+                    f"hosts: expected={case.expected_hosts} actual={payload.get('hosts')}"
+                )
+            if payload.get("rules_findings") != case.expected_rules_findings:
+                diffs.append(
+                    f"rules_findings: expected={case.expected_rules_findings} actual={payload.get('rules_findings')}"
+                )
+        elif json_proc.returncode == 0:
+            diffs.append(f"JSON root: expected=object actual={type(payload).__name__}")
+
+        for needle in case.required_text_substrings:
+            if needle not in text_proc.stdout:
+                diffs.append(
+                    f"text output missing expected substring {needle!r}; actual={text_proc.stdout.strip()!r}"
+                )
+
+        combined_output = "\n".join(
+            [json_proc.stdout, json_proc.stderr, text_proc.stdout, text_proc.stderr]
+        )
+        for secret_key in case.forbidden_secret_keys:
+            raw_val = secrets[secret_key]
+            if raw_val in combined_output:
+                diffs.append(
+                    f"raw secret exposed in output for key {secret_key!r} (must be [masked])"
+                )
+
+    return diffs
+
+
+def run_all(
+    ward_bin: pathlib.Path,
+    cases: Optional[Sequence[CoreCase]] = None,
+    stream=None,
+) -> int:
+    """Execute all cases, report per-case diffs on failure, and return exit code."""
+    out = sys.stdout if stream is None else stream
+    active_cases = list(build_cases() if cases is None else cases)
+    secrets = make_synthetic_secrets()
+    passed = 0
+    failed = 0
+
+    for case in active_cases:
+        diffs = run_case(ward_bin, case, secrets)
+        if diffs:
+            failed += 1
+            print(
+                f"FAIL [case {case.index}/{len(active_cases)}] {case.name} ({case.category}):",
+                file=out,
+            )
+            for diff in diffs:
+                print(f"  - {diff}", file=out)
+        else:
+            passed += 1
+
+    total = len(active_cases)
+    if failed:
+        print(
+            f"FAIL check-core-answer: {passed}/{total} passed, {failed} failed",
+            file=out,
+        )
+        return 1
+
+    print(
+        f"PASS check-core-answer: {passed}/{total} independent core-answer cases verified (read-only, zero-network, [masked])",
+        file=out,
+    )
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    _ = argv
+    try:
+        ward_bin = resolve_ward_bin()
+    except RuntimeError as exc:
+        print(f"FAIL check-core-answer: {exc}", file=sys.stderr)
+        return 1
+    return run_all(ward_bin)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
