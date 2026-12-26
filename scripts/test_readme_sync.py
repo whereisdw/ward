@@ -18,6 +18,7 @@ ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh |
 BREW_INSTALL = "brew install whereisdw/ward/ward"
 MISE_INSTALL = "mise use -g aqua:whereisdw/ward"
 MISE_MIN_VERSION = "mise 2026.12.18 or newer"
+MISE_GLOBAL_CONFIG = "~/.config/mise/config.toml"
 CARGO_GIT_INSTALL = f"cargo install --git {REPO_URL}"
 
 
@@ -91,6 +92,7 @@ class ReadmeSyncTests(unittest.TestCase):
         for expected in (
             "read-only",
             "~/.zshrc",
+            MISE_GLOBAL_CONFIG,
             "zero network calls",
             "zero telemetry",
             "[masked]",
@@ -257,7 +259,51 @@ class ReadmeSyncTests(unittest.TestCase):
             msg="docs/llms.txt install FAQ drifted from README.md",
         )
 
-        # 4. Guard against PyPI install claims across all 4 public docs
+        # 4. Truthful local write disclosures across all 4 public docs must include ~/.config/mise/config.toml
+        ld_blocks = [
+            json.loads(b)
+            for b in re.findall(
+                r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+                html,
+                flags=re.DOTALL | re.IGNORECASE,
+            )
+        ]
+        software_ld = next(d for d in ld_blocks if isinstance(d, dict) and d.get("@type") == "SoftwareApplication")
+        faq_ld = next(d for d in ld_blocks if isinstance(d, dict) and d.get("@type") == "FAQPage")
+        hero_benefits_match = re.search(
+            r'<div\b[^>]*\bid="hero-benefits"[^>]*>(.*?)</div>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(hero_benefits_match, msg="docs/index.html missing #hero-benefits")
+        assert hero_benefits_match is not None
+        llms_full_ro_match = re.search(
+            r"^## Read-only guarantee[^\n]*\n(.*?)(?=^## |\Z)",
+            llms_full,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(llms_full_ro_match, msg="docs/llms-full.txt missing ## Read-only guarantee section")
+        assert llms_full_ro_match is not None
+
+        write_disclosure_surfaces = (
+            ("README.md intro", readme.split("## Install", 1)[0], ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+            ("README.md ## Install", readme_install, ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+            ("README.md ## FAQ", _extract_markdown_section(readme, "FAQ"), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+            ("docs/index.html SoftwareApplication JSON-LD", " ".join(software_ld.get("featureList", [])), ("~/.zshrc", MISE_GLOBAL_CONFIG, "--since-last")),
+            ("docs/index.html FAQPage JSON-LD", " ".join(e["acceptedAnswer"]["text"] for e in faq_ld["mainEntity"]), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+            ("docs/index.html #hero-benefits", hero_benefits_match.group(1), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+            ("docs/index.html #faq", faq_match.group(1), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+            ("docs/llms.txt ## Read-only guarantee", _extract_markdown_section(llms, "Read-only guarantee"), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+            ("docs/llms.txt ## FAQ", _extract_markdown_section(llms, "FAQ"), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+            ("docs/llms-full.txt ## Read-only guarantee", llms_full_ro_match.group(1), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+            ("docs/llms-full.txt ## FAQ", _extract_markdown_section(llms_full, "FAQ"), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
+        )
+        for surface_name, surface_text, required_tokens in write_disclosure_surfaces:
+            for token in required_tokens:
+                with self.subTest(surface=surface_name, token=token):
+                    self.assertIn(token, surface_text, msg=f"{surface_name} missing write disclosure token {token!r}")
+
+        # 5. Guard against PyPI install claims across all 4 public docs
         for label, content in (
             ("README.md", readme),
             ("docs/index.html", html),

@@ -47,7 +47,7 @@
     "image": "https://whereisdw.github.io/ward/og-card.png",
     "license": "https://github.com/whereisdw/ward/blob/main/LICENSE",
     "featureList": [
-      "Read-only ward audit of Claude Code and Codex session logs (no writes during audit, zero network, zero telemetry; install adds PATH to ~/.zshrc and --since-last writes a local checkpoint)",
+      "Read-only ward audit of Claude Code and Codex session logs (no writes during audit, zero network, zero telemetry; curl install adds PATH to ~/.zshrc, mise use -g updates ~/.config/mise/config.toml, and --since-last writes a local checkpoint)",
       "Counts secret-file reads and writes (~/.ssh, .env, cloud credentials, keychain)",
       "Detects live-looking API keys and private keys in tool input/output, always printed as [masked]",
       "Counts destructive shell commands and network calls with contacted host counts",
@@ -70,7 +70,7 @@
         "name": "Does ward send my session logs or secrets anywhere?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. ward audit itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as [masked]. The only local writes are one PATH line added to ~/.zshrc (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to ~/.local/state/ward/last-audit.json when you run --since-last."
+          "text": "No. ward audit itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as [masked]. The only local writes are one PATH line added to ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml when installing via mise use -g, and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to ~/.local/state/ward/last-audit.json when you run --since-last."
         }
       },
       {
@@ -480,7 +480,7 @@
           <li><span class="dot-r">✗</span><span>Reads or edits that touched <code>~/.ssh</code>, <code>.env</code>, cloud credentials, or keychain.</span></li>
           <li><span class="dot-r">✗</span><span>API keys and private keys in tool input or output, always printed as <code>[masked]</code>.</span></li>
           <li><span class="dot-a">!</span><span>Destructive commands (<code>rm -rf</code>, <code>git reset --hard</code>, force push) and network calls with host counts.</span></li>
-          <li><span class="dot-g">✓</span><span><code>ward audit</code> is read-only with no network or telemetry; install adds one <code>PATH</code> line to <code>~/.zshrc</code> and <code>--since-last</code> writes <code>last-audit.json</code>.</span></li>
+          <li><span class="dot-g">✓</span><span><code>ward audit</code> is read-only with no network or telemetry; <code>curl</code> install adds <code>PATH</code> to <code>~/.zshrc</code>, <code>mise use -g</code> updates <code>~/.config/mise/config.toml</code>, and <code>--since-last</code> writes <code>last-audit.json</code>.</span></li>
         </ul>
       </div>
 
@@ -537,7 +537,7 @@
       <dl class="faq-list">
         <div class="faq-item">
           <dt>Does ward send my session logs or secrets anywhere?</dt>
-          <dd>No. <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</dd>
+          <dd>No. <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</dd>
         </div>
         <div class="faq-item">
           <dt>Which AI coding agents and log files does ward audit?</dt>

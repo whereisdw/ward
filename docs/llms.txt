@@ -20,7 +20,7 @@
 
 - `ward audit` itself is read-only during a scan with zero network calls and zero telemetry. Nothing leaves the Mac.
 - API keys, private keys and passwords in common forms are shown as `[masked]`.
-- The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (`~/.local/state/ward/last-audit.json`) containing timestamp, counts, and recent check dates (no file paths or secrets) when running `ward audit --since-last`.
+- The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install, a tool entry in `~/.config/mise/config.toml` when installing via `mise use -g`, and a small local checkpoint (`~/.local/state/ward/last-audit.json`) containing timestamp, counts, and recent check dates (no file paths or secrets) when running `ward audit --since-last`.
 
 ## Install
 
@@ -74,7 +74,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ### Does ward send my session logs or secrets anywhere?
 
-No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
+No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install, a tool entry in `~/.config/mise/config.toml` when installing via `mise use -g`, and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
 
 ### Which AI coding agents and log files does ward audit?
 

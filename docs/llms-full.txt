@@ -26,7 +26,7 @@ brew install whereisdw/ward/ward
 
 ### 3. mise (Apple Silicon macOS)
 
-Requires mise 2026.12.18 or newer (uses the aqua registry backend):
+Requires mise 2026.12.18 or newer (uses the aqua registry backend; `mise use -g` records the tool entry in `~/.config/mise/config.toml`):
 
 ```sh
 mise use -g aqua:whereisdw/ward
@@ -81,7 +81,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 - **Read-only during scans:** `ward audit` itself is read-only during a scan with zero network calls and zero telemetry. Nothing leaves your machine when run directly in your terminal, and API keys, private keys and passwords in common forms are printed as `[masked]`.
 - **Truthful local write disclosure:** Apart from installing the `ward` binary itself (`~/.local/bin/ward` with the `curl` installer, the Homebrew install directory, the mise install directory, or `~/.cargo/bin/ward` and Cargo's build cache via `cargo install --git`), the only local writes are:
-  1. One `PATH` line appended to `~/.zshrc` (or your shell profile) when needed by the Apple Silicon `curl` installer (`cargo install --git` does not modify your shell profile).
+  1. One `PATH` line appended to `~/.zshrc` (or your shell profile) when needed by the Apple Silicon `curl` installer (`cargo install --git` does not modify your shell profile), or a tool entry added to `~/.config/mise/config.toml` when installing via `mise use -g`.
   2. A small local checkpoint at `~/.local/state/ward/last-audit.json` containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into `ward audit --since-last`.
 - **Claude Code plugin transmission disclosure:** When you invoke `ward` inside Claude Code via the plugin (`/ward:audit`, `/ward:daily`, `/ward:share`), the scan itself still runs locally, but its output is returned into your Claude conversation and sent to Anthropic. Run `ward audit` directly in your terminal when you want strictly offline, local-only output.
 
@@ -103,7 +103,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 
 ### Does ward send my session logs or secrets anywhere?
 
-No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. Apart from installing the `ward` binary itself (`~/.local/bin/ward`, Homebrew, mise, or `~/.cargo/bin/ward`), the only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`. Note that if you run `ward` through the Claude Code plugin, the local scan output enters your Claude conversation and is sent to Anthropic.
+No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. Apart from installing the `ward` binary itself (`~/.local/bin/ward`, Homebrew, mise, or `~/.cargo/bin/ward`), the only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install, a tool entry in `~/.config/mise/config.toml` when installing via `mise use -g`, and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`. Note that if you run `ward` through the Claude Code plugin, the local scan output enters your Claude conversation and is sent to Anthropic.
 
 ### Which AI coding agents and log files does ward audit?
 

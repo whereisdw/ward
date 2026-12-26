@@ -34,7 +34,7 @@ Read-only. Nothing left this Mac.
     ...
 ```
 
-`ward audit` is **read-only** during a scan (~2.5 MB single Rust binary): no network, no telemetry, and API keys, private keys and passwords in common forms are printed as `[masked]`. The only local writes are one `PATH` line in `~/.zshrc` (or your shell profile) during install and `~/.local/state/ward/last-audit.json` with `--since-last`.
+`ward audit` is **read-only** during a scan (~2.5 MB single Rust binary): no network, no telemetry, and API keys, private keys and passwords in common forms are printed as `[masked]`. The only local writes are one `PATH` line in `~/.zshrc` (or your shell profile) during `curl` install, a tool entry in `~/.config/mise/config.toml` with `mise use -g`, and `~/.local/state/ward/last-audit.json` with `--since-last`.
 
 ## Install (Apple Silicon macOS)
 
@@ -61,7 +61,7 @@ ward audit --share --markdown # masked Markdown table for GitHub, Reddit, or blo
 ward audit --json            # counts only, for scripts
 ```
 
-Local writes outside the scan: install adds one `PATH` line to `~/.zshrc` (or your shell profile), and `--since-last` saves a small checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
+Local writes outside the scan: `curl` install adds one `PATH` line to `~/.zshrc` (or your shell profile), `mise use -g` adds a tool entry to `~/.config/mise/config.toml`, and `--since-last` saves a small checkpoint (timestamp, counts, and recent check dates — no secrets or paths) to `~/.local/state/ward/last-audit.json`.
 
 ### Share a 5-line anonymous summary
 
@@ -124,7 +124,7 @@ Nothing else is read. Patterns are in [`src/main.rs`](src/main.rs); a false posi
 
 ### Does ward send my session logs or secrets anywhere?
 
-No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during install and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
+No. `ward audit` itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as `[masked]`. The only local writes are one `PATH` line added to `~/.zshrc` (or your shell profile) during `curl` install, a tool entry in `~/.config/mise/config.toml` when installing via `mise use -g`, and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to `~/.local/state/ward/last-audit.json` when you run `--since-last`.
 
 ### Which AI coding agents and log files does ward audit?
 
