@@ -256,6 +256,54 @@ for a in sys.argv[1:]:
                     self.assertTrue(lines["pre-checkout"].startswith("FAIL\tpre-checkout\t"))
                     self.assertIn("ward pro", lines["pre-checkout"].lower())
 
+    def test_ward_audit_buy_link_requires_single_price(self) -> None:
+        cases = (
+            (
+                "single-price-ward-audit",
+                "?from=ward-audit",
+                "<p>Lidnight Pro one-time: $9.99</p><p>Pay with Card or Apple Pay</p>",
+                True,
+                "prices=$9.99",
+            ),
+            (
+                "three-prices-ward-audit",
+                "?from=ward-audit",
+                "<p>Basic $5.00 · Pro $9.99 · Team $14.99</p><p>Pay with Card or Apple Pay</p>",
+                False,
+                "single price",
+            ),
+            (
+                "non-ward-audit-multi-price",
+                "?from=landing",
+                "<p>Basic $5.00 · Pro $9.99 · Team $14.99</p><p>Pay with Card or Apple Pay</p>",
+                True,
+                "prices=$5.00,$9.99,$14.99",
+            ),
+        )
+        for label, query, body_html, expect_ok, expected_substr in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-single-price-{label}-") as td:
+                    tmp = pathlib.Path(td)
+                    buy_dir = tmp / "buy"
+                    buy_dir.mkdir()
+                    buy_page = buy_dir / "index.html"
+                    buy_page.write_text(
+                        f"<!doctype html><html><body><h1>Buy Lidnight Pro</h1>{body_html}</body></html>",
+                        encoding="utf-8",
+                    )
+                    res = self._run_walk(tmp, f"{buy_page.as_uri()}{query}")
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertIn("pre-checkout", lines, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                    pre = lines["pre-checkout"]
+                    if expect_ok:
+                        self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                        self.assertTrue(pre.startswith("OK\tpre-checkout\t"), msg=pre)
+                        self.assertIn(expected_substr, pre)
+                    else:
+                        self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
+                        self.assertTrue(pre.startswith("FAIL\tpre-checkout\t"), msg=pre)
+                        self.assertIn(expected_substr, pre.lower())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
