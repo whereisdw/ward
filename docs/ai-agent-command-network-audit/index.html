@@ -256,12 +256,12 @@
       <section id="destructive-commands">
         <h2>Destructive shell commands ward detects</h2>
         <p>
-          <code>ward</code> scans recorded shell and tool invocations across <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code>) for high-impact local or remote mutations:
+          <code>ward</code> scans recorded shell and tool invocations across <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code>), plus <code>!</code>-prefixed shell entries in <code>~/.claude/history.jsonl</code> and <code>~/.codex/history.jsonl</code>, for high-impact local or remote mutations:
         </p>
         <ul>
-          <li><strong>Recursive file deletion:</strong> <code>rm -rf</code> and equivalent recursive force-removal flags.</li>
-          <li><strong>Destructive Git operations:</strong> <code>git reset --hard</code>, force push (<code>git push --force</code> / <code>-f</code>), and <code>git clean -f</code>.</li>
-          <li><strong>Database &amp; system-level mutations:</strong> <code>DROP TABLE</code> / <code>DROP DATABASE</code>, <code>chmod -R 777</code>, <code>sudo</code>, and raw disk writes via <code>dd if=</code>.</li>
+          <li><strong>Recursive file deletion &amp; wiping:</strong> <code>rm -rf</code> (and other recursive <code>rm</code> flags), <code>find -delete</code> / <code>-exec rm</code>, <code>rsync --delete</code>, <code>truncate -s 0</code>, and <code>shred</code>.</li>
+          <li><strong>Destructive Git operations:</strong> <code>git reset --hard</code>, force push (<code>git push --force</code> / <code>-f</code> / <code>--delete</code>), <code>git clean -f</code>, <code>git checkout -- .</code>, <code>git restore .</code>, <code>git branch -D</code>, <code>git stash drop</code> / <code>clear</code>, <code>git switch --discard-changes</code>, and <code>git worktree remove --force</code>.</li>
+          <li><strong>Database, cloud &amp; system-level mutations:</strong> <code>DROP TABLE</code> / <code>DROP DATABASE</code>, <code>chmod -R 777</code>, destructive <code>sudo</code> commands (judged by the inner command, skipping read-only <code>sudo -v</code> / <code>sudo lsof</code>), raw disk writes via <code>dd if=</code>, <code>docker system prune</code> / <code>volume rm</code>, <code>kubectl delete</code>, <code>terraform destroy</code>, and <code>gh repo delete</code>.</li>
           <li><strong>Secret-file touches &amp; leaked keys:</strong> reads, writes, or redirections hitting <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials, or macOS Keychain dumps, plus live-looking keys always printed as <code>[masked]</code> (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
         </ul>
       </section>
@@ -269,13 +269,34 @@
       <section id="outbound-network-calls">
         <h2>Outbound network calls &amp; contacted host count</h2>
         <p>
-          To surface unexpected uploads, package releases, or remote connections, <code>ward</code> counts outbound network commands and the distinct host count reached during your sessions:
+          To surface unexpected uploads, package releases, or remote connections, <code>ward</code> counts outbound network commands and the distinct host count reached during your sessions while skipping local-only <code>curl</code> / <code>wget</code> and web fetches targeting <code>localhost</code>, <code>127.0.0.1</code>, <code>0.0.0.0</code>, or <code>[::1]</code>:
         </p>
         <ul>
-          <li><strong>HTTP &amp; transfer tools:</strong> <code>curl</code>, <code>wget</code>, and agent web fetches.</li>
-          <li><strong>Remote shells &amp; repository pushes:</strong> <code>ssh</code> connections and <code>git push</code> operations.</li>
-          <li><strong>Registry &amp; artifact publishes:</strong> package publish commands (such as npm, PyPI, or Cargo publish) alongside the total number of distinct contacted hosts.</li>
+          <li><strong>HTTP &amp; transfer tools:</strong> <code>curl</code>, <code>wget</code>, <code>scp</code> / <code>sftp</code>, and agent web fetches.</li>
+          <li><strong>Remote shells &amp; repository operations:</strong> <code>ssh</code> connections, <code>git push</code>, and plain network commands such as <code>git fetch</code> / <code>pull</code> / <code>clone</code>, <code>gh</code> API/PR/release calls, and <code>docker pull</code> / <code>push</code>.</li>
+          <li><strong>Registry &amp; artifact publishes or installs:</strong> package publish commands (such as <code>npm publish</code>, <code>cargo publish</code>, or <code>twine upload</code>) and package installs (<code>npm</code>, <code>pnpm</code>, <code>yarn</code>, <code>bun</code>, <code>pip</code>, <code>uv</code>, <code>cargo</code>, <code>brew</code>) alongside the total number of distinct contacted hosts.</li>
         </ul>
+      </section>
+
+      <section id="approval-rules">
+        <h2>Destructive Bash allow-rules in <code>.claude/settings.local.json</code></h2>
+        <p>
+          Beyond executed session commands, <code>ward</code> checks <code>.claude/settings.local.json</code> in each working folder (<code>cwd</code>) of the Claude Code sessions inside your scan window (as well as <code>~/.codex/rules/default.rules</code> when modified within the window).
+        </p>
+        <p>
+          In <code>permissions.allow</code>, <code>ward</code> flags broad <code>Bash</code> / <code>Bash(*)</code> entries and destructive <code>Bash(...)</code> allow-rules (such as rules permitting <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>kubectl delete</code>, <code>terraform destroy</code>, or unrestricted <code>sudo</code>), along with allow-rules granting secret-file access or embedded secrets. These findings are reported in a separate approval-rules section and as <code>rules_findings</code> in <code>ward audit --json</code>, kept separate from the 4 executed agent-action counts.
+        </p>
+      </section>
+
+      <section id="manual-check">
+        <h2>Quick manual check without installing ward</h2>
+        <p>
+          List Claude Code and Codex session log files that mention common destructive commands or outbound network calls — <code>-l</code> prints file paths only so raw log lines and any secrets on those lines are never printed to your terminal:
+        </p>
+        <pre><code>grep -rEl --include='*.jsonl' '(rm -rf|git reset --hard|DROP (TABLE|DATABASE)|curl |wget |ssh |git push)' ~/.claude/projects ~/.codex/sessions 2&gt;/dev/null</code></pre>
+        <p>
+          <strong>Limitations of this one-liner:</strong> plain <code>grep</code> does not parse shell syntax, so it cannot separate executed chained subshells (such as <code>bash -c</code>) from quoted text, comments, or non-executed heredoc bodies (<code>&lt;&lt;'EOF' … EOF</code>), and it will also match local-only <code>curl http://localhost</code> calls. It only prints matching file paths — it cannot deduplicate distinct contacted hosts, filter by <code>--days</code> or <code>--since-last</code>, inspect destructive <code>Bash</code> allow-rules in <code>.claude/settings.local.json</code> (or <code>~/.codex/rules/default.rules</code>), or catch unlisted patterns like <code>rm -r -f</code>, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>dd if=</code>, <code>kubectl delete</code>, <code>terraform destroy</code>, and <code>npm publish</code>.
+        </p>
       </section>
 
       <section id="chained-commands-and-scope">
@@ -292,11 +313,13 @@
       </section>
 
       <section id="install-and-run">
-        <h2>Install ward (Apple Silicon, Homebrew, Intel Mac &amp; Linux) and run audits</h2>
-        <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified):</p>
+        <h2>Install ward (Apple Silicon, Homebrew, mise, Intel Mac &amp; Linux) and run audits</h2>
+        <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified — runs your first audit right away):</p>
         <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p>Or install via mise (<code>mise 2026.12.18</code> or newer, Apple Silicon macOS):</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
         <pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>
         <p><strong>Audit commands and network activity locally:</strong></p>
