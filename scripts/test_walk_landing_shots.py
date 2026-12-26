@@ -296,7 +296,7 @@ for a in sys.argv[1:]:
         env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
         env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
         env["WARD_WALK_LANDING_ONLY"] = "1"
-        env.pop("WARD_WALK_CDP_MOBILE", None)
+        env["WARD_WALK_CDP_MOBILE"] = "1"
 
         res = subprocess.run(
             [sys.executable, str(WALK_SCRIPT)],
@@ -375,10 +375,26 @@ for a in sys.argv[1:]:
         mod = _load_walk_module()
         cases = (
             ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 390, None, True),
-            ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 1280, None, False),
+            ("/Applications/Chromium.app/Contents/MacOS/Chromium", 390, None, True),
+            ("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", 390, None, True),
+            ("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", 390, None, True),
+            ("/usr/bin/google-chrome", 390, None, True),
+            ("/usr/bin/google-chrome-stable", 390, None, True),
             ("/usr/bin/chromium", 390, None, True),
+            ("/usr/bin/chromium-browser", 390, None, True),
+            ("/usr/bin/brave-browser", 390, None, True),
+            ("/usr/bin/microsoft-edge", 390, None, True),
+            ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 500, None, False),
+            ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 1280, None, False),
+            ("/tmp/fake-chrome", 390, None, False),
+            ("/tmp/mock-chrome.py", 390, None, False),
+            ("/tmp/stub-chromium.sh", 390, None, False),
+            ("/tmp/test-brave", 390, None, False),
+            ("/tmp/my-edge-mock.py", 390, None, False),
+            ("/tmp/fake-google-chrome", 390, None, False),
             ("/tmp/mock-browser.py", 390, None, False),
             ("/tmp/mock-browser.py", 390, "1", True),
+            ("/tmp/mock-browser.py", 1280, "1", False),
             ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 390, "0", False),
         )
         old = os.environ.get("WARD_WALK_CDP_MOBILE")
@@ -395,6 +411,48 @@ for a in sys.argv[1:]:
                 os.environ.pop("WARD_WALK_CDP_MOBILE", None)
             else:
                 os.environ["WARD_WALK_CDP_MOBILE"] = old
+
+    def test_landing_cli_only_lookalike_mocks_do_not_trigger_cdp(self) -> None:
+        lookalike_names = (
+            "fake-chrome",
+            "mock-chrome.py",
+            "stub-chromium.sh",
+            "test-brave",
+            "my-edge-mock.py",
+            "fake-google-chrome",
+        )
+        for mock_name in lookalike_names:
+            with self.subTest(mock_name=mock_name):
+                with tempfile.TemporaryDirectory(prefix="ward-test-lookalike-") as td:
+                    tmp = pathlib.Path(td)
+                    landing_page = tmp / "landing.html"
+                    landing_page.write_text(LANDING_HTML, encoding="utf-8")
+                    shot_dir = tmp / "shots"
+                    browser = _make_exec(
+                        tmp / mock_name,
+                        f"#!{sys.executable}\n"
+                        "import pathlib, sys\n"
+                        "for a in sys.argv[1:]:\n"
+                        "    if a.startswith('--screenshot='):\n"
+                        f"        pathlib.Path(a.split('=', 1)[1]).write_bytes({VALID_PNG!r})\n",
+                    )
+                    env = dict(os.environ)
+                    env["WARD_WALK_REPO_URL"] = landing_page.as_uri()
+                    env["WARD_WALK_BROWSER"] = str(browser)
+                    env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
+                    env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+                    env["WARD_WALK_LANDING_ONLY"] = "1"
+                    env.pop("WARD_WALK_CDP_MOBILE", None)
+
+                    res = subprocess.run(
+                        [sys.executable, str(WALK_SCRIPT)],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                    )
+                    self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                    self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
 
 
 if __name__ == "__main__":

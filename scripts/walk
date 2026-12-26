@@ -202,6 +202,17 @@ def _has_valid_png(path: pathlib.Path) -> bool:
 CHROME_MIN_WINDOW_WIDTH = 500
 LANDING_FULL_WINDOW_SIZE = "1280,2200"
 LANDING_MOBILE_WINDOW_SIZE = "390,844"
+CDP_BROWSER_NAMES = frozenset(
+    {
+        *(pathlib.Path(p).name.lower() for p in MACOS_BROWSERS),
+        *(n.lower() for n in PATH_BROWSERS),
+        "google-chrome-beta",
+        "google-chrome-unstable",
+        "brave-browser",
+        "microsoft-edge",
+        "microsoft-edge-stable",
+    }
+)
 
 
 def _parse_window_size(window_size: str) -> tuple[int, int]:
@@ -222,8 +233,7 @@ def _use_cdp_for_viewport(browser: str, width: int) -> bool:
         return True
     if override in ("0", "false", "no"):
         return False
-    name = pathlib.Path(browser).name.lower()
-    return any(tok in name for tok in ("chrome", "chromium", "brave", "edge"))
+    return pathlib.Path(browser).name.lower() in CDP_BROWSER_NAMES
 
 
 def _write_all(fd: int, data: bytes) -> None:
