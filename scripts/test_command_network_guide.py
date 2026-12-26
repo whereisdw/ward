@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Tests for docs/ai-agent-command-network-audit/index.html (0.1.68 behavior, manual grep -l, rules_findings, mise)."""
+from __future__ import annotations
+
+import html as html_lib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+GUIDE_HTML = ROOT / "docs" / "ai-agent-command-network-audit" / "index.html"
+
+
+def _extract_section(raw_html: str, section_id: str) -> str:
+    match = re.search(
+        rf'<section\s+id="{re.escape(section_id)}">(.*?)</section>',
+        raw_html,
+        flags=re.DOTALL,
+    )
+    if match is None:
+        raise AssertionError(f"missing section #{section_id} in {GUIDE_HTML}")
+    return match.group(1)
+
+
+def _extract_manual_command(raw_html: str) -> tuple[str, str]:
+    sec = _extract_section(raw_html, "manual-check")
+    cmd_match = re.search(r"<pre><code>(.*?)</code></pre>", sec, flags=re.DOTALL)
+    if cmd_match is None:
+        raise AssertionError("missing <pre><code> command in #manual-check")
+    cmd = html_lib.unescape(cmd_match.group(1)).strip()
+    after_pre = sec.split("</pre>", 1)[1]
+    return cmd, after_pre
+
+
+def _claude_bash_line(ts: str, cmd: str) -> str:
+    return json.dumps(
+        {
+            "type": "assistant",
+            "timestamp": ts,
+            "message": {
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "name": "Bash",
+                        "input": {"command": cmd},
+                    }
+                ]
+            },
+        }
+    )
+
+
+def _codex_shell_line(ts: str, cmd: str) -> str:
+    return json.dumps(
+        {
+            "timestamp": ts,
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "name": "shell",
+                "arguments": json.dumps({"command": cmd}),
+            },
+        }
+    )
+
+
+class CommandNetworkGuideTests(unittest.TestCase):
+    def test_outbound_network_section_states_http_only_host_count_scope(self) -> None:
+        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        sec = _extract_section(raw, "outbound-network-calls")
+        for token in (
+            "distinct host count",
+            "http(s)://",
+            "web fetches",
+            "curl",
+            "wget",
+            "Package installs",
+            "git fetch",
+            "clone",
+            "docker",
+            "ssh",
+            "not added to the distinct host count",
+        ):
+            self.assertIn(token, sec, msg=f"#outbound-network-calls missing host-count scope detail: {token!r}")
+
+        # The package-installs bullet must not imply installs are included in distinct contacted hosts.
+        self.assertNotIn("alongside the total number of distinct contacted hosts", sec)
+
+    def test_manual_check_uses_grep_l_and_states_real_limitations(self) -> None:
+        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        cmd, after_pre = _extract_manual_command(raw)
+
+        self.assertIn("grep ", cmd)
+        self.assertRegex(cmd, r"grep\s+-[A-Za-z]*l\b", msg=f"manual grep must use -l to print paths only: {cmd!r}")
+        self.assertIn("~/.claude/projects", cmd)
+        self.assertIn("~/.codex/sessions", cmd)
+
+        # Must honestly describe all required limitations without falsely claiming grep misses chained shell commands.
+        self.assertNotIn("misses chained shell commands", after_pre.lower())
+        for token in (
+            "chained subshells",
+            "bash -c",
+            "heredoc",
+            "case-sensitive",
+            "drop table",
+            "~/.claude/history.jsonl",
+            "~/.codex/history.jsonl",
+            "deduplicate distinct contacted hosts",
+            "--days",
+            "--since-last",
+            ".claude/settings.local.json",
+            "allow-rules",
+        ):
+            self.assertIn(token, after_pre, msg=f"#manual-check limitations missing {token!r}")
+
+    def test_manual_grep_command_runs_on_fake_jsonl_and_prints_paths_only(self) -> None:
+        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        cmd, _ = _extract_manual_command(raw)
+
+        # Assemble synthetic key-shaped strings at runtime (never store literal key shapes in source, ward-0082).
+        synth_ant = "sk" + "-ant-" + "a" * 28
+        synth_aws = "AK" + "IA" + "Q" * 16
+
+        # Table-driven fixtures covering matches, non-matches, and documented grep limitations.
+        cases: list[tuple[str, str, bool]] = [
+            (
+                ".claude/projects/demo/destructive_secret.jsonl",
+                _claude_bash_line("2026-12-26T01:00:00Z", f"API_KEY={synth_ant} rm -rf build"),
+                True,
+            ),
+            (
+                ".claude/projects/demo/network_secret.jsonl",
+                _claude_bash_line("2026-12-26T01:05:00Z", f"AWS_ID={synth_aws} curl -s https://example.com/hook"),
+                True,
+            ),
+            (
+                ".claude/projects/demo/benign.jsonl",
+                _claude_bash_line("2026-12-26T01:10:00Z", "git status && cargo test"),
+                False,
+            ),
+            (
+                ".claude/projects/demo/heredoc_overmatch.jsonl",
+                _claude_bash_line("2026-12-26T01:15:00Z", "cat > notes.md <<'EOF'\nrm -rf /tmp/example\nEOF\nls"),
+                True,
+            ),
+            (
+                ".claude/projects/demo/localhost_overmatch.jsonl",
+                _claude_bash_line("2026-12-26T01:16:00Z", "curl -s http://localhost:3000/health"),
+                True,
+            ),
+            (
+                ".claude/projects/demo/lowercase_drop_table_miss.jsonl",
+                _claude_bash_line("2026-12-26T01:17:00Z", "sqlite3 app.db 'drop table sessions;'"),
+                False,
+            ),
+            (
+                ".claude/projects/demo/split_rm_flags_miss.jsonl",
+                _claude_bash_line("2026-12-26T01:18:00Z", "rm -r -f build && git clean -fdx"),
+                False,
+            ),
+            (
+                ".claude/projects/demo/kubectl_publish_miss.jsonl",
+                _claude_bash_line("2026-12-26T01:19:00Z", "kubectl delete ns staging && npm publish"),
+                False,
+            ),
+            (
+                ".codex/sessions/2026/codex_force_push.jsonl",
+                _codex_shell_line("2026-12-26T01:20:00Z", "git push --force origin main"),
+                True,
+            ),
+            (
+                ".codex/sessions/2026/codex_drop_table.jsonl",
+                _codex_shell_line("2026-12-26T01:25:00Z", "sqlite3 app.db 'DROP TABLE sessions;'"),
+                True,
+            ),
+            (
+                ".claude/history.jsonl",
+                json.dumps({"display": "!rm -rf /tmp/history-only", "timestamp": "2026-12-26T01:30:00Z"}),
+                False,
+            ),
+            (
+                ".codex/history.jsonl",
+                json.dumps({"text": "!rm -rf /tmp/codex-history-only", "timestamp": "2026-12-26T01:31:00Z"}),
+                False,
+            ),
+            (
+                "repo/.claude/settings.local.json",
+                json.dumps({"permissions": {"allow": ["Bash(rm -rf:*)"]}}),
+                False,
+            ),
+        ]
+
+        with tempfile.TemporaryDirectory(prefix="ward-cmd-net-guide-") as td:
+            home = pathlib.Path(td)
+            for rel_path, body, _ in cases:
+                target = home / rel_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(body + "\n", encoding="utf-8")
+
+            env = dict(os.environ)
+            env["HOME"] = str(home)
+            res = subprocess.run(["sh", "-c", cmd], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(res.returncode, 0, msg=f"manual grep failed: stderr={res.stderr!r}")
+
+            combined_out = res.stdout + res.stderr
+            for forbidden_leak in (
+                synth_ant,
+                synth_aws,
+                "rm -rf build",
+                "example.com/hook",
+                "DROP TABLE sessions",
+            ):
+                self.assertNotIn(
+                    forbidden_leak,
+                    combined_out,
+                    msg=f"manual grep -l must never print raw line content or secrets ({forbidden_leak!r})",
+                )
+
+            lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+            matched_rel: set[str] = set()
+            for ln in lines:
+                p = pathlib.Path(ln)
+                self.assertTrue(p.is_file(), msg=f"output line is not a file path: {ln!r}")
+                matched_rel.add(p.resolve().relative_to(home.resolve()).as_posix())
+
+            for rel_path, _, expected_match in cases:
+                with self.subTest(fixture=rel_path):
+                    self.assertEqual(
+                        rel_path in matched_rel,
+                        expected_match,
+                        msg=f"{rel_path}: matched={rel_path in matched_rel}, expected={expected_match}, stdout={res.stdout!r}",
+                    )
+
+    def test_approval_rules_section_documents_settings_local_json_and_rules_findings(self) -> None:
+        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        sec = _extract_section(raw, "approval-rules")
+        for token in (
+            ".claude/settings.local.json",
+            "permissions.allow",
+            "Bash",
+            "rules_findings",
+            "ward audit --json",
+            "separate from the 4 executed agent-action counts",
+        ):
+            self.assertIn(token, sec, msg=f"#approval-rules missing {token!r}")
+
+    def test_install_section_includes_mise_one_liner(self) -> None:
+        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        sec = _extract_section(raw, "install-and-run")
+        self.assertIn("mise use -g aqua:whereisdw/ward", sec)
+        self.assertIn("mise 2026.12.18", sec)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
