@@ -15,10 +15,23 @@ for d in "${HOME:-}/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
 done
 export PATH
 
+gate_pid=$$
 start_ts=$(date +%s)
 passed=""
 step_timeout="${WARD_GATE_STEP_TIMEOUT:-300}"
 fake_cmd=""
+current_tmp=""
+
+on_signal() {
+  if [ -n "$current_tmp" ]; then
+    rm -f "$current_tmp"
+  fi
+  exit "$1"
+}
+
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
 
 extract_last_test() {
   log_path="$1"
@@ -61,6 +74,7 @@ fail_step() {
   name="$1"
   rc="$2"
   tmp="$3"
+  current_tmp=""
   if [ -s "$tmp" ]; then
     cat "$tmp" >&2
     case "$(tail -c 1 "$tmp" | wc -l)" in
@@ -84,7 +98,9 @@ run_step() {
   name="$1"
   shift
   tmp=$(mktemp "${TMPDIR:-/tmp}/ward-lane-gate.XXXXXX")
+  current_tmp="$tmp"
   if "$@" >"$tmp" 2>&1; then
+    current_tmp=""
     rm -f "$tmp"
     if [ -z "$passed" ]; then
       passed="$name"
@@ -100,7 +116,7 @@ run_with_timeout() {
   timeout_sec="$1"
   log_path="$2"
   shift 2
-  PYTHONDONTWRITEBYTECODE=1 python3 - "$timeout_sec" "$log_path" "$@" <<'PY'
+  PYTHONDONTWRITEBYTECODE=1 python3 - "$timeout_sec" "$log_path" "$gate_pid" "$@" <<'PY'
 import ctypes
 import os
 import signal
@@ -118,7 +134,10 @@ if timeout_sec <= 0:
     sys.exit(2)
 
 log_path = sys.argv[2]
-cmd = sys.argv[3:]
+gate_pid = int(sys.argv[3])
+cmd = sys.argv[4:]
+my_pid = os.getpid()
+own_pgroup = gate_pid == os.getpgrp()
 
 _darwin_libproc = None
 if sys.platform == "darwin":
@@ -130,7 +149,21 @@ if sys.platform == "darwin":
             ctypes.c_int,
         ]
         _darwin_libproc.proc_listchildpids.restype = ctypes.c_int
-    except OSError:
+        _darwin_libproc.proc_listpgrppids.argtypes = [
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        _darwin_libproc.proc_listpgrppids.restype = ctypes.c_int
+        _darwin_libproc.proc_pidinfo.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint64,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        _darwin_libproc.proc_pidinfo.restype = ctypes.c_int
+    except (OSError, AttributeError):
         _darwin_libproc = None
 
 
@@ -147,6 +180,37 @@ def _children_via_darwin_libproc(ppid: int):
             return []
         if count < cap:
             return [buf[i] for i in range(count) if buf[i] > 0]
+        cap *= 2
+
+
+def _ppid_via_darwin_libproc(pid: int):
+    if _darwin_libproc is None:
+        return None
+    # PROC_PIDTBSDINFO = 3; struct proc_bsdinfo has pbi_pid at uint32[3], pbi_ppid at uint32[4]
+    buf = (ctypes.c_uint32 * 64)()
+    ret = _darwin_libproc.proc_pidinfo(pid, 3, 0, buf, ctypes.sizeof(buf))
+    if ret < 20 or int(buf[3]) != pid:
+        return None
+    return int(buf[4])
+
+
+def _pgroup_orphans_via_darwin_libproc(pgid: int):
+    if _darwin_libproc is None:
+        return None
+    cap = 64
+    while True:
+        buf = (ctypes.c_int * cap)()
+        count = _darwin_libproc.proc_listpgrppids(pgid, buf, ctypes.sizeof(buf))
+        if count < 0:
+            return None
+        if count == 0:
+            return []
+        if count < cap:
+            return [
+                buf[i]
+                for i in range(count)
+                if buf[i] > 0 and _ppid_via_darwin_libproc(buf[i]) == 1
+            ]
         cap *= 2
 
 
@@ -173,6 +237,31 @@ def _ppid_table_via_ps():
     return table
 
 
+def _pgroup_orphans_via_ps(pgid: int):
+    try:
+        out = subprocess.check_output(
+            ["ps", "-eo", "pid=,ppid=,pgid="],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    pids = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        try:
+            pid = int(parts[0])
+            ppid = int(parts[1])
+            p_pgid = int(parts[2])
+        except ValueError:
+            continue
+        if p_pgid == pgid and ppid == 1 and pid > 0:
+            pids.append(pid)
+    return pids
+
+
 def collect_tree(root_pid: int):
     """Return [root_pid, ...descendants] in BFS order."""
     ordered = [root_pid]
@@ -194,6 +283,34 @@ def collect_tree(root_pid: int):
     return ordered
 
 
+def collect_targets(root_pid: int, known_descendants):
+    """Return all descendant PIDs, including reparented (ppid=1) orphans in our process group,
+    without killing non-descendant pipeline siblings (e.g. `lane-gate | tee`)."""
+    protected = {gate_pid, my_pid}
+    ordered = []
+    seen = set()
+
+    def _add(pid: int):
+        if pid > 0 and pid not in protected and pid not in seen:
+            seen.add(pid)
+            ordered.append(pid)
+
+    for pid in collect_tree(root_pid):
+        _add(pid)
+    for pid in known_descendants:
+        for sub in collect_tree(pid):
+            _add(sub)
+    if own_pgroup:
+        orphan_pids = _pgroup_orphans_via_darwin_libproc(gate_pid)
+        if orphan_pids is None:
+            orphan_pids = _pgroup_orphans_via_ps(gate_pid)
+        for pid in orphan_pids:
+            if pid not in protected:
+                for sub in collect_tree(pid):
+                    _add(sub)
+    return ordered
+
+
 def is_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -204,8 +321,8 @@ def is_alive(pid: int) -> bool:
         return True
 
 
-def kill_tree(proc: subprocess.Popen):
-    tracked = list(collect_tree(proc.pid))
+def kill_tree(proc: subprocess.Popen, known_descendants, grace_sec: float = 0.5):
+    tracked = list(collect_targets(proc.pid, known_descendants))
     tracked_set = set(tracked)
 
     for pid in reversed(tracked):
@@ -214,9 +331,9 @@ def kill_tree(proc: subprocess.Popen):
         except ProcessLookupError:
             pass
 
-    deadline = time.monotonic() + 1.0
+    deadline = time.monotonic() + grace_sec
     while time.monotonic() < deadline:
-        for pid in collect_tree(proc.pid):
+        for pid in collect_targets(proc.pid, known_descendants):
             if pid not in tracked_set:
                 tracked.append(pid)
                 tracked_set.add(pid)
@@ -236,7 +353,7 @@ def kill_tree(proc: subprocess.Popen):
         ):
             break
 
-    for pid in collect_tree(proc.pid):
+    for pid in collect_targets(proc.pid, known_descendants):
         if pid not in tracked_set:
             tracked.append(pid)
             tracked_set.add(pid)
@@ -254,6 +371,22 @@ def kill_tree(proc: subprocess.Popen):
 
 
 with open(log_path, "wb") as log_file:
+    proc = None
+    known_descendants = set()
+    killing = False
+
+    def _forward_signal(signum, _frame):
+        global killing
+        if killing:
+            return
+        killing = True
+        if proc is not None:
+            kill_tree(proc, known_descendants, grace_sec=0.4)
+        sys.exit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, _forward_signal)
+
     # Keep child in the same process group so external SIGTERM/SIGINT/SIGHUP/SIGKILL
     # to the gate terminates test processes together.
     proc = subprocess.Popen(
@@ -262,18 +395,19 @@ with open(log_path, "wb") as log_file:
         stderr=subprocess.STDOUT,
     )
 
-    def _forward_signal(signum, _frame):
-        kill_tree(proc)
-        sys.exit(128 + signum)
-
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, _forward_signal)
-
-    try:
-        rc = proc.wait(timeout=timeout_sec)
-    except subprocess.TimeoutExpired:
-        kill_tree(proc)
-        sys.exit(124)
+    deadline = time.monotonic() + timeout_sec
+    rc = None
+    while True:
+        known_descendants.update(collect_tree(proc.pid))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            kill_tree(proc, known_descendants, grace_sec=0.5)
+            sys.exit(124)
+        try:
+            rc = proc.wait(timeout=min(0.05, remaining))
+            break
+        except subprocess.TimeoutExpired:
+            continue
     sys.exit(128 - rc if rc < 0 else rc)
 PY
 }
@@ -282,7 +416,9 @@ run_step_timed() {
   name="$1"
   shift
   tmp=$(mktemp "${TMPDIR:-/tmp}/ward-lane-gate.XXXXXX")
+  current_tmp="$tmp"
   if run_with_timeout "$step_timeout" "$tmp" "$@"; then
+    current_tmp=""
     rm -f "$tmp"
     if [ -z "$passed" ]; then
       passed="$name"

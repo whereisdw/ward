@@ -255,13 +255,14 @@
 
       <section id="daily-commands">
         <h2>Morning delta check &amp; reporting commands</h2>
-        <pre><code>ward audit --since-last       # show only new risks since your previous local checkpoint
-ward audit --days 7           # review the past week of agent activity
-ward audit --share            # 5-line anonymous summary (counts + install URL, no paths or secrets)
-ward audit --share --markdown # anonymous Markdown table summary for notes or team updates
-ward audit --json             # machine-readable JSON counts for local scripts</code></pre>
+        <pre><code>ward audit --since-last            # show only new risks since your previous local checkpoint
+ward audit --share --since-last    # 5-line anonymous delta summary with checked N/7 days
+ward audit --days 7                # review the past week of agent activity
+ward audit --share                 # 5-line anonymous summary (counts + install URL, no paths or secrets)
+ward audit --share --markdown      # anonymous Markdown table summary for notes or team updates
+ward audit --json                  # machine-readable JSON counts for local scripts</code></pre>
         <p>
-          Inside Claude Code, you can also run <code>/ward:daily</code> via the <a href="../claude-code-plugin/">Claude Code plugin</a> without leaving your session.
+          On your first <code>ward audit --since-last</code> run, <code>ward</code> saves a baseline checkpoint; on subsequent runs, the status line prints <code>checked N/7 days</code>. Combining <code>--share --since-last</code> (or <code>--share --markdown --since-last</code>) includes <code>checked N/7 days</code> in the anonymous summary with no file paths or secrets. Inside Claude Code, you can also run <code>/ward:daily</code> via the <a href="../claude-code-plugin/">Claude Code plugin</a> without leaving your session.
         </p>
         <p class="note">
           <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
@@ -271,7 +272,7 @@ ward audit --json             # machine-readable JSON counts for local scripts</
       <section id="what-daily-checks-cover">
         <h2>What your daily audit inspects across both agents</h2>
         <p>
-          <code>ward</code> reads local transcripts from <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code>) and counts four risk categories:
+          <code>ward</code> reads local transcripts from <a href="../claude-code-audit/">Claude Code</a> (<code>~/.claude/projects/**/*.jsonl</code>) and <a href="../codex-audit/">OpenAI Codex CLI</a> (<code>~/.codex/sessions/**/*.jsonl</code>), prompt history in <code>~/.claude/history.jsonl</code> and <code>~/.codex/history.jsonl</code>, plus persistent approval rules in <code>.claude/settings.local.json</code> and <code>~/.codex/rules/default.rules</code>. For executed agent actions, it counts four risk categories:
         </p>
         <ul>
           <li><strong>Secret-file reads &amp; writes:</strong> touches to <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials, or macOS Keychain dumps (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
@@ -280,16 +281,21 @@ ward audit --json             # machine-readable JSON counts for local scripts</
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count.</li>
         </ul>
         <p>
+          <strong>Approval-rule files (reported separately):</strong> <code>.claude/settings.local.json</code> is scanned in each working folder that had Claude Code sessions during the scan window, while <code>~/.codex/rules/default.rules</code> is only scanned when the file was modified within the scan window (for <code>--since-last</code>, since your last check; unchanged files are skipped). Findings from both files are reported separately from executed agent action counts (<code>rules_findings</code> in <code>--json</code>).
+        </p>
+        <p>
           <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
         </p>
       </section>
 
       <section id="install-options">
-        <h2>Install ward (Apple Silicon, Homebrew, Raycast, Intel Mac &amp; Linux)</h2>
+        <h2>Install ward (Apple Silicon, Homebrew, mise, Raycast, Intel Mac &amp; Linux)</h2>
         <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified):</p>
         <pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>
         <pre><code>brew install whereisdw/ward/ward</code></pre>
+        <p>Or install via <code>mise</code> on Apple Silicon macOS (<code>mise 2026.12.18+</code>):</p>
+        <pre><code>mise use -g aqua:whereisdw/ward</code></pre>
         <p><strong>Raycast extension on macOS</strong> (run your daily check from Raycast — <a href="https://github.com/whereisdw/raycast-ward">whereisdw/raycast-ward</a>):</p>
         <pre><code>gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code></pre>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
