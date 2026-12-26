@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Offline tests for scripts/lane-gate step timeouts, signal handling, and reporting."""
+import json
 import os
 import pathlib
+import shlex
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -142,35 +145,100 @@ class LaneGateTests(unittest.TestCase):
         self.assertNotIn("timeout", res.stdout)
 
     def test_parallel_per_file_unittest_and_cargo_concurrency_and_counts(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_path = pathlib.Path(tmpdir)
-            for idx in range(4):
-                (tmp_path / f"test_mod_{idx}.py").write_text(
-                    "import time, unittest\n"
-                    f"class Case{idx}(unittest.TestCase):\n"
-                    "    def test_a(self):\n"
-                    "        time.sleep(0.35)\n"
-                    "    def test_b(self):\n"
-                    "        self.assertEqual(1 + 1, 2)\n",
-                    encoding="utf-8",
-                )
-            t0 = time.monotonic()
-            res = self.run_gate(
-                cargo_cmd="sleep 0.35; echo 'test fake::ok ... ok'",
-                unittest_dir=tmpdir,
-                py_jobs="4",
-                step_timeout="5",
-            )
-            elapsed = time.monotonic() - t0
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertEqual(res.stderr, "")
-            # 4 files + cargo each sleeping 0.35s would take >=1.75s sequentially
-            self.assertLess(elapsed, 1.5, f"expected concurrent run, took {elapsed:.2f}s")
-            self.assertRegex(
-                res.stdout,
-                r"^PASS lane-gate \(fake cmd\): shell-syntax, python-syntax, cargo-test, "
-                r"python-unittest \(4 files, 8 tests\) \(\d+s\)\n$",
-            )
+        cases = [
+            # (label, num_files, py_jobs)
+            ("4-files-4-jobs", 4, 4),
+            ("4-files-2-jobs", 4, 2),
+            ("4-files-1-job", 4, 1),
+            ("2-files-4-jobs", 2, 4),
+            ("6-files-3-jobs", 6, 3),
+            ("1-file-4-jobs", 1, 4),
+        ]
+        helper_src = (
+            "import fcntl, json, time\n"
+            "def barrier_step(state_path, lock_path, kind, target, timeout=10.0):\n"
+            "    def _update(fn):\n"
+            "        with open(lock_path, 'a+', encoding='utf-8') as lf:\n"
+            "            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)\n"
+            "            try:\n"
+            "                try:\n"
+            "                    with open(state_path, 'r', encoding='utf-8') as sf:\n"
+            "                        st = json.load(sf)\n"
+            "                except FileNotFoundError:\n"
+            "                    st = {'active_py': 0, 'active_cargo': 0, 'max_py': 0, 'max_total': 0, 'arrived': 0}\n"
+            "                res = fn(st)\n"
+            "                with open(state_path, 'w', encoding='utf-8') as sf:\n"
+            "                    json.dump(st, sf)\n"
+            "                return res\n"
+            "            finally:\n"
+            "                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)\n"
+            "    def _enter(st):\n"
+            "        if kind == 'py':\n"
+            "            st['active_py'] += 1\n"
+            "        else:\n"
+            "            st['active_cargo'] += 1\n"
+            "        st['arrived'] += 1\n"
+            "        st['max_py'] = max(st['max_py'], st['active_py'])\n"
+            "        st['max_total'] = max(st['max_total'], st['active_py'] + st['active_cargo'])\n"
+            "    def _leave(st):\n"
+            "        if kind == 'py':\n"
+            "            st['active_py'] -= 1\n"
+            "        else:\n"
+            "            st['active_cargo'] -= 1\n"
+            "    _update(_enter)\n"
+            "    try:\n"
+            "        deadline = time.monotonic() + timeout\n"
+            "        while time.monotonic() < deadline:\n"
+            "            if _update(lambda st: st['arrived'] >= target):\n"
+            "                return\n"
+            "            time.sleep(0.01)\n"
+            "        raise AssertionError(f'concurrency barrier timed out (target={target})')\n"
+            "    finally:\n"
+            "        _update(_leave)\n"
+        )
+        for label, num_files, py_jobs in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    tmp_path = pathlib.Path(tmpdir)
+                    (tmp_path / "barrier_helper.py").write_text(helper_src, encoding="utf-8")
+                    state_path = str(tmp_path / "state.json")
+                    lock_path = str(tmp_path / "state.lock")
+                    expected_py = min(num_files, py_jobs)
+                    expected_total = expected_py + 1
+                    for idx in range(num_files):
+                        (tmp_path / f"test_mod_{idx}.py").write_text(
+                            "import unittest\n"
+                            "import barrier_helper\n"
+                            f"class Case{idx}(unittest.TestCase):\n"
+                            "    def test_a(self):\n"
+                            f"        barrier_helper.barrier_step({state_path!r}, {lock_path!r}, 'py', {expected_total})\n"
+                            "    def test_b(self):\n"
+                            "        self.assertEqual(1 + 1, 2)\n",
+                            encoding="utf-8",
+                        )
+                    cargo_py = (
+                        f"import sys; sys.path.insert(0, {tmpdir!r}); "
+                        "import barrier_helper; "
+                        f"barrier_helper.barrier_step({state_path!r}, {lock_path!r}, 'cargo', {expected_total}); "
+                        "print('test fake::ok ... ok')"
+                    )
+                    res = self.run_gate(
+                        cargo_cmd=f"{shlex.quote(sys.executable)} -c {shlex.quote(cargo_py)}",
+                        unittest_dir=tmpdir,
+                        py_jobs=str(py_jobs),
+                        step_timeout="15",
+                    )
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertEqual(res.stderr, "")
+                    state = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
+                    self.assertEqual(state["max_py"], expected_py, state)
+                    self.assertEqual(state["max_total"], expected_total, state)
+                    self.assertEqual(state["arrived"], num_files + 1, state)
+                    self.assertRegex(
+                        res.stdout,
+                        rf"^PASS lane-gate \(fake cmd\): shell-syntax, python-syntax, cargo-test, "
+                        rf"python-unittest \({num_files} files, {num_files * 2} tests\) \(\d+s\)\n$",
+                    )
 
     def test_parallel_single_file_failure_prints_last_test_and_kills_siblings_and_cargo(self):
         with tempfile.TemporaryDirectory() as tmpdir:
