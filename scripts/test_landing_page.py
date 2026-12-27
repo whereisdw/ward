@@ -60,7 +60,7 @@ def _load_walk_module():
 class LandingPageTests(unittest.TestCase):
     def test_landing_page_exists_and_has_no_external_blocking_assets(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
         self.assertTrue(html.lstrip().lower().startswith("<!doctype html>"))
         self.assertNotRegex(html, r'<script[^>]+src=["\']https?://', msg="external script not allowed")
         self.assertNotRegex(
@@ -71,7 +71,7 @@ class LandingPageTests(unittest.TestCase):
 
     def test_landing_page_contains_value_prop_install_and_sample_output(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
 
         # Must satisfy scripts/walk landing checks verbatim
         self.assertIn("See what your AI coding agents already did", html)
@@ -92,7 +92,7 @@ class LandingPageTests(unittest.TestCase):
 
     def test_hero_key_elements_fit_above_1280x900_fold(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
         required_ids = ("hero-title", "hero-value", "hero-install", "hero-benefits", "hero-sample")
         for elem_id in required_ids:
             self.assertIn(f'id="{elem_id}"', html, msg=f"missing required hero element id={elem_id}")
@@ -186,7 +186,7 @@ class LandingPageTests(unittest.TestCase):
 
     def test_landing_page_has_opengraph_twitter_meta_and_share_copy_controls(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
 
         # OpenGraph & Twitter Card metadata for external channel link previews
         self.assertIn(f'<link rel="canonical" href="{PAGES_URL}">', html)
@@ -272,7 +272,7 @@ class LandingPageTests(unittest.TestCase):
 
 
     def test_seo_assets_robots_sitemap_and_favicon(self) -> None:
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
         self.assertIn('<link rel="icon" type="image/svg+xml" href="favicon.svg">', html)
 
         self.assertTrue(ROBOTS_TXT.is_file(), msg=f"missing robots.txt: {ROBOTS_TXT}")
@@ -293,7 +293,7 @@ class LandingPageTests(unittest.TestCase):
         self.assertTrue(fav_root.attrib.get("viewBox"), msg="favicon.svg missing viewBox")
 
     def test_landing_page_has_valid_software_application_json_ld(self) -> None:
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
         blocks = re.findall(
             r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
             html,
@@ -334,7 +334,7 @@ class LandingPageTests(unittest.TestCase):
 
     def test_landing_page_includes_raycast_extension_link(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
         raycast_url = f"{SCHEME}github.com/whereisdw/raycast-ward"
         self.assertIn("Raycast extension", html)
         self.assertIn(f'href="{raycast_url}"', html)
@@ -383,7 +383,7 @@ class LandingPageTests(unittest.TestCase):
     def test_llms_txt_synced_with_landing_faq_and_workflow_commands(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
         self.assertTrue(LLMS_TXT.is_file(), msg=f"missing llms.txt: {LLMS_TXT}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
         llms = LLMS_TXT.read_text(encoding="utf-8")
 
         self.assertIn("## FAQ", llms, msg="llms.txt missing ## FAQ section")
@@ -658,7 +658,7 @@ class LandingPageTests(unittest.TestCase):
 
     def test_copy_text_does_not_show_copied_on_failure(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
         # Must check boolean return value of execCommand("copy") and show failure feedback instead of false "Copied".
         self.assertRegex(
             html,
@@ -694,7 +694,7 @@ class LandingPageTests(unittest.TestCase):
 
     def test_mobile_install_command_not_clipped_and_no_overflow(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
         media_start = re.search(r"@media\s*\(max-width:\s*860px\)\s*\{", html)
         self.assertIsNotNone(media_start, msg="missing @media (max-width: 860px) mobile CSS block")
         assert media_start is not None
@@ -867,7 +867,7 @@ class LandingPageTests(unittest.TestCase):
 
     def test_landing_page_links_to_all_seo_guides(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
 
         faq_match = re.search(r'<section\b[^>]*\bid="faq"[^>]*>.*?</section>', html, flags=re.DOTALL)
         guides_match = re.search(r'<section\b[^>]*\bid="guides"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
@@ -893,7 +893,7 @@ class LandingPageTests(unittest.TestCase):
 
     def test_hero_install_links_to_install_sh_and_explains_first_audit(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        html = LANDING_HTML.read_text(encoding="utf-8")
         hero_match = re.search(r'<section\b[^>]*\bid="hero-install"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
         self.assertIsNotNone(hero_match, msg="missing #hero-install section")
         assert hero_match is not None

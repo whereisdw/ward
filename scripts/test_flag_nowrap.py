@@ -354,6 +354,44 @@ class FlagNowrapTests(unittest.TestCase):
         )
         self.assertEqual(snapshot_page_invariants(before), snapshot_page_invariants(after))
 
+    def test_landing_page_chrome_probes_receive_unmodified_flag_dom(self) -> None:
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location(
+            "ward_test_landing_page", REPO_ROOT / "scripts" / "test_landing_page.py"
+        )
+        assert spec is not None and spec.loader is not None
+        test_landing_page = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(test_landing_page)
+
+        raw_landing = (DOCS_DIR / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<span class="flag">', raw_landing)
+
+        case = test_landing_page.LandingPageTests()
+        probe_callers = (
+            ("hero_1280x900", case.test_hero_key_elements_fit_above_1280x900_fold),
+            ("copy_failure", case.test_copy_text_does_not_show_copied_on_failure),
+            ("mobile_390x844", case.test_mobile_install_command_not_clipped_and_no_overflow),
+        )
+        for label, method in probe_callers:
+            with self.subTest(probe_caller=label):
+                captured: list[str] = []
+
+                def fake_probe(html_arg: str, *_args, **_kwargs):
+                    captured.append(html_arg)
+                    return None
+
+                with mock.patch.object(case, "_run_chrome_probe", side_effect=fake_probe):
+                    with self.assertRaises(unittest.SkipTest):
+                        method()
+                self.assertEqual(len(captured), 1, msg=f"{label}: expected 1 _run_chrome_probe call")
+                self.assertEqual(
+                    captured[0],
+                    raw_landing,
+                    msg=f"{label}: _run_chrome_probe must receive unmodified docs/index.html with <span class=\"flag\">",
+                )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
