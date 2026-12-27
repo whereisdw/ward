@@ -279,9 +279,9 @@ def collect_tree(root_pid: int):
 
 
 def collect_all_targets(root_pids, known_descendants):
-    """Return all descendant PIDs of active workers, including reparented (ppid=1)
-    orphans in our process group, without killing non-descendant pipeline siblings
-    (e.g. `lane-gate | tee`)."""
+    """Return all descendant PIDs of this gate runner and active workers, including
+    reparented (ppid=1) orphans in our process group, without killing non-descendant
+    pipeline siblings (e.g. `lane-gate | tee`)."""
     protected = {gate_pid, my_pid}
     ordered = []
     seen = set()
@@ -291,6 +291,8 @@ def collect_all_targets(root_pids, known_descendants):
             seen.add(pid)
             ordered.append(pid)
 
+    for pid in collect_tree(my_pid):
+        _add(pid)
     for root_pid in root_pids:
         for pid in collect_tree(root_pid):
             _add(pid)
@@ -318,8 +320,9 @@ def is_alive(pid: int) -> bool:
         return True
 
 
-def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5):
+def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5, orphan_rescan_sec: float = 0.08):
     root_pids = [p.pid for p in procs]
+    root_pid_set = set(root_pids)
     tracked = list(collect_all_targets(root_pids, known_descendants))
     tracked_set = set(tracked)
 
@@ -330,11 +333,14 @@ def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5):
             pass
 
     deadline = time.monotonic() + grace_sec
+    rescan_until = None
     while time.monotonic() < deadline:
+        found_new = False
         for pid in collect_all_targets(root_pids, known_descendants):
             if pid not in tracked_set:
                 tracked.append(pid)
                 tracked_set.add(pid)
+                found_new = True
                 try:
                     os.kill(pid, signal.SIGTERM)
                 except ProcessLookupError:
@@ -348,9 +354,19 @@ def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5):
                 except subprocess.TimeoutExpired:
                     pass
         if all_done:
-            if not any(pid not in root_pids and is_alive(pid) for pid in tracked):
+            has_live_descendant = any(pid not in root_pid_set and is_alive(pid) for pid in tracked)
+            if has_live_descendant or found_new:
+                rescan_until = None
+                time.sleep(0.05)
+            elif own_pgroup:
+                now = time.monotonic()
+                if rescan_until is None:
+                    rescan_until = min(deadline, now + orphan_rescan_sec)
+                if now >= rescan_until:
+                    break
+                time.sleep(min(0.02, max(0.005, rescan_until - now)))
+            else:
                 break
-            time.sleep(0.05)
 
     for pid in collect_all_targets(root_pids, known_descendants):
         if pid not in tracked_set:
@@ -469,8 +485,7 @@ def _forward_signal(signum, _frame):
     if killing:
         return
     killing = True
-    if active_workers:
-        kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.4)
+    kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.4)
     cleanup_tmp()
     sys.exit(128 + signum)
 
@@ -497,8 +512,7 @@ def spawn_worker(kind: str, label: str, cmd, env=None) -> Worker:
 
 
 def fail_and_exit(step_name: str, rc: int, log_path, passed_list, detail: str = "", is_timeout: bool = False, extra_msg: str = ""):
-    if active_workers:
-        kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.5)
+    kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.5)
     for w in active_workers:
         w.close_log()
     if extra_msg:

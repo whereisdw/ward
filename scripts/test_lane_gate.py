@@ -662,6 +662,83 @@ class LaneGateTests(unittest.TestCase):
                         if sibling.stderr:
                             sibling.stderr.close()
 
+    def test_signal_cleanup_unregistered_child_and_mid_reparent_sighup_orphan(self):
+        """Regression for Popen-before-register race and mid-reparenting SIGHUP orphans."""
+        source = LANE_GATE.read_text(encoding="utf-8")
+        # 1) _forward_signal must invoke kill_all_trees even when active_workers is empty,
+        #    and collect_all_targets must include collect_tree(my_pid).
+        fn_start = source.index("def _forward_signal(")
+        fn_end = source.index("\n\nfor _sig in", fn_start)
+        forward_src = source[fn_start:fn_end]
+        self.assertNotIn("if active_workers:", forward_src)
+        self.assertIn("kill_all_trees(", forward_src)
+
+        cat_start = source.index("def collect_all_targets(")
+        cat_end = source.index("\n\ndef is_alive(", cat_start)
+        self.assertIn("collect_tree(my_pid)", source[cat_start:cat_end])
+
+        # 2) Live SIGHUP regression: intermediate parent ignores HUP, spawns trapped
+        #    grandchild, and exits ~30ms later so reparenting to PID 1 completes AFTER
+        #    the outer worker dies (exercising the post-all_done rescan & final SIGKILL).
+        cases = [
+            ("cargo-SIGHUP-delayed-reparent", "cargo", signal.SIGHUP),
+            ("unittest-SIGHUP-delayed-reparent", "unittest", signal.SIGHUP),
+            ("cargo-SIGTERM-delayed-reparent", "cargo", signal.SIGTERM),
+        ]
+        for label, step, sig in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    pid_file = pathlib.Path(tmpdir) / "orphan.pids"
+                    trap_sig = "HUP" if sig == signal.SIGHUP else "TERM"
+                    orphan_cmd = (
+                        f"sh -c \"trap '' {trap_sig}; sleep 60 & echo \\$! >> '{pid_file}'; sleep 0.03\" & "
+                        "sleep 60"
+                    )
+                    env = dict(os.environ)
+                    env["WARD_GATE_STEP_TIMEOUT"] = "30"
+                    if step == "cargo":
+                        env["WARD_GATE_CARGO_CMD"] = orphan_cmd
+                        env["WARD_GATE_UNITTEST_CMD"] = "echo 'test_ok ... ok'"
+                    else:
+                        env["WARD_GATE_CARGO_CMD"] = "echo 'test fake::ok ... ok'"
+                        env["WARD_GATE_UNITTEST_CMD"] = orphan_cmd
+
+                    proc = subprocess.Popen(
+                        [str(LANE_GATE)],
+                        cwd=REPO_ROOT,
+                        env=env,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        start_new_session=True,
+                    )
+                    pids = []
+                    try:
+                        pids = wait_for_pids(pid_file, 1, timeout=5.0)
+                        self.assertEqual(len(pids), 1, f"{label}: orphan did not start")
+                        os.killpg(proc.pid, sig)
+                        proc.wait(timeout=5)
+                        self.assertTrue(
+                            wait_until_dead(pids[0], timeout=2.0),
+                            f"{label}: delayed-reparent orphan pid {pids[0]} survived {sig.name}",
+                        )
+                    finally:
+                        for pid in pids:
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                        if proc.poll() is None:
+                            try:
+                                os.killpg(proc.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            proc.wait(timeout=5)
+                        if proc.stdout:
+                            proc.stdout.close()
+                        if proc.stderr:
+                            proc.stderr.close()
+
 
 if __name__ == "__main__":
     unittest.main()
