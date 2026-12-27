@@ -71,7 +71,7 @@ class WalkScreenshotTimeoutTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=45,
         )
         return res, shot_dir
 
@@ -147,10 +147,10 @@ for a in "$@"; do
     --screenshot=*) shot="${{a#--screenshot=}}" ;;
   esac
 done
-cp "{png_src}" "$shot"
-sleep 5
+cp "{png_src}" "$shot.tmp" && mv "$shot.tmp" "$shot"
+exec sleep 10
 """
-            res, shot_dir = self._run_landing(tmp, sh_body, timeout_env="1.0")
+            res, shot_dir = self._run_landing(tmp, sh_body, timeout_env="2.0")
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
             m = re.search(r"(?<![a-z_])shot=([^\s,)]+)", res.stdout)
@@ -189,7 +189,7 @@ for a in "$@"; do
 done
 printf 'vtb=%s\\n' "$has_vtb" >> "{calls_log}"
 if [ "$has_vtb" = "True" ]; then
-{write_partial}  sleep 5
+{write_partial}  exec sleep 10
 fi
 cp "{png_src}" "$shot"
 """
@@ -218,7 +218,7 @@ for a in "$@"; do
   esac
 done
 printf 'vtb=%s\\n' "$has_vtb" >> "{calls_log}"
-sleep 5
+exec sleep 10
 """
             res, _ = self._run_landing(tmp, sh_body, timeout_env="1.0")
             self.assertNotEqual(res.returncode, 0)
