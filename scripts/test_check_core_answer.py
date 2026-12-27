@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import re
@@ -9,10 +10,17 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from typing import Iterable, List, Optional, Set, Tuple
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "check-core-answer"
 THIS_TEST = pathlib.Path(__file__).resolve()
+DIAGNOSTIC_REPORTS_DIR = pathlib.Path.home() / "Library" / "Logs" / "DiagnosticReports"
+_CRASH_SUFFIXES = (".ips", ".crash")
+_IPS_PID_RE = re.compile(r'"pid"\s*:\s*(\d+)')
+_CRASH_PID_RE = re.compile(r"^Process:\s+.+\[(\d+)\]", re.MULTILINE)
 
 
 def load_check_core_answer():
@@ -30,21 +38,85 @@ def _make_fake_ward(directory: pathlib.Path, body: str, name: str = "fake-ward")
     return script
 
 
-def _can_apply_network_sandbox(mod) -> bool:
-    """Return True when the OS network sandbox can be applied in this process."""
+def _snapshot_crash_reports(reports_dir: pathlib.Path = DIAGNOSTIC_REPORTS_DIR) -> Set[pathlib.Path]:
+    if not reports_dir.is_dir():
+        return set()
+    return {
+        p
+        for p in reports_dir.iterdir()
+        if p.is_file() and p.suffix in _CRASH_SUFFIXES
+    }
+
+
+def _extract_crash_report_pid(path: pathlib.Path) -> Optional[int]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if path.suffix == ".ips":
+        nl = text.find("\n")
+        if nl != -1:
+            body = text[nl + 1 :].strip()
+            try:
+                parsed = json.loads(body)
+                if isinstance(parsed, dict) and isinstance(parsed.get("pid"), int):
+                    return parsed["pid"]
+            except json.JSONDecodeError:
+                pass
+        match = _IPS_PID_RE.search(text)
+        return int(match.group(1)) if match else None
+    match = _CRASH_PID_RE.search(text) or _IPS_PID_RE.search(text)
+    return int(match.group(1)) if match else None
+
+
+def _find_new_crashes_for_pids(
+    before: Set[pathlib.Path],
+    spawned_pids: Iterable[int],
+    reports_dir: pathlib.Path = DIAGNOSTIC_REPORTS_DIR,
+) -> List[Tuple[pathlib.Path, int]]:
+    pid_set = set(spawned_pids)
+    if not pid_set or not reports_dir.is_dir():
+        return []
+    after = _snapshot_crash_reports(reports_dir)
+    matches: List[Tuple[pathlib.Path, int]] = []
+    for report in sorted(after - before):
+        pid = _extract_crash_report_pid(report)
+        if pid is not None and pid in pid_set:
+            matches.append((report, pid))
+    return matches
+
+
+def _start_network_sandbox_monitor(mod):
+    """Return (sandbox_ok, monitor) when OS network sandbox and log monitor work."""
     try:
         cmd = mod.wrap_no_network_cmd(["/usr/bin/true"])
     except RuntimeError:
-        return False
+        return False, None
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    return proc.returncode == 0
+    if proc.returncode != 0:
+        return False, None
+    if sys.platform == "darwin":
+        monitor = mod.SandboxNetworkMonitor()
+        try:
+            monitor.start()
+        except RuntimeError:
+            monitor.close()
+            return False, None
+        return True, monitor
+    return True, None
 
 
 class CheckCoreAnswerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.mod = load_check_core_answer()
-        cls.sandbox_ok = _can_apply_network_sandbox(cls.mod)
+        cls.sandbox_ok, cls.monitor = _start_network_sandbox_monitor(cls.mod)
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.monitor is not None:
+            cls.monitor.close()
+            cls.monitor = None
 
     def test_script_is_executable_python3(self):
         self.assertTrue(SCRIPT.is_file(), f"missing {SCRIPT}")
@@ -124,16 +196,120 @@ class CheckCoreAnswerTest(unittest.TestCase):
         self.assertTrue(secrets["github"].startswith("".join(("gh", "p_"))))
         self.assertTrue(secrets["stripe"].startswith("".join(("sk", "_live_"))))
 
+    def _assert_no_crashes_for_pids(
+        self,
+        before: Set[pathlib.Path],
+        spawned_pids: Iterable[int],
+        reports_dir: pathlib.Path = DIAGNOSTIC_REPORTS_DIR,
+    ) -> None:
+        crashes = _find_new_crashes_for_pids(before, spawned_pids, reports_dir=reports_dir)
+        if crashes:
+            details = ", ".join(f"{p.name} (pid={pid})" for p, pid in crashes)
+            self.fail(f"test-spawned process generated macOS crash report(s): {details}")
+
     def test_wrap_no_network_cmd_uses_os_sandbox(self):
+        self.assertNotIn("SIGKILL", self.mod.NO_NETWORK_SANDBOX_PROFILE)
         wrapped = self.mod.wrap_no_network_cmd(["/bin/echo", "ok"])
         if sys.platform == "darwin":
             self.assertIn("sandbox-exec", wrapped[0])
             self.assertEqual(wrapped[1], "-p")
             self.assertIn("(deny network*", wrapped[2])
-            self.assertIn("SIGKILL", wrapped[2])
+            self.assertNotIn("SIGKILL", wrapped[2])
             self.assertEqual(wrapped[3:], ["/bin/echo", "ok"])
+
+            wrapped_tok = self.mod.wrap_no_network_cmd(
+                ["/bin/echo", "ok"], message_token="TOK_TEST_1"
+            )
+            self.assertIn('(with message "TOK_TEST_1")', wrapped_tok[2])
+            self.assertNotIn("SIGKILL", wrapped_tok[2])
         else:
             self.assertIn("unshare", wrapped[0])
+
+    def test_monitor_flush_wakes_immediately_and_absorbs_logd_delay(self):
+        if sys.platform != "darwin":
+            self.skipTest("SandboxNetworkMonitor.flush is darwin-only")
+
+        # 1) Immediate wakeup when a watched token arrives asynchronously.
+        mon_fast = self.mod.SandboxNetworkMonitor()
+        barriers_fast: List[str] = []
+        mon_fast._sync_barrier = lambda tag, timeout=2.0: barriers_fast.append(tag)
+        tok_fast = mon_fast.next_token("fast")
+
+        def deliver_fast():
+            time.sleep(0.05)
+            with mon_fast._cond:
+                mon_fast._events.append(f"Sandbox: Python deny(1) network-outbound\n{tok_fast}")
+                mon_fast._cond.notify_all()
+
+        t_fast = threading.Thread(target=deliver_fast, daemon=True)
+        t_fast.start()
+        t0 = time.monotonic()
+        mon_fast.flush(watch_tokens=(tok_fast,))
+        elapsed_fast = time.monotonic() - t0
+        t_fast.join(timeout=1.0)
+        self.assertLess(elapsed_fast, 0.5)
+        self.assertEqual(len(mon_fast.violations_for(tok_fast)), 1)
+        self.assertEqual(barriers_fast, ["flush"])
+
+        # 2) Absorbs delayed logd delivery (>0.20s old window) under default flush settings.
+        mon_slow = self.mod.SandboxNetworkMonitor()
+        barriers_slow: List[str] = []
+        mon_slow._sync_barrier = lambda tag, timeout=2.0: barriers_slow.append(tag)
+        tok_slow = mon_slow.next_token("slow")
+
+        def deliver_slow():
+            time.sleep(0.35)
+            with mon_slow._cond:
+                mon_slow._events.append(f"Sandbox: Python deny(1) network-outbound\n{tok_slow}")
+                mon_slow._cond.notify_all()
+
+        t_slow = threading.Thread(target=deliver_slow, daemon=True)
+        t_slow.start()
+        mon_slow.flush(watch_tokens=(tok_slow,))
+        t_slow.join(timeout=1.0)
+        self.assertEqual(len(mon_slow.violations_for(tok_slow)), 1)
+        self.assertEqual(barriers_slow, ["flush"])
+
+    def test_crash_report_detector_catches_spawned_pid_and_ignores_unrelated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reports_dir = pathlib.Path(tmp)
+            # Pre-existing crash report for the same PID should be ignored.
+            old_ips = reports_dir / "Python-old.ips"
+            old_ips.write_text(
+                '{"app_name":"Python"}\n{"pid": 12345, "procName": "Python"}\n',
+                encoding="utf-8",
+            )
+            before = _snapshot_crash_reports(reports_dir)
+
+            # Unrelated process crash added during test must NOT fail the test.
+            unrelated_ips = reports_dir / "nsattributedstringagent-new.ips"
+            unrelated_ips.write_text(
+                '{"app_name":"nsattributedstringagent"}\n{"pid": 999999, "procName": "nsattributedstringagent"}\n',
+                encoding="utf-8",
+            )
+            self._assert_no_crashes_for_pids(before, [12345, 23456], reports_dir=reports_dir)
+
+            # New .ips crash for a spawned PID MUST fail the test.
+            spawned_ips = reports_dir / "Python-new.ips"
+            spawned_ips.write_text(
+                '{"app_name":"Python"}\n{"pid": 12345, "procName": "Python"}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(AssertionError) as ctx_ips:
+                self._assert_no_crashes_for_pids(before, [12345], reports_dir=reports_dir)
+            self.assertIn("Python-new.ips", str(ctx_ips.exception))
+            self.assertIn("12345", str(ctx_ips.exception))
+
+            # New legacy .crash report for a spawned PID MUST also fail the test.
+            spawned_crash = reports_dir / "Python-new.crash"
+            spawned_crash.write_text(
+                "Process:               Python [23456]\nPath: /usr/bin/python3\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(AssertionError) as ctx_crash:
+                self._assert_no_crashes_for_pids(before, [23456], reports_dir=reports_dir)
+            self.assertIn("Python-new.crash", str(ctx_crash.exception))
+            self.assertIn("23456", str(ctx_crash.exception))
 
     def test_resolve_ward_bin_rebuilds_and_never_reuses_stale_release(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -232,6 +408,7 @@ else:
                 cases=cases,
                 stream=buf,
                 enforce_network_sandbox=self.sandbox_ok,
+                network_monitor=self.monitor,
             )
             output = buf.getvalue()
             self.assertEqual(rc, 1)
@@ -268,6 +445,7 @@ else:
                 cases=[case2],
                 stream=buf,
                 enforce_network_sandbox=self.sandbox_ok,
+                network_monitor=self.monitor,
             )
             output = buf.getvalue()
             self.assertEqual(rc, 1)
@@ -306,6 +484,7 @@ else:
                 cases=[case1],
                 stream=buf,
                 enforce_network_sandbox=self.sandbox_ok,
+                network_monitor=self.monitor,
             )
             output = buf.getvalue()
             self.assertEqual(rc, 1)
@@ -319,7 +498,7 @@ else:
 
         # Table of 5 distinct network operations. Each fake ward swallows socket
         # exceptions and prints valid JSON/text; only the OS network sandbox
-        # (SIGKILL on network*) forces FAIL.
+        # denial + unified-log monitor (without SIGKILL) forces FAIL.
         attempts = [
             (
                 "tcp_external_connect",
@@ -343,6 +522,8 @@ else:
             ),
         ]
         case1 = self.mod.build_cases()[0]
+        before_reports = _snapshot_crash_reports()
+        spawned_pids: List[int] = []
         for label, snippet in attempts:
             with self.subTest(attempt=label):
                 with tempfile.TemporaryDirectory() as tmp:
@@ -374,20 +555,39 @@ else:
                         cases=[case1],
                         stream=buf,
                         enforce_network_sandbox=True,
+                        network_monitor=self.monitor,
+                        spawned_pids=spawned_pids,
                     )
                     output = buf.getvalue()
                     self.assertEqual(rc, 1, f"{label} unexpectedly passed:\n{output}")
                     self.assertIn("FAIL [case 1/1] claude-secret-files", output)
-                    self.assertIn("killed by signal", output)
+                    self.assertIn("blocked network attempt", output)
+                    self.assertNotIn("killed by signal", output)
+        self.assertGreaterEqual(len(spawned_pids), len(attempts) * 2)
+        if sys.platform == "darwin":
+            time.sleep(0.2)
+            self._assert_no_crashes_for_pids(before_reports, spawned_pids)
 
     def test_end_to_end_real_ward_binary(self):
         if not self.sandbox_ok:
             self.skipTest("nested sandbox-exec unavailable inside outer sandbox")
         ward_bin = self.mod.resolve_ward_bin()
+        before_reports = _snapshot_crash_reports()
+        spawned_pids: List[int] = []
         buf = io.StringIO()
-        rc = self.mod.run_all(ward_bin, stream=buf, enforce_network_sandbox=True)
+        rc = self.mod.run_all(
+            ward_bin,
+            stream=buf,
+            enforce_network_sandbox=True,
+            network_monitor=self.monitor,
+            spawned_pids=spawned_pids,
+        )
         self.assertEqual(rc, 0, buf.getvalue())
         self.assertIn("12/12", buf.getvalue())
+        self.assertEqual(len(spawned_pids), 24)
+        if sys.platform == "darwin":
+            time.sleep(0.2)
+            self._assert_no_crashes_for_pids(before_reports, spawned_pids)
 
 
 if __name__ == "__main__":

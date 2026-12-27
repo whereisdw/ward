@@ -15,20 +15,25 @@ import datetime as dt
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import uuid
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-# Seatbelt profile that immediately kills any process attempting network I/O
-# (outbound TCP/UDP, inbound listen/accept, bind, or DNS), even if the binary
-# catches and ignores socket errors.
-NO_NETWORK_SANDBOX_PROFILE = (
-    "(version 1) (allow default) (deny network* (with send-signal SIGKILL))"
-)
+# Seatbelt profile that denies all network I/O (outbound TCP/UDP, inbound
+# listen/accept, bind, or DNS) without sending SIGKILL (which would trigger
+# macOS crash reports and "quit unexpectedly" dialogs). Network attempts are
+# detected via macOS unified logging of Seatbelt denial messages even when the
+# target binary catches and ignores socket errors.
+NO_NETWORK_SANDBOX_PROFILE = "(version 1) (allow default) (deny network*)"
+_SAFE_TOKEN_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
 def _join(*parts: str) -> str:
@@ -616,24 +621,275 @@ def resolve_ward_bin(
     )
 
 
-def wrap_no_network_cmd(cmd: Sequence[str]) -> List[str]:
-    """Wrap command in an OS sandbox that kills any network attempt."""
+def _resolve_sandbox_exec() -> str:
+    sandbox_exec = "/usr/bin/sandbox-exec"
+    if _is_executable(pathlib.Path(sandbox_exec)):
+        return sandbox_exec
+    found = shutil.which("sandbox-exec")
+    if not found:
+        raise RuntimeError(
+            "sandbox-exec not found; cannot enforce zero-network invariant"
+        )
+    return found
+
+
+def build_no_network_sandbox_profile(message_token: Optional[str] = None) -> str:
+    """Return a macOS Seatbelt profile that denies all network* operations."""
+    if not message_token:
+        return NO_NETWORK_SANDBOX_PROFILE
+    safe_token = _SAFE_TOKEN_RE.sub("_", message_token)
+    return f'(version 1) (allow default) (deny network* (with message "{safe_token}"))'
+
+
+def wrap_no_network_cmd(
+    cmd: Sequence[str], *, message_token: Optional[str] = None
+) -> List[str]:
+    """Wrap command in an OS sandbox that blocks any network attempt."""
     if sys.platform == "darwin":
-        sandbox_exec = "/usr/bin/sandbox-exec"
-        if not _is_executable(pathlib.Path(sandbox_exec)):
-            found = shutil.which("sandbox-exec")
-            if not found:
-                raise RuntimeError(
-                    "sandbox-exec not found; cannot enforce zero-network invariant"
-                )
-            sandbox_exec = found
-        return [sandbox_exec, "-p", NO_NETWORK_SANDBOX_PROFILE, *cmd]
+        sandbox_exec = _resolve_sandbox_exec()
+        profile = build_no_network_sandbox_profile(message_token)
+        return [sandbox_exec, "-p", profile, *cmd]
     unshare = shutil.which("unshare")
     if unshare:
         return [unshare, "-r", "-n", *cmd]
     raise RuntimeError(
         f"no network-isolation sandbox available on platform {sys.platform!r}"
     )
+
+
+class SandboxNetworkMonitor:
+    """Monitor macOS Seatbelt network denial logs without SIGKILL crashes."""
+
+    def __init__(self) -> None:
+        self.session_token = f"WARD_NET_{os.getpid()}_{uuid.uuid4().hex[:12]}"
+        self._seq = 0
+        self._events: List[str] = []
+        self._cond = threading.Condition()
+        self._proc: Optional[subprocess.Popen] = None
+        self._reader: Optional[threading.Thread] = None
+
+    def __enter__(self) -> "SandboxNetworkMonitor":
+        self.start()
+        return self
+
+    def __exit__(self, _exc_type, _exc, _tb) -> None:
+        self.close()
+
+    def start(self) -> None:
+        if sys.platform != "darwin":
+            return
+        log_bin = "/usr/bin/log"
+        if not _is_executable(pathlib.Path(log_bin)):
+            found = shutil.which("log")
+            if not found:
+                raise RuntimeError(
+                    "macOS 'log' command not found; cannot verify zero-network invariant"
+                )
+            log_bin = found
+
+        predicate = f'eventMessage CONTAINS "{self.session_token}"'
+        self._proc = subprocess.Popen(
+            [log_bin, "stream", "--style", "ndjson", "--predicate", predicate],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
+        time.sleep(0.1)
+
+        for attempt in range(30):
+            btok = self._fire_barrier(f"init_{attempt}")
+            if self._wait_for_token(btok, timeout=0.15):
+                return
+        self.close()
+        raise RuntimeError(
+            "macOS sandbox log stream did not become ready within timeout"
+        )
+
+    def _read_loop(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return
+        for raw_line in proc.stdout:
+            line = raw_line.strip()
+            if not line:
+                continue
+            msg = line
+            if line.startswith("{"):
+                try:
+                    parsed = json.loads(line)
+                    if isinstance(parsed, dict) and isinstance(
+                        parsed.get("eventMessage"), str
+                    ):
+                        msg = parsed["eventMessage"]
+                except json.JSONDecodeError:
+                    pass
+            with self._cond:
+                self._events.append(msg)
+                self._cond.notify_all()
+
+    def _fire_barrier(self, tag: str) -> str:
+        safe_tag = _SAFE_TOKEN_RE.sub("_", tag)
+        btok = f"{self.session_token}_BARRIER_{safe_tag}"
+        profile = (
+            "(version 1) (allow default) "
+            f'(deny file-read-metadata (literal "/dev/null") (with message "{btok}"))'
+        )
+        sandbox_exec = _resolve_sandbox_exec()
+        subprocess.run(
+            [sandbox_exec, "-p", profile, "/usr/bin/stat", "/dev/null"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        return btok
+
+    def _wait_for_token(self, token: str, timeout: float) -> bool:
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while True:
+                if any(token in ev for ev in self._events):
+                    return True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._cond.wait(timeout=min(0.05, remaining))
+
+    def next_token(self, label: str) -> str:
+        self._seq += 1
+        safe_label = _SAFE_TOKEN_RE.sub("_", label)
+        return f"{self.session_token}_{self._seq}_{safe_label}"
+
+    def _has_any_token(self, tokens: Sequence[str]) -> bool:
+        if not tokens:
+            return False
+        with self._cond:
+            return any(tok in ev for ev in self._events for tok in tokens)
+
+    def _wait_for_any_token(
+        self, tokens: Sequence[str], timeout: float
+    ) -> bool:
+        if not tokens:
+            return False
+        deadline = time.monotonic() + max(0.0, timeout)
+        with self._cond:
+            while True:
+                if any(tok in ev for ev in self._events for tok in tokens):
+                    return True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._cond.wait(timeout=min(0.05, remaining))
+
+    def _sync_barrier(self, tag_prefix: str, timeout: float) -> None:
+        self._seq += 1
+        btok = self._fire_barrier(f"{tag_prefix}_{self._seq}")
+        if self._wait_for_token(btok, timeout=timeout):
+            return
+        # Retry once in case logd experienced a transient flush delay.
+        self._seq += 1
+        retry_tok = self._fire_barrier(f"{tag_prefix}_retry_{self._seq}")
+        if not self._wait_for_token(retry_tok, timeout=1.0):
+            raise RuntimeError(
+                "macOS sandbox log stream did not receive barrier event"
+            )
+
+    def flush(
+        self,
+        timeout: float = 2.0,
+        *,
+        drain_delay: float = 1.0,
+        settle_delay: float = 0.2,
+        watch_tokens: Sequence[str] = (),
+    ) -> None:
+        """Ensure all Sandbox log events emitted before this call are received.
+
+        macOS logd batches unified log delivery per-PID and can lag by several
+        hundred milliseconds under load, so a barrier event from /usr/bin/stat
+        fired immediately after a child exits can arrive ahead of that child's
+        Seatbelt denial. Wake immediately when any watched token arrives, or
+        wait up to drain_delay + settle_delay with barrier confirmations.
+        """
+        if sys.platform != "darwin":
+            return
+        if watch_tokens:
+            if self._wait_for_any_token(watch_tokens, timeout=drain_delay):
+                self._sync_barrier("flush", timeout=timeout)
+                return
+        elif drain_delay > 0:
+            time.sleep(drain_delay)
+        self._sync_barrier("flush", timeout=timeout)
+        if watch_tokens and self._has_any_token(watch_tokens):
+            return
+        if settle_delay > 0:
+            if watch_tokens:
+                if self._wait_for_any_token(watch_tokens, timeout=settle_delay):
+                    return
+            else:
+                time.sleep(settle_delay)
+            self._sync_barrier("flush_confirm", timeout=timeout)
+
+    def violations_for(self, token: str) -> List[str]:
+        """Return formatted Seatbelt denial lines matching the given token."""
+        with self._cond:
+            matches = [ev for ev in self._events if token in ev]
+        formatted: List[str] = []
+        for ev in matches:
+            lines = [
+                ln.strip()
+                for ln in ev.splitlines()
+                if ln.strip() and token not in ln
+            ]
+            formatted.append(" | ".join(lines) if lines else ev.strip())
+        return formatted
+
+    def close(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+        if self._reader is not None:
+            self._reader.join(timeout=1)
+            self._reader = None
+
+
+def _run_subprocess(
+    cmd: Sequence[str],
+    *,
+    cwd: str,
+    env: Dict[str, str],
+    timeout: float = 30,
+    spawned_pids: Optional[List[int]] = None,
+) -> subprocess.CompletedProcess:
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if spawned_pids is not None:
+        spawned_pids.append(proc.pid)
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 def _audit_env(home: pathlib.Path) -> Dict[str, str]:
@@ -665,121 +921,161 @@ def _format_rc_failure(label: str, proc: subprocess.CompletedProcess) -> str:
     return f"{label} rc: expected=0 actual={rc} stderr={stderr!r}"
 
 
+def _collect_network_diffs(
+    monitor: SandboxNetworkMonitor,
+    labeled_tokens: Sequence[Tuple[str, str]],
+) -> List[str]:
+    diffs: List[str] = []
+    for label, token in labeled_tokens:
+        for violation in monitor.violations_for(token):
+            diffs.append(f"{label} blocked network attempt: {violation}")
+    return diffs
+
+
 def run_case(
     ward_bin: pathlib.Path,
     case: CoreCase,
     secrets: Dict[str, str],
-    *, enforce_network_sandbox: bool = True,
+    *,
+    enforce_network_sandbox: bool = True,
+    network_monitor: Optional[SandboxNetworkMonitor] = None,
+    spawned_pids: Optional[List[int]] = None,
+    defer_network_tokens: Optional[List[Tuple[str, str]]] = None,
 ) -> List[str]:
     """Run one core-answer case and return a list of failure diff messages."""
     diffs: List[str] = []
-    with tempfile.TemporaryDirectory(prefix=f"ward-core-{case.index:02d}-") as tmp:
-        home = pathlib.Path(tmp)
-        case.setup(home, secrets)
-        before_snap = snapshot_tree(home)
-        env = _audit_env(home)
+    local_monitor: Optional[SandboxNetworkMonitor] = None
+    active_monitor = network_monitor
+    if enforce_network_sandbox and sys.platform == "darwin" and active_monitor is None:
+        local_monitor = SandboxNetworkMonitor()
+        local_monitor.start()
+        active_monitor = local_monitor
 
-        json_cmd: List[str] = [str(ward_bin), "audit", "--json"]
-        text_cmd: List[str] = [str(ward_bin), "audit"]
-        if enforce_network_sandbox:
-            json_cmd = wrap_no_network_cmd(json_cmd)
-            text_cmd = wrap_no_network_cmd(text_cmd)
+    try:
+        with tempfile.TemporaryDirectory(prefix=f"ward-core-{case.index:02d}-") as tmp:
+            home = pathlib.Path(tmp)
+            case.setup(home, secrets)
+            before_snap = snapshot_tree(home)
+            env = _audit_env(home)
 
-        json_proc = subprocess.run(
-            json_cmd,
-            cwd=str(home),
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        text_proc = subprocess.run(
-            text_cmd,
-            cwd=str(home),
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        after_snap = snapshot_tree(home)
+            json_cmd: List[str] = [str(ward_bin), "audit", "--json"]
+            text_cmd: List[str] = [str(ward_bin), "audit"]
+            json_token: Optional[str] = None
+            text_token: Optional[str] = None
+            if enforce_network_sandbox:
+                if active_monitor is not None:
+                    json_token = active_monitor.next_token(f"c{case.index}_json")
+                    text_token = active_monitor.next_token(f"c{case.index}_text")
+                json_cmd = wrap_no_network_cmd(json_cmd, message_token=json_token)
+                text_cmd = wrap_no_network_cmd(text_cmd, message_token=text_token)
 
-        if before_snap != after_snap:
-            added = sorted(set(after_snap) - set(before_snap))
-            removed = sorted(set(before_snap) - set(after_snap))
-            modified = sorted(
-                k
-                for k in (set(before_snap) & set(after_snap))
-                if before_snap[k] != after_snap[k]
+            json_proc = _run_subprocess(
+                json_cmd,
+                cwd=str(home),
+                env=env,
+                timeout=30,
+                spawned_pids=spawned_pids,
             )
-            diffs.append(
-                f"read-only violation: added={added} removed={removed} modified={modified}"
+            text_proc = _run_subprocess(
+                text_cmd,
+                cwd=str(home),
+                env=env,
+                timeout=30,
+                spawned_pids=spawned_pids,
             )
+            after_snap = snapshot_tree(home)
 
-        if json_proc.returncode != 0:
-            diffs.append(_format_rc_failure("ward audit --json", json_proc))
-        if text_proc.returncode != 0:
-            diffs.append(_format_rc_failure("ward audit", text_proc))
+            if active_monitor is not None and json_token and text_token:
+                labeled_tokens = (
+                    ("ward audit --json", json_token),
+                    ("ward audit", text_token),
+                )
+                if defer_network_tokens is not None:
+                    defer_network_tokens.extend(labeled_tokens)
+                else:
+                    active_monitor.flush(watch_tokens=(json_token, text_token))
+                    diffs.extend(
+                        _collect_network_diffs(active_monitor, labeled_tokens)
+                    )
 
-        payload = None
-        if json_proc.returncode == 0:
-            try:
-                payload = json.loads(json_proc.stdout)
-            except json.JSONDecodeError as exc:
-                diffs.append(
-                    f"invalid JSON output: {exc}; stdout={json_proc.stdout!r}"
+            if before_snap != after_snap:
+                added = sorted(set(after_snap) - set(before_snap))
+                removed = sorted(set(before_snap) - set(after_snap))
+                modified = sorted(
+                    k
+                    for k in (set(before_snap) & set(after_snap))
+                    if before_snap[k] != after_snap[k]
                 )
-
-        if isinstance(payload, dict):
-            actual_counts = payload.get("counts")
-            if actual_counts != case.expected_counts:
                 diffs.append(
-                    f"counts: expected={case.expected_counts} actual={actual_counts}"
-                )
-            if (
-                case.expected_sessions is not None
-                and payload.get("sessions") != case.expected_sessions
-            ):
-                diffs.append(
-                    f"sessions: expected={case.expected_sessions} actual={payload.get('sessions')}"
-                )
-            if (
-                case.expected_actions is not None
-                and payload.get("actions") != case.expected_actions
-            ):
-                diffs.append(
-                    f"actions: expected={case.expected_actions} actual={payload.get('actions')}"
-                )
-            if (
-                case.expected_hosts is not None
-                and payload.get("hosts") != case.expected_hosts
-            ):
-                diffs.append(
-                    f"hosts: expected={case.expected_hosts} actual={payload.get('hosts')}"
-                )
-            if payload.get("rules_findings") != case.expected_rules_findings:
-                diffs.append(
-                    f"rules_findings: expected={case.expected_rules_findings} actual={payload.get('rules_findings')}"
-                )
-        elif json_proc.returncode == 0:
-            diffs.append(f"JSON root: expected=object actual={type(payload).__name__}")
-
-        for needle in case.required_text_substrings:
-            if needle not in text_proc.stdout:
-                diffs.append(
-                    f"text output missing expected substring {needle!r}; actual={text_proc.stdout.strip()!r}"
+                    f"read-only violation: added={added} removed={removed} modified={modified}"
                 )
 
-        combined_output = "\n".join(
-            [json_proc.stdout, json_proc.stderr, text_proc.stdout, text_proc.stderr]
-        )
-        for secret_key in case.forbidden_secret_keys:
-            raw_val = secrets[secret_key]
-            if raw_val in combined_output:
-                diffs.append(
-                    f"raw secret exposed in output for key {secret_key!r} (must be [masked])"
-                )
+            if json_proc.returncode != 0:
+                diffs.append(_format_rc_failure("ward audit --json", json_proc))
+            if text_proc.returncode != 0:
+                diffs.append(_format_rc_failure("ward audit", text_proc))
+
+            payload = None
+            if json_proc.returncode == 0:
+                try:
+                    payload = json.loads(json_proc.stdout)
+                except json.JSONDecodeError as exc:
+                    diffs.append(
+                        f"invalid JSON output: {exc}; stdout={json_proc.stdout!r}"
+                    )
+
+            if isinstance(payload, dict):
+                actual_counts = payload.get("counts")
+                if actual_counts != case.expected_counts:
+                    diffs.append(
+                        f"counts: expected={case.expected_counts} actual={actual_counts}"
+                    )
+                if (
+                    case.expected_sessions is not None
+                    and payload.get("sessions") != case.expected_sessions
+                ):
+                    diffs.append(
+                        f"sessions: expected={case.expected_sessions} actual={payload.get('sessions')}"
+                    )
+                if (
+                    case.expected_actions is not None
+                    and payload.get("actions") != case.expected_actions
+                ):
+                    diffs.append(
+                        f"actions: expected={case.expected_actions} actual={payload.get('actions')}"
+                    )
+                if (
+                    case.expected_hosts is not None
+                    and payload.get("hosts") != case.expected_hosts
+                ):
+                    diffs.append(
+                        f"hosts: expected={case.expected_hosts} actual={payload.get('hosts')}"
+                    )
+                if payload.get("rules_findings") != case.expected_rules_findings:
+                    diffs.append(
+                        f"rules_findings: expected={case.expected_rules_findings} actual={payload.get('rules_findings')}"
+                    )
+            elif json_proc.returncode == 0:
+                diffs.append(f"JSON root: expected=object actual={type(payload).__name__}")
+
+            for needle in case.required_text_substrings:
+                if needle not in text_proc.stdout:
+                    diffs.append(
+                        f"text output missing expected substring {needle!r}; actual={text_proc.stdout.strip()!r}"
+                    )
+
+            combined_output = "\n".join(
+                [json_proc.stdout, json_proc.stderr, text_proc.stdout, text_proc.stderr]
+            )
+            for secret_key in case.forbidden_secret_keys:
+                raw_val = secrets[secret_key]
+                if raw_val in combined_output:
+                    diffs.append(
+                        f"raw secret exposed in output for key {secret_key!r} (must be [masked])"
+                    )
+    finally:
+        if local_monitor is not None:
+            local_monitor.close()
 
     return diffs
 
@@ -788,7 +1084,10 @@ def run_all(
     ward_bin: pathlib.Path,
     cases: Optional[Sequence[CoreCase]] = None,
     stream=None,
-    *, enforce_network_sandbox: bool = True,
+    *,
+    enforce_network_sandbox: bool = True,
+    network_monitor: Optional[SandboxNetworkMonitor] = None,
+    spawned_pids: Optional[List[int]] = None,
 ) -> int:
     """Execute all cases, report per-case diffs on failure, and return exit code."""
     out = sys.stdout if stream is None else stream
@@ -797,13 +1096,43 @@ def run_all(
     passed = 0
     failed = 0
 
-    for case in active_cases:
-        diffs = run_case(
-            ward_bin,
-            case,
-            secrets,
-            enforce_network_sandbox=enforce_network_sandbox,
-        )
+    owned_monitor: Optional[SandboxNetworkMonitor] = None
+    monitor = network_monitor
+    if enforce_network_sandbox and sys.platform == "darwin" and monitor is None:
+        owned_monitor = SandboxNetworkMonitor()
+        owned_monitor.start()
+        monitor = owned_monitor
+
+    case_results: List[Tuple[CoreCase, List[str], List[Tuple[str, str]]]] = []
+    try:
+        for case in active_cases:
+            case_tokens: List[Tuple[str, str]] = []
+            diffs = run_case(
+                ward_bin,
+                case,
+                secrets,
+                enforce_network_sandbox=enforce_network_sandbox,
+                network_monitor=monitor,
+                spawned_pids=spawned_pids,
+                defer_network_tokens=case_tokens if monitor is not None else None,
+            )
+            case_results.append((case, diffs, case_tokens))
+
+        if monitor is not None:
+            all_tokens = [
+                tok
+                for _, _, case_tokens in case_results
+                for _, tok in case_tokens
+            ]
+            if all_tokens:
+                monitor.flush(watch_tokens=all_tokens)
+                for _, diffs, case_tokens in case_results:
+                    diffs.extend(_collect_network_diffs(monitor, case_tokens))
+    finally:
+        if owned_monitor is not None:
+            owned_monitor.close()
+
+    for case, diffs, _ in case_results:
         if diffs:
             failed += 1
             print(
