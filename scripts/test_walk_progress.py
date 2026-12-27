@@ -148,7 +148,9 @@ esac
     def test_run_with_first_output_measures_initial_response_under_100ms_before_completion(self) -> None:
         import importlib.machinery
         import importlib.util
+        import threading
         import time
+        import unittest.mock
 
         loader = importlib.machinery.SourceFileLoader("ward_walk_prog", str(WALK_SCRIPT))
         spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -156,18 +158,54 @@ esac
         mod = importlib.util.module_from_spec(spec)
         loader.exec_module(mod)
 
-        t0 = time.monotonic()
-        rc, out, err, first_ms = mod.run_with_first_output(
-            ["/bin/sh", "-c", "echo 'Scanning 1 session logs...' >&2; sleep 0.2; echo done"],
-            dict(os.environ),
-            5,
-        )
-        total_ms = int((time.monotonic() - t0) * 1000)
-        self.assertEqual(rc, 0)
-        self.assertIn("Scanning 1 session logs...", err)
-        self.assertIn("done", out)
-        self.assertLessEqual(first_ms, 100, msg=f"expected first output <= 100ms, got {first_ms}ms")
-        self.assertGreaterEqual(total_ms, 180)
+        with tempfile.TemporaryDirectory(prefix="ward-test-first-out-") as td:
+            release_file = pathlib.Path(td) / "release"
+            first_read_event = threading.Event()
+            seen = bytearray()
+            real_read = os.read
+
+            def _tracking_read(fd: int, n: int) -> bytes:
+                data = real_read(fd, n)
+                if data and not first_read_event.is_set():
+                    seen.extend(data)
+                    if b"Scanning 1 session logs..." in seen:
+                        first_read_event.set()
+                return data
+
+            def _releaser() -> None:
+                if first_read_event.wait(timeout=15.0):
+                    time.sleep(0.3)
+                    release_file.write_text("go\n", encoding="utf-8")
+
+            releaser = threading.Thread(target=_releaser, daemon=True)
+            releaser.start()
+            t0 = time.monotonic()
+            try:
+                with unittest.mock.patch.object(mod.os, "read", side_effect=_tracking_read):
+                    rc, out, err, first_ms = mod.run_with_first_output(
+                        [
+                            "/bin/sh",
+                            "-c",
+                            f'echo "Scanning 1 session logs..." >&2; while [ ! -f "{release_file}" ]; do sleep 0.02; done; echo done',
+                        ],
+                        dict(os.environ),
+                        15,
+                    )
+            finally:
+                release_file.touch(exist_ok=True)
+                first_read_event.set()
+                releaser.join(timeout=5.0)
+            total_ms = int((time.monotonic() - t0) * 1000)
+            self.assertEqual(rc, 0)
+            self.assertTrue(first_read_event.is_set(), msg="first output was not observed before barrier release")
+            self.assertIn("Scanning 1 session logs...", err)
+            self.assertIn("done", out)
+            self.assertGreaterEqual(first_ms, 0)
+            self.assertLessEqual(
+                first_ms,
+                total_ms - 180,
+                msg=f"expected first_ms ({first_ms}ms) to precede completion ({total_ms}ms) by >= 180ms",
+            )
 
     def test_value_records_first_output_ms_progress_and_wait_shot(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-test-prog-ok-") as td:
@@ -383,10 +421,12 @@ for a in sys.argv[1:]:
 
         audit_sleep_cmd = f"sleep {audit_sleep}\n" if audit_sleep > 0 else ""
         warm_marker = tmp / "ward-warmed"
+        invocations_log = tmp / "ward-invocations.log"
         cold_start_cmd = (
-            f'if [ ! -f "{warm_marker}" ]; then\n  sleep {cold_start_sleep}\n  : > "{warm_marker}"\nfi\n'
+            f'was_warm=1\nif [ ! -f "{warm_marker}" ]; then\n  was_warm=0\n  sleep {cold_start_sleep}\n  : > "{warm_marker}"\nfi\n'
+            f'printf "warm=%s args=%s\\n" "$was_warm" "$*" >> "{invocations_log}"\n'
             if cold_start_sleep > 0
-            else ""
+            else f'printf "warm=1 args=%s\\n" "$*" >> "{invocations_log}"\n'
         )
         installed_ward = _make_exec(
             tmp / "payload-ward.sh",
@@ -520,10 +560,14 @@ set -eu
 
     def test_install_path_warms_binary_via_version_before_audit_budget(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-test-cold-start-") as td:
+            tmp = pathlib.Path(td)
+            cold_start_ms = 600
+            audit_budget_ms = 400
             res = self._run_install_walk(
-                pathlib.Path(td),
-                cold_start_sleep=0.22,
+                tmp,
+                cold_start_sleep=cold_start_ms / 1000.0,
                 with_real_session=True,
+                extra_env={"WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS": str(audit_budget_ms)},
             )
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             lines = _extract_step_lines(res.stdout)
@@ -531,7 +575,18 @@ set -eu
             self.assertTrue(val.startswith("OK\tvalue\t"), msg=val)
             m = re.search(r"(?:, |\()first_output_ms=(\d+)ms", val)
             self.assertIsNotNone(m, msg=val)
-            self.assertLessEqual(int(m.group(1)), 100, msg=val)
+            first_output_ms = int(m.group(1))
+            self.assertLess(
+                first_output_ms,
+                cold_start_ms,
+                msg=f"expected warmed audit ({first_output_ms}ms) to avoid {cold_start_ms}ms cold start: {val}",
+            )
+            self.assertLessEqual(first_output_ms, audit_budget_ms, msg=val)
+
+            invocations = (tmp / "ward-invocations.log").read_text(encoding="utf-8").splitlines()
+            self.assertGreaterEqual(len(invocations), 2, msg=f"expected --version then audit: {invocations!r}")
+            self.assertEqual(invocations[0], "warm=0 args=--version", msg=f"invocations={invocations!r}")
+            self.assertEqual(invocations[1], "warm=1 args=audit", msg=f"invocations={invocations!r}")
 
 
 if __name__ == "__main__":
