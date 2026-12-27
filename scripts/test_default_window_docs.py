@@ -35,11 +35,15 @@ def _public_doc_files() -> list[pathlib.Path]:
     return files
 
 
+_FLAG_SPAN_RE = re.compile(r'<span\s+class="[^"]*\bflag\b[^"]*">([^<]*)</span>')
+
+
 def _find_line_violations(line: str) -> list[str]:
-    if "--days 30" in line or "--days=30" in line:
+    plain = _FLAG_SPAN_RE.sub(r"\1", line)
+    if "--days 30" in plain or "--days=30" in plain:
         return []
-    hits = [label for label, pattern in FORBIDDEN_DEFAULT_30_PATTERNS if pattern.search(line)]
-    if REDUNDANT_7_DAY_COMMENT_RE.search(line):
+    hits = [label for label, pattern in FORBIDDEN_DEFAULT_30_PATTERNS if pattern.search(plain)]
+    if REDUNDANT_7_DAY_COMMENT_RE.search(plain):
         hits.append("redundant --days 7 comment")
     return hits
 

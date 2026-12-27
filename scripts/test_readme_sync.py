@@ -51,7 +51,7 @@ class ReadmeSyncTests(unittest.TestCase):
             self.assertTrue(path.is_file(), msg=f"missing file: {path}")
 
         readme = README_MD.read_text(encoding="utf-8")
-        html = LANDING_HTML.read_text(encoding="utf-8")
+        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
         llms = LLMS_TXT.read_text(encoding="utf-8")
 
         readme_faq_sec = _extract_markdown_section(readme, "FAQ")
@@ -141,7 +141,7 @@ class ReadmeSyncTests(unittest.TestCase):
 
         readme = README_MD.read_text(encoding="utf-8")
         llms = LLMS_TXT.read_text(encoding="utf-8")
-        html = LANDING_HTML.read_text(encoding="utf-8")
+        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
 
         md_expected = (
             "&&",
@@ -184,7 +184,7 @@ class ReadmeSyncTests(unittest.TestCase):
             self.assertTrue(path.is_file(), msg=f"missing file: {path}")
 
         readme = README_MD.read_text(encoding="utf-8")
-        html = LANDING_HTML.read_text(encoding="utf-8")
+        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
         llms = LLMS_TXT.read_text(encoding="utf-8")
         llms_full = LLMS_FULL_TXT.read_text(encoding="utf-8")
 

@@ -31,7 +31,7 @@ def _extract_block(html: str, pattern: str, label: str) -> str:
 class LandingInstallFocusTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.html = LANDING_HTML.read_text(encoding="utf-8")
+        cls.html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
         cls.hero_install = _extract_block(
             cls.html,
             r'<section\b[^>]*\bid="hero-install"[^>]*>.*?</section>',

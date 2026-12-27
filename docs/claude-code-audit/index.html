@@ -222,6 +222,12 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    code.flag,
+    .flag {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
     pre {
       margin: 10px 0;
       padding: 12px 14px;
@@ -330,13 +336,13 @@
           <code>ward</code> reads local transcripts, prompt history, and project allow-rules directly from disk and never modifies them:
         </p>
         <ul>
-          <li><strong>Claude Code sessions:</strong> <code>~/.claude/projects/**/*.jsonl</code> — tool calls and tool outputs, filtered by each session's timestamps within <code>--days</code> (defaults to the last 7 days; pass <code>--days 30</code> for older history) or <code>--since-last</code>.</li>
+          <li><strong>Claude Code sessions:</strong> <code>~/.claude/projects/**/*.jsonl</code> — tool calls and tool outputs, filtered by each session's timestamps within <code><span class="flag">--days</span></code> (defaults to the last 7 days; pass <code><span class="flag">--days</span> 30</code> for older history) or <code><span class="flag">--since-last</span></code>.</li>
           <li><strong>Claude Code prompt history:</strong> <code>~/.claude/history.jsonl</code> — entered prompts, pasted snippets (<code>pastedContents</code>), and <code>!</code>-prefixed shell commands. <code>ward</code> checks prompts and pasted text for live-looking secrets and <code>!</code> commands for destructive flags; it skips the file if its modification time is older than the scan window, then filters lines by each entry's timestamp (lines without a timestamp are kept).</li>
-          <li><strong>Claude Code project permissions:</strong> <code>.claude/settings.local.json</code> in each working folder (<code>cwd</code>) of the Claude Code sessions inside the scan window — stores local <code>permissions.allow</code> rules. <code>ward</code> scans the current file for embedded secrets and for <code>Bash</code>, <code>Read</code>, <code>Edit</code>, or <code>Write</code> allow-rules that permit destructive commands or secret-file access (selected by session window rather than the file's own modification time), and reports them in a separate rules section (<code>rules_findings</code> in <code>--json</code>), apart from the 4 agent-action counts.</li>
+          <li><strong>Claude Code project permissions:</strong> <code>.claude/settings.local.json</code> in each working folder (<code>cwd</code>) of the Claude Code sessions inside the scan window — stores local <code>permissions.allow</code> rules. <code>ward</code> scans the current file for embedded secrets and for <code>Bash</code>, <code>Read</code>, <code>Edit</code>, or <code>Write</code> allow-rules that permit destructive commands or secret-file access (selected by session window rather than the file's own modification time), and reports them in a separate rules section (<code>rules_findings</code> in <code><span class="flag">--json</span></code>), apart from the 4 agent-action counts.</li>
           <li><strong>Codex (also scanned automatically):</strong> <code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>, and <code>~/.codex/rules/default.rules</code> — see the <a href="../codex-audit/">OpenAI Codex CLI session log audit guide</a>.</li>
         </ul>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. Outside installing the binary itself, the only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. Outside installing the binary itself, the only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use <span class="flag">-g</span></code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit <span class="flag">--since-last</span></code>.
         </p>
       </section>
 
@@ -345,7 +351,7 @@
         <ul>
           <li><strong>Secret-file reads &amp; writes:</strong> tool calls that read, write, or redirect sensitive files such as <code>~/.ssh</code> private keys, <code>.env</code>, cloud credentials, or macOS Keychain dumps (ignoring public halves like <code>*.pub</code> and <code>~/.ssh/config</code>).</li>
           <li><strong>Live-looking secrets sent to the model:</strong> API keys, tokens, and private keys appearing in tool input, tool output, or prompt history — detected secrets (and passwords in common forms) are always printed as <code>[masked]</code> and never echoed raw.</li>
-          <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
+          <li><strong>Destructive shell commands:</strong> <code>rm <span class="flag">-rf</span></code>, <code>git reset <span class="flag">--hard</span></code>, force push, <code>git clean <span class="flag">-f</span></code>, <code>chmod <span class="flag">-R</span> 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound commands such as <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches, together with the total number of distinct hosts contacted.</li>
         </ul>
       </section>
@@ -353,18 +359,18 @@
       <section id="manual-check">
         <h2>Quick check without installing ward</h2>
         <p>
-          List local Claude Code log and history files that mention common secret paths or destructive commands — <code>-l</code> prints filenames only so raw secrets are not printed to your terminal:
+          List local Claude Code log and history files that mention common secret paths or destructive commands — <code><span class="flag">-l</span></code> prints filenames only so raw secrets are not printed to your terminal:
         </p>
         <div class="cmd-box"><pre><code>grep -rEl --include='*.jsonl' '(\.env|\.ssh/id_|BEGIN [A-Z ]*PRIVATE KEY|rm -rf|git reset --hard)' ~/.claude/projects ~/.claude/history.jsonl 2&gt;/dev/null</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
-          This command misses API keys and tokens, other destructive commands (<code>git push --force</code>, <code>git clean -f</code>, <code>sudo</code>, <code>chmod -R 777</code>, <code>rm -r -f</code>), allow-rules inside <code>.claude/settings.local.json</code>, and <code>--days</code> / <code>--since-last</code> date filtering; it can also match text that was never executed (such as heredoc bodies) or public keys like <code>~/.ssh/id_*.pub</code>.
+          This command misses API keys and tokens, other destructive commands (<code>git push <span class="flag">--force</span></code>, <code>git clean <span class="flag">-f</span></code>, <code>sudo</code>, <code>chmod <span class="flag">-R</span> 777</code>, <code>rm <span class="flag">-r</span> <span class="flag">-f</span></code>), allow-rules inside <code>.claude/settings.local.json</code>, and <code><span class="flag">--days</span></code> / <code><span class="flag">--since-last</span></code> date filtering; it can also match text that was never executed (such as heredoc bodies) or public keys like <code>~/.ssh/id_*.pub</code>.
         </p>
       </section>
 
       <section id="shell-scope">
         <h2>Chained shell command parsing &amp; static analysis scope</h2>
         <p>
-          AI coding agents frequently combine multiple commands in a single shell invocation. <code>ward</code> splits compound shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>) for secret-file reads/writes and destructive flags, and skips heredoc bodies (<code>&lt;&lt;'EOF' … EOF</code>) so written file content is not miscounted as executed commands.
+          AI coding agents frequently combine multiple commands in a single shell invocation. <code>ward</code> splits compound shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash <span class="flag">-c</span></code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>) for secret-file reads/writes and destructive flags, and skips heredoc bodies (<code>&lt;&lt;'EOF' … EOF</code>) so written file content is not miscounted as executed commands.
         </p>
         <p>
           <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
@@ -372,7 +378,7 @@
       </section>
 
       <section id="install-and-daily">
-        <h2>Install ward (curl, Homebrew, mise, Cargo) and run daily --since-last checks</h2>
+        <h2>Install ward (curl, Homebrew, mise, Cargo) and run daily <span class="flag">--since-last</span> checks</h2>
         <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified — runs your first audit right away):</p>
         <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>
@@ -381,7 +387,7 @@
         <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
-        <p><strong>Run your first audit and daily delta checks:</strong> <code>ward audit</code> defaults to the last 7 days for fast first results and prints a <code>--days 30</code> hint when scanning shorter windows (<code>days &lt; 30</code>):</p>
+        <p><strong>Run your first audit and daily delta checks:</strong> <code>ward audit</code> defaults to the last 7 days for fast first results and prints a <code><span class="flag">--days</span> 30</code> hint when scanning shorter windows (<code>days &lt; 30</code>):</p>
         <p class="cmd-label">scan the last 7 days by default (read-only)</p>
       <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       <p class="cmd-label">widen the lookback window to 30 days</p>
@@ -402,9 +408,9 @@
         <p><strong>Where does Claude Code store local session logs, prompt history, and allow-rules?</strong><br>
         Claude Code stores session transcripts under <code>~/.claude/projects/**/*.jsonl</code>, entered prompts and pasted snippets in <code>~/.claude/history.jsonl</code>, and per-project allow-rules in <code>.claude/settings.local.json</code> inside each active session working folder (<code>cwd</code>). <code>ward audit</code> reads all three locally in a single pass and reports risky allow-rules separately under <code>rules_findings</code>.</p>
         <p><strong>How many days of Claude Code history does ward audit scan by default?</strong><br>
-        <code>ward audit</code> scans the last 7 days by default for fast first results. Pass <code>ward audit --days 30</code> (or any <code>--days N</code>) for older history, or run <code>ward audit --since-last</code> to show only new risks since your previous local checkpoint.</p>
+        <code>ward audit</code> scans the last 7 days by default for fast first results. Pass <code>ward audit <span class="flag">--days</span> 30</code> (or any <code><span class="flag">--days</span> N</code>) for older history, or run <code>ward audit <span class="flag">--since-last</span></code> to show only new risks since your previous local checkpoint.</p>
         <p><strong>Does ward audit modify Claude Code logs, print raw secrets, or send data over the network?</strong><br>
-        No. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every detected secret value as <code>[masked]</code>. Outside installing the binary, the only local writes are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code>ward audit --since-last</code>.</p>
+        No. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every detected secret value as <code>[masked]</code>. Outside installing the binary, the only local writes are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code>ward audit <span class="flag">--since-last</span></code>.</p>
       </section>
     </article>
 

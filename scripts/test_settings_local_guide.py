@@ -106,7 +106,7 @@ class SettingsLocalGuideTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         if not GUIDE.is_file():
             raise AssertionError(f"missing guide page: {GUIDE}")
-        cls.html = GUIDE.read_text(encoding="utf-8")
+        cls.html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE.read_text(encoding="utf-8"))
         cls.plain = _plain_text(GUIDE)
         cls.ref_html = REFERENCE_GUIDE.read_text(encoding="utf-8")
         cls.main_rs = MAIN_RS.read_text(encoding="utf-8")

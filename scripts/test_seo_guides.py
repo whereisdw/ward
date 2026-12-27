@@ -93,7 +93,7 @@ FORBIDDEN_CONTENT = (
 class SeoGuideTests(unittest.TestCase):
     def _assert_guide_meta_and_json_ld(self, path: pathlib.Path, url: str, headline_keyword: str) -> str:
         self.assertTrue(path.is_file(), msg=f"missing guide page: {path}")
-        html = path.read_text(encoding="utf-8")
+        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", path.read_text(encoding="utf-8"))
 
         self.assertTrue(html.lstrip().lower().startswith("<!doctype html>"))
         self.assertNotRegex(html, r'<script[^>]+src=["\']https?://', msg="external script not allowed")
@@ -541,7 +541,7 @@ class SeoGuideTests(unittest.TestCase):
         )
         for slug, path, rel_dir, cases, required_mentions in guides:
             with self.subTest(guide=slug):
-                raw = path.read_text(encoding="utf-8")
+                raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", path.read_text(encoding="utf-8"))
                 m_sec = re.search(r'<section\s+id="manual-check">(.*?)</section>', raw, flags=re.S)
                 self.assertIsNotNone(m_sec, msg=f"{slug} missing #manual-check section")
                 sec = m_sec.group(1)
@@ -659,7 +659,7 @@ class SeoGuideTests(unittest.TestCase):
 
         for slug, _ in canonical_guides:
             path = ROOT / "docs" / slug / "index.html"
-            html = path.read_text(encoding="utf-8")
+            html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", path.read_text(encoding="utf-8"))
             with self.subTest(slug=slug):
                 # 1. Exact 3-link top nav
                 m_nav = re.search(r"<nav>(.*?)</nav>", html, flags=re.S)
@@ -701,7 +701,7 @@ class SeoGuideTests(unittest.TestCase):
 
         for path in guide_paths:
             slug = path.parent.name
-            html = path.read_text(encoding="utf-8")
+            html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", path.read_text(encoding="utf-8"))
             with self.subTest(slug=slug):
                 # Zero external scripts
                 self.assertNotRegex(html, r"<script[^>]+src=", msg=f"{slug}: external script not allowed")
@@ -798,7 +798,7 @@ class SeoGuideTests(unittest.TestCase):
 
         for path in guide_paths:
             slug = path.parent.name
-            html = path.read_text(encoding="utf-8")
+            html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", path.read_text(encoding="utf-8"))
             with self.subTest(slug=slug):
                 # Inline script must sanitize comments defensively before copying
                 self.assertIn("sanitizeCopyText", html, msg=f"{slug}: inline copy script missing sanitizeCopyText")
@@ -881,7 +881,7 @@ class SeoGuideTests(unittest.TestCase):
 
         for path in guide_paths:
             slug = path.parent.name
-            html = path.read_text(encoding="utf-8")
+            html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", path.read_text(encoding="utf-8"))
             with self.subTest(slug=slug):
                 m_h1 = re.search(r"</h1>", html, flags=re.IGNORECASE)
                 self.assertIsNotNone(m_h1, msg=f"{slug}: missing </h1>")

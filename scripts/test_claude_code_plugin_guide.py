@@ -55,7 +55,7 @@ def _find_forbidden_write_claims(plain_text: str) -> list[str]:
 class ClaudeCodePluginGuideTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.html = GUIDE_PATH.read_text(encoding="utf-8")
+        cls.html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_PATH.read_text(encoding="utf-8"))
         cls.plain_text = _plain_text(GUIDE_PATH)
         cls.readme = README_PATH.read_text(encoding="utf-8")
         cls.main_rs = MAIN_RS_PATH.read_text(encoding="utf-8")

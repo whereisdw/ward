@@ -230,6 +230,12 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    code.flag,
+    .flag {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
     pre {
       margin: 10px 0;
       padding: 12px 14px;
@@ -329,7 +335,7 @@
     <article>
       <h1>Audit Overnight Claude Code &amp; Codex Runs in 1 Minute</h1>
       <p class="lead">
-        Leaving Claude Code or OpenAI Codex CLI running unattended on your MacBook overnight speeds up big refactors and test suites — but you still need to know what the agent touched before pushing code in the morning. Use <code>ward audit --since-last</code> or <code>ward audit --since-last --share</code> to review overnight activity in under 1 minute with <code>[masked]</code> secrets, zero network calls, and zero telemetry.
+        Leaving Claude Code or OpenAI Codex CLI running unattended on your MacBook overnight speeds up big refactors and test suites — but you still need to know what the agent touched before pushing code in the morning. Use <code>ward audit <span class="flag">--since-last</span></code> or <code>ward audit <span class="flag">--since-last</span> <span class="flag">--share</span></code> to review overnight activity in under 1 minute with <code>[masked]</code> secrets, zero network calls, and zero telemetry.
       </p>
 
       <section id="quick-install">
@@ -340,26 +346,26 @@
       <section id="overnight-workflow">
         <h2>The 1-minute morning check after an overnight run</h2>
         <p>
-          Two steps cover the whole overnight loop without sifting through megabytes of raw JSONL transcripts. Because every <code>--since-last</code> invocation immediately updates <code>~/.local/state/ward/last-audit.json</code>, pick <strong>one</strong> morning command below rather than running both back-to-back:
+          Two steps cover the whole overnight loop without sifting through megabytes of raw JSONL transcripts. Because every <code><span class="flag">--since-last</span></code> invocation immediately updates <code>~/.local/state/ward/last-audit.json</code>, pick <strong>one</strong> morning command below rather than running both back-to-back:
         </p>
         <p class="cmd-label">1) Before bed: record a clean baseline checkpoint (~/.local/state/ward/last-audit.json)</p>
       <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
-      <p class="cmd-label">2) Next morning — choose ONE (each --since-last run updates the checkpoint). Option A: detailed terminal view of new overnight risks</p>
+      <p class="cmd-label">2) Next morning — choose ONE (each <span class="flag">--since-last</span> run updates the checkpoint). Option A: detailed terminal view of new overnight risks</p>
       <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       <p class="cmd-label">Option B: 5-line anonymous summary copied to clipboard (counts only, no paths or secrets)</p>
       <div class="cmd-box"><pre><code>ward audit --since-last --share | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <ul>
-          <li><strong>One morning <code>--since-last</code> run per checkpoint:</strong> Every <code>--since-last</code> run (including <code>--share</code>, <code>--markdown</code>, and <code>--json</code>) immediately advances <code>~/.local/state/ward/last-audit.json</code> to the current UTC timestamp. Running <code>ward audit --since-last</code> and then <code>ward audit --since-last --share</code> right afterward compares against the checkpoint you just saved and reports 0 overnight risks.</li>
-          <li><strong>Delta-only morning view:</strong> <code>ward audit --since-last</code> compares local Claude Code (<code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>) and Codex (<code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>) transcripts against the UTC timestamp saved in <code>~/.local/state/ward/last-audit.json</code>.</li>
+          <li><strong>One morning <code><span class="flag">--since-last</span></code> run per checkpoint:</strong> Every <code><span class="flag">--since-last</span></code> run (including <code><span class="flag">--share</span></code>, <code><span class="flag">--markdown</span></code>, and <code><span class="flag">--json</span></code>) immediately advances <code>~/.local/state/ward/last-audit.json</code> to the current UTC timestamp. Running <code>ward audit <span class="flag">--since-last</span></code> and then <code>ward audit <span class="flag">--since-last</span> <span class="flag">--share</span></code> right afterward compares against the checkpoint you just saved and reports 0 overnight risks.</li>
+          <li><strong>Delta-only morning view:</strong> <code>ward audit <span class="flag">--since-last</span></code> compares local Claude Code (<code>~/.claude/projects/**/*.jsonl</code>, <code>~/.claude/history.jsonl</code>) and Codex (<code>~/.codex/sessions/**/*.jsonl</code>, <code>~/.codex/history.jsonl</code>) transcripts against the UTC timestamp saved in <code>~/.local/state/ward/last-audit.json</code>.</li>
           <li><strong>Instant green light or latest examples:</strong> If nothing risky ran overnight, <code>ward</code> prints <code>No new risks since your last check</code>. Otherwise it groups new hits into four categories — secret-file touches, <code>[masked]</code> live-looking secrets sent to the model, destructive shell commands, and external network calls with distinct host counts — and shows the 5 latest examples for each.</li>
           <li><strong>Approval rules stay visible and separate:</strong> Active per-project <code>.claude/settings.local.json</code> files (from session <code>cwd</code>) are audited regardless of file <code>mtime</code>, while Codex <code>~/.codex/rules/default.rules</code> is audited when its <code>mtime</code> falls inside the active window since your checkpoint. Both report separately in <code>rules_findings</code> (see the <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules audit guide</a>).</li>
         </ul>
       </section>
 
       <section id="share-summary">
-        <h2>5-line anonymous <code>--share</code> summary &amp; Markdown table</h2>
+        <h2>5-line anonymous <code><span class="flag">--share</span></code> summary &amp; Markdown table</h2>
         <p>
-          Want to drop your morning check into Slack, a standup note, or a PR review without exposing repository paths, hostnames, or credentials? Running <code>ward audit --since-last --share</code> as your morning check prints a fixed 5-line summary containing counts and the install URL only (plain <code>ward audit --share</code> without <code>--since-last</code> summarizes the default <code>last 7 days</code> without the <code>checked X/7 days</code> streak and leaves your checkpoint untouched):
+          Want to drop your morning check into Slack, a standup note, or a PR review without exposing repository paths, hostnames, or credentials? Running <code>ward audit <span class="flag">--since-last</span> <span class="flag">--share</span></code> as your morning check prints a fixed 5-line summary containing counts and the install URL only (plain <code>ward audit <span class="flag">--share</span></code> without <code><span class="flag">--since-last</span></code> summarizes the default <code>last 7 days</code> without the <code>checked X/7 days</code> streak and leaves your checkpoint untouched):
         </p>
         <pre><code>ward audit (since last check) · 3 sessions · 214 agent actions
   0 secret-file hits · 0 live-looking secrets sent to model
@@ -367,7 +373,7 @@
   Read-only local scan · checked 5/7 days · no paths or secrets included
   Install: https://github.com/whereisdw/ward</code></pre>
         <p>
-          Choose <code>ward audit --since-last --share --markdown</code> when you want a ready-to-paste Markdown table, or <code>ward audit --since-last --json</code> for local scripts and <code>jq</code> alerts (exposing <code>since_last</code>, <code>previous_check</code>, <code>checked_at</code>, <code>new_risks</code>, <code>days_checked_7d</code>, <code>checkpoint_saved</code>, and <code>rules_findings</code>; see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a> and <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>). Both <code>--markdown</code> and <code>--json</code> with <code>--since-last</code> also update <code>~/.local/state/ward/last-audit.json</code> on each run, so run only one <code>--since-last</code> format per morning check — or use <code>ward audit --days 1 --share</code> if you already advanced the checkpoint.
+          Choose <code>ward audit <span class="flag">--since-last</span> <span class="flag">--share</span> <span class="flag">--markdown</span></code> when you want a ready-to-paste Markdown table, or <code>ward audit <span class="flag">--since-last</span> <span class="flag">--json</span></code> for local scripts and <code>jq</code> alerts (exposing <code>since_last</code>, <code>previous_check</code>, <code>checked_at</code>, <code>new_risks</code>, <code>days_checked_7d</code>, <code>checkpoint_saved</code>, and <code>rules_findings</code>; see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a> and <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>). Both <code><span class="flag">--markdown</span></code> and <code><span class="flag">--json</span></code> with <code><span class="flag">--since-last</span></code> also update <code>~/.local/state/ward/last-audit.json</code> on each run, so run only one <code><span class="flag">--since-last</span></code> format per morning check — or use <code>ward audit <span class="flag">--days</span> 1 <span class="flag">--share</span></code> if you already advanced the checkpoint.
         </p>
       </section>
 
@@ -377,21 +383,21 @@
           <code>ward</code> is free (MIT) and handles the morning read-only audit. If you close your MacBook lid overnight so unattended Claude Code or Codex tasks can finish without draining the display or waking the room, macOS normally puts the laptop to sleep and drops active agent sessions.
         </p>
         <p>
-          Our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed for overnight runs — then <code>ward audit --since-last</code> gives you a 1-minute local audit the next morning before you merge or push overnight work.
+          Our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed for overnight runs — then <code>ward audit <span class="flag">--since-last</span></code> gives you a 1-minute local audit the next morning before you merge or push overnight work.
         </p>
       </section>
 
       <section id="default-7-day-scan">
-        <h2>Default 7-day scan, <code>--days 30</code> expansion &amp; static analysis scope</h2>
+        <h2>Default 7-day scan, <code><span class="flag">--days</span> 30</code> expansion &amp; static analysis scope</h2>
         <p>
-          Running <code>ward audit</code> without <code>--since-last</code> scans the <strong>last 7 days</strong> of local transcripts by default and prints <code>Older history? Try: ward audit --days 30</code> whenever sessions are found and the window is under 30 days.
+          Running <code>ward audit</code> without <code><span class="flag">--since-last</span></code> scans the <strong>last 7 days</strong> of local transcripts by default and prints <code>Older history? Try: ward audit <span class="flag">--days</span> 30</code> whenever sessions are found and the window is under 30 days.
         </p>
         <p class="cmd-label">Default 7-day local scan</p>
       <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       <p class="cmd-label">Expand to 30 days of local history</p>
       <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
-          <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL and approval-rule files without executing commands, so behavior hidden inside external scripts or runtime variable expansion (<code>eval</code>) is outside its scope. Explore related workflows in the <a href="../claude-code-audit/">Claude Code guide</a>, <a href="../codex-audit/">Codex guide</a>, and <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a>.
+          <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash <span class="flag">-c</span></code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL and approval-rule files without executing commands, so behavior hidden inside external scripts or runtime variable expansion (<code>eval</code>) is outside its scope. Explore related workflows in the <a href="../claude-code-audit/">Claude Code guide</a>, <a href="../codex-audit/">Codex guide</a>, and <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a>.
         </p>
       </section>
 
@@ -406,20 +412,20 @@
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only; see the <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac Cargo guide</a>):</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p class="note">
-          <strong>Read-only guarantee &amp; local write disclosure:</strong> <code>ward audit</code> is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac, and every matched secret value is printed as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when installing globally with <code>mise use -g</code>), one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) only when you run <code>ward audit --since-last</code>.
+          <strong>Read-only guarantee &amp; local write disclosure:</strong> <code>ward audit</code> is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac, and every matched secret value is printed as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when installing globally with <code>mise use <span class="flag">-g</span></code>), one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) only when you run <code>ward audit <span class="flag">--since-last</span></code>.
         </p>
       </section>
 
       <section id="faq">
         <h2>Frequently asked questions</h2>
         <p><strong>How do I audit overnight Claude Code and Codex sessions in under 1 minute each morning?</strong><br>
-        Run <code>ward audit --since-last</code> before leaving your MacBook for the night to save a baseline checkpoint in <code>~/.local/state/ward/last-audit.json</code>. The next morning, run <strong>one</strong> command — either <code>ward audit --since-last</code> for the detailed view or <code>ward audit --since-last --share</code> for a 5-line anonymous summary — because each <code>--since-last</code> run updates the checkpoint immediately, so running it twice in a row diffs against the checkpoint you just saved and shows 0 overnight risks.</p>
+        Run <code>ward audit <span class="flag">--since-last</span></code> before leaving your MacBook for the night to save a baseline checkpoint in <code>~/.local/state/ward/last-audit.json</code>. The next morning, run <strong>one</strong> command — either <code>ward audit <span class="flag">--since-last</span></code> for the detailed view or <code>ward audit <span class="flag">--since-last</span> <span class="flag">--share</span></code> for a 5-line anonymous summary — because each <code><span class="flag">--since-last</span></code> run updates the checkpoint immediately, so running it twice in a row diffs against the checkpoint you just saved and shows 0 overnight risks.</p>
         <p><strong>How does <code>ward</code> pair with Lidnight Pro for lid-closed overnight MacBook runs?</strong><br>
-        <code>ward</code> is free (MIT) for read-only local audits. Our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight agent runs, and <code>ward audit --since-last</code> checks what happened the next morning.</p>
+        <code>ward</code> is free (MIT) for read-only local audits. Our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight agent runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.</p>
         <p><strong>What does <code>ward</code> write locally, and does anything leave my Mac?</strong><br>
-        Nothing leaves your Mac. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every matched secret as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when using <code>mise use -g</code>), one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and <code>~/.local/state/ward/last-audit.json</code> only when running <code>ward audit --since-last</code>.</p>
+        Nothing leaves your Mac. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every matched secret as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when using <code>mise use <span class="flag">-g</span></code>), one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and <code>~/.local/state/ward/last-audit.json</code> only when running <code>ward audit <span class="flag">--since-last</span></code>.</p>
         <p><strong>How do I install <code>ward</code> on Apple Silicon macOS, Intel Mac, or Linux?</strong><br>
-        On Apple Silicon macOS, install the prebuilt binary via <code>curl</code>, <code>brew install whereisdw/ward/ward</code>, or <code>mise use -g aqua:whereisdw/ward</code> (with <code>mise 2026.12.18+</code>, whose built-in Aqua registry includes <code>ward</code>; <code>ward</code> was added in <code>aqua-registry v4.611.0</code>). On Intel Mac or Linux, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</p>
+        On Apple Silicon macOS, install the prebuilt binary via <code>curl</code>, <code>brew install whereisdw/ward/ward</code>, or <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> (with <code>mise 2026.12.18+</code>, whose built-in Aqua registry includes <code>ward</code>; <code>ward</code> was added in <code>aqua-registry v4.611.0</code>). On Intel Mac or Linux, build from source with <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code>.</p>
       </section>
     </article>
 

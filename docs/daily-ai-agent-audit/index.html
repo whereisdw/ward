@@ -222,6 +222,12 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    code.flag,
+    .flag {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
     pre {
       margin: 10px 0;
       padding: 12px 14px;
@@ -321,7 +327,7 @@
     <article>
       <h1>Daily Audit for Overnight &amp; Unattended AI Coding Agents</h1>
       <p class="lead">
-        When Claude Code or OpenAI Codex CLI runs overnight or unattended, you want a 2-second morning check that shows only what changed since yesterday. <code>ward audit --since-last</code> scans local session logs read-only with zero network calls and zero telemetry, highlighting new destructive commands, network calls, secret-file touches, and <code>[masked]</code> secrets.
+        When Claude Code or OpenAI Codex CLI runs overnight or unattended, you want a 2-second morning check that shows only what changed since yesterday. <code>ward audit <span class="flag">--since-last</span></code> scans local session logs read-only with zero network calls and zero telemetry, highlighting new destructive commands, network calls, secret-file touches, and <code>[masked]</code> secrets.
       </p>
 
       <section id="quick-install">
@@ -344,10 +350,10 @@
       <p class="cmd-label">machine-readable JSON counts for local scripts</p>
       <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
-          On your first <code>ward audit --since-last</code> run, <code>ward</code> saves a baseline checkpoint; on subsequent runs, the status line prints <code>checked N/7 days</code>. Combining <code>--share --since-last</code> (or <code>--share --markdown --since-last</code>) includes <code>checked N/7 days</code> in the anonymous summary with no file paths or secrets. Inside Claude Code, you can also run <code>/ward:daily</code> via the <a href="../claude-code-plugin/">Claude Code plugin</a> without leaving your session.
+          On your first <code>ward audit <span class="flag">--since-last</span></code> run, <code>ward</code> saves a baseline checkpoint; on subsequent runs, the status line prints <code>checked N/7 days</code>. Combining <code><span class="flag">--share</span> <span class="flag">--since-last</span></code> (or <code><span class="flag">--share</span> <span class="flag">--markdown</span> <span class="flag">--since-last</span></code>) includes <code>checked N/7 days</code> in the anonymous summary with no file paths or secrets. Inside Claude Code, you can also run <code>/ward:daily</code> via the <a href="../claude-code-plugin/">Claude Code plugin</a> without leaving your session.
         </p>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit <span class="flag">--since-last</span></code>.
         </p>
       </section>
 
@@ -359,14 +365,14 @@
         <ul>
           <li><strong>Secret-file reads &amp; writes:</strong> touches to <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials, or macOS Keychain dumps (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
           <li><strong>Live-looking secrets sent to the model:</strong> API keys and private keys appearing in tool input or output — every matched value is always printed as <code>[masked]</code>.</li>
-          <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
+          <li><strong>Destructive shell commands:</strong> <code>rm <span class="flag">-rf</span></code>, <code>git reset <span class="flag">--hard</span></code>, force push, <code>git clean <span class="flag">-f</span></code>, <code>chmod <span class="flag">-R</span> 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count.</li>
         </ul>
         <p>
-          <strong>Approval-rule files (reported separately):</strong> <code>.claude/settings.local.json</code> is scanned in each working folder that had Claude Code sessions during the scan window, while <code>~/.codex/rules/default.rules</code> is only scanned when the file was modified within the scan window (for <code>--since-last</code>, since your last check; unchanged files are skipped). Findings from both files are reported separately from executed agent action counts (<code>rules_findings</code> in <code>--json</code>).
+          <strong>Approval-rule files (reported separately):</strong> <code>.claude/settings.local.json</code> is scanned in each working folder that had Claude Code sessions during the scan window, while <code>~/.codex/rules/default.rules</code> is only scanned when the file was modified within the scan window (for <code><span class="flag">--since-last</span></code>, since your last check; unchanged files are skipped). Findings from both files are reported separately from executed agent action counts (<code>rules_findings</code> in <code><span class="flag">--json</span></code>).
         </p>
         <p>
-          <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
+          <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash <span class="flag">-c</span></code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
         </p>
       </section>
 
@@ -386,9 +392,9 @@
 
       <section id="faq">
         <h2>Frequently asked questions</h2>
-        <p><strong>How does ward audit --since-last track overnight or unattended Claude Code and Codex runs?</strong><br>On your first <code>ward audit --since-last</code> run, <code>ward</code> saves a local baseline checkpoint at <code>~/.local/state/ward/last-audit.json</code>. Subsequent runs scan only new Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) activity since that checkpoint and print <code>checked N/7 days</code> (also included in <code>ward audit --share --since-last</code> with counts only and no file paths or secrets). For a wider lookback without advancing the delta checkpoint, run <code>ward audit</code> (last 7 days by default) or <code>ward audit --days 30</code>.</p>
+        <p><strong>How does ward audit <span class="flag">--since-last</span> track overnight or unattended Claude Code and Codex runs?</strong><br>On your first <code>ward audit <span class="flag">--since-last</span></code> run, <code>ward</code> saves a local baseline checkpoint at <code>~/.local/state/ward/last-audit.json</code>. Subsequent runs scan only new Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) activity since that checkpoint and print <code>checked N/7 days</code> (also included in <code>ward audit <span class="flag">--share</span> <span class="flag">--since-last</span></code> with counts only and no file paths or secrets). For a wider lookback without advancing the delta checkpoint, run <code>ward audit</code> (last 7 days by default) or <code>ward audit <span class="flag">--days</span> 30</code>.</p>
         <p><strong>Does a daily ward audit send telemetry or print raw secrets in terminal output?</strong><br>No. <code>ward audit</code> runs locally with zero network calls and zero telemetry, and every live-looking API key or private key found in session logs is always printed as <code>[masked]</code>. It also scans <code>.claude/settings.local.json</code> in session working folders and <code>~/.codex/rules/default.rules</code> when modified within the scan window, reporting approval-rule findings separately from executed agent action counts.</p>
-        <p><strong>What local files are modified by installing ward or running daily --since-last checks?</strong><br>During install, the <code>curl</code> installer adds one <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed, and <code>mise use -g aqua:whereisdw/ward</code> records the tool entry in <code>~/.config/mise/config.toml</code> (Apple Silicon macOS; Intel Mac and Linux use <code>cargo install --git https://github.com/whereisdw/ward</code>). During audits, plain <code>ward audit</code> is read-only, while <code>ward audit --since-last</code> updates <code>~/.local/state/ward/last-audit.json</code> with timestamps, counts, and recent check dates (no file paths or secrets).</p>
+        <p><strong>What local files are modified by installing ward or running daily <span class="flag">--since-last</span> checks?</strong><br>During install, the <code>curl</code> installer adds one <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed, and <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> records the tool entry in <code>~/.config/mise/config.toml</code> (Apple Silicon macOS; Intel Mac and Linux use <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code>). During audits, plain <code>ward audit</code> is read-only, while <code>ward audit <span class="flag">--since-last</span></code> updates <code>~/.local/state/ward/last-audit.json</code> with timestamps, counts, and recent check dates (no file paths or secrets).</p>
       </section>
     </article>
 

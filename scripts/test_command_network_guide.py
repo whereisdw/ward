@@ -70,7 +70,7 @@ def _codex_shell_line(ts: str, cmd: str) -> str:
 
 class CommandNetworkGuideTests(unittest.TestCase):
     def test_outbound_network_section_states_http_only_host_count_scope(self) -> None:
-        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_HTML.read_text(encoding="utf-8"))
         sec = _extract_section(raw, "outbound-network-calls")
         for token in (
             "distinct host count",
@@ -91,7 +91,7 @@ class CommandNetworkGuideTests(unittest.TestCase):
         self.assertNotIn("alongside the total number of distinct contacted hosts", sec)
 
     def test_manual_check_uses_grep_l_and_states_real_limitations(self) -> None:
-        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_HTML.read_text(encoding="utf-8"))
         cmd, after_pre = _extract_manual_command(raw)
 
         self.assertIn("grep ", cmd)
@@ -118,7 +118,7 @@ class CommandNetworkGuideTests(unittest.TestCase):
             self.assertIn(token, after_pre, msg=f"#manual-check limitations missing {token!r}")
 
     def test_manual_grep_command_runs_on_fake_jsonl_and_prints_paths_only(self) -> None:
-        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_HTML.read_text(encoding="utf-8"))
         cmd, _ = _extract_manual_command(raw)
 
         # Assemble synthetic key-shaped strings at runtime (never store literal key shapes in source, ward-0082).
@@ -236,7 +236,7 @@ class CommandNetworkGuideTests(unittest.TestCase):
                     )
 
     def test_approval_rules_section_documents_settings_local_json_and_rules_findings(self) -> None:
-        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_HTML.read_text(encoding="utf-8"))
         sec = _extract_section(raw, "approval-rules")
         for token in (
             ".claude/settings.local.json",
@@ -249,13 +249,13 @@ class CommandNetworkGuideTests(unittest.TestCase):
             self.assertIn(token, sec, msg=f"#approval-rules missing {token!r}")
 
     def test_install_section_includes_mise_one_liner(self) -> None:
-        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_HTML.read_text(encoding="utf-8"))
         sec = _extract_section(raw, "install-and-run")
         self.assertIn("mise use -g aqua:whereisdw/ward", sec)
         self.assertIn("mise 2026.12.18", sec)
 
     def test_faq_page_json_ld_and_visible_faq_section(self) -> None:
-        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_HTML.read_text(encoding="utf-8"))
         scripts = re.findall(
             r'<script\s+type="application/ld\+json">\s*(.*?)\s*</script>',
             raw,

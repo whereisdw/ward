@@ -44,7 +44,7 @@ def _section_html(html: str, section_id: str) -> str:
 class CodexAuditGuideTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.html = CODEX_GUIDE.read_text(encoding="utf-8")
+        cls.html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", CODEX_GUIDE.read_text(encoding="utf-8"))
         cls.plain = _plain_text(CODEX_GUIDE)
         cls.readme = README_MD.read_text(encoding="utf-8")
 

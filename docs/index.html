@@ -476,6 +476,12 @@
         overflow-wrap: anywhere;
       }
     }
+    code.flag,
+    .flag {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
   </style>
 </head>
 <body>
@@ -500,7 +506,7 @@
 
     <section id="hero-install" class="install-card" aria-label="Install ward">
       <div class="install-row">
-        <code id="install-cmd" class="install-cmd">curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code>
+        <code id="install-cmd" class="install-cmd">curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code>
         <div class="copy-actions">
           <button type="button" class="copy-btn" id="copy-btn" data-copy-target="install-cmd">Copy</button>
           <button type="button" class="copy-btn copy-btn-secondary" id="copy-share-btn" data-copy-text="ward — read-only local audit for Claude Code &amp; Codex on macOS (secret files, masked keys, destructive &amp; network calls): https://github.com/whereisdw/ward">Copy share line</button>
@@ -516,10 +522,10 @@
             <span class="install-more-line"><strong>Homebrew:</strong> <code id="brew-cmd">brew install whereisdw/ward/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-brew-btn" data-copy-target="brew-cmd" aria-label="Copy Homebrew install command">Copy</button></span>
           </div>
           <div class="install-more-item">
-            <span class="install-more-line"><strong>mise (mise 2026.12.18 or newer):</strong> <code id="mise-cmd">mise use -g aqua:whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-mise-btn" data-copy-target="mise-cmd" aria-label="Copy mise install command">Copy</button></span>
+            <span class="install-more-line"><strong>mise (mise 2026.12.18 or newer):</strong> <code id="mise-cmd">mise use <span class="flag">-g</span> aqua:whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-mise-btn" data-copy-target="mise-cmd" aria-label="Copy mise install command">Copy</button></span>
           </div>
           <div class="install-more-item">
-            <span class="install-more-line"><strong>Other platforms (Rust):</strong> <code id="cargo-cmd">cargo install --git https://github.com/whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-cargo-btn" data-copy-target="cargo-cmd" aria-label="Copy Cargo install command">Copy</button></span>
+            <span class="install-more-line"><strong>Other platforms (Rust):</strong> <code id="cargo-cmd">cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-cargo-btn" data-copy-target="cargo-cmd" aria-label="Copy Cargo install command">Copy</button></span>
           </div>
           <div class="install-more-item">
             <strong>Claude Code plugin</strong>
@@ -542,8 +548,8 @@
         <ul class="benefits">
           <li><span class="dot-r">✗</span><span>Reads or edits that touched <code>~/.ssh</code>, <code>.env</code>, cloud credentials, or keychain.</span></li>
           <li><span class="dot-r">✗</span><span>API keys and private keys in tool input or output, always printed as <code>[masked]</code>.</span></li>
-          <li><span class="dot-a">!</span><span>Destructive commands (<code>rm -rf</code>, <code>git reset --hard</code>, force push) and network calls with host counts.</span></li>
-          <li><span class="dot-g">✓</span><span><code>ward audit</code> is read-only with no network or telemetry; <code>curl</code> install adds <code>PATH</code> to <code>~/.zshrc</code>, <code>mise use -g</code> updates <code>~/.config/mise/config.toml</code>, and <code>--since-last</code> writes <code>last-audit.json</code>.</span></li>
+          <li><span class="dot-a">!</span><span>Destructive commands (<code>rm <span class="flag">-rf</span></code>, <code>git reset <span class="flag">--hard</span></code>, force push) and network calls with host counts.</span></li>
+          <li><span class="dot-g">✓</span><span><code>ward audit</code> is read-only with no network or telemetry; <code>curl</code> install adds <code>PATH</code> to <code>~/.zshrc</code>, <code>mise use <span class="flag">-g</span></code> updates <code>~/.config/mise/config.toml</code>, and <code><span class="flag">--since-last</span></code> writes <code>last-audit.json</code>.</span></li>
         </ul>
       </div>
 
@@ -568,18 +574,18 @@
     <section class="below-fold">
       <div>
         <strong>Daily delta check</strong><br>
-        <code id="daily-cmd">ward audit --since-last</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-daily-btn" data-copy-target="daily-cmd" aria-label="Copy daily delta check command">Copy</button><br>
+        <code id="daily-cmd">ward audit <span class="flag">--since-last</span></code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-daily-btn" data-copy-target="daily-cmd" aria-label="Copy daily delta check command">Copy</button><br>
         Show only new risks since your previous local checkpoint.
       </div>
       <div>
         <strong>Anonymous sharing</strong><br>
-        <code id="share-cmd">ward audit --share --since-last | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-cmd-btn" data-copy-target="share-cmd" aria-label="Copy 5-line share command">Copy</button><br>
-        <code id="share-markdown-cmd">ward audit --share --markdown | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-markdown-btn" data-copy-target="share-markdown-cmd" aria-label="Copy Markdown table share command">Copy</button><br>
-        5-line summary or <code>--markdown</code> table with zero paths or secrets.
+        <code id="share-cmd">ward audit <span class="flag">--share</span> <span class="flag">--since-last</span> | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-cmd-btn" data-copy-target="share-cmd" aria-label="Copy 5-line share command">Copy</button><br>
+        <code id="share-markdown-cmd">ward audit <span class="flag">--share</span> <span class="flag">--markdown</span> | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-markdown-btn" data-copy-target="share-markdown-cmd" aria-label="Copy Markdown table share command">Copy</button><br>
+        5-line summary or <code><span class="flag">--markdown</span></code> table with zero paths or secrets.
       </div>
       <div id="detection-scope" class="scope-note">
         <strong>Chained shell commands &amp; static scope</strong><br>
-        Splits compound shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>) for secret-file reads/writes and destructive flags, and skips heredoc bodies.<br>
+        Splits compound shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash <span class="flag">-c</span></code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>) for secret-file reads/writes and destructive flags, and skips heredoc bodies.<br>
         Static log analysis only: <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
       </div>
     </section>
@@ -589,15 +595,15 @@
       <dl class="faq-list">
         <div class="faq-item">
           <dt>Does ward send my session logs or secrets anywhere?</dt>
-          <dd>No. <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</dd>
+          <dd>No. <code>ward audit</code> itself is read-only during a scan with zero network calls and zero telemetry — nothing leaves your Mac. API keys, private keys and passwords in common forms are printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use <span class="flag">-g</span></code>, and a small local checkpoint (timestamp, counts, and recent check dates — no secrets or paths) written to <code>~/.local/state/ward/last-audit.json</code> when you run <code><span class="flag">--since-last</span></code>.</dd>
         </div>
         <div class="faq-item">
           <dt>Which AI coding agents and log files does ward audit?</dt>
-          <dd><code>ward</code> reads Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and Codex (<code>~/.codex/sessions/**/*.jsonl</code>) session logs, <code>~/.claude/history.jsonl</code>, <code>~/.codex/history.jsonl</code>, <code>~/.codex/rules/default.rules</code>, and <code>.claude/settings.local.json</code> in each working folder of the Claude Code sessions in the scan window. With <code>--since-last</code> it also reads its own checkpoint, <code>~/.local/state/ward/last-audit.json</code>. Nothing else is read.</dd>
+          <dd><code>ward</code> reads Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and Codex (<code>~/.codex/sessions/**/*.jsonl</code>) session logs, <code>~/.claude/history.jsonl</code>, <code>~/.codex/history.jsonl</code>, <code>~/.codex/rules/default.rules</code>, and <code>.claude/settings.local.json</code> in each working folder of the Claude Code sessions in the scan window. With <code><span class="flag">--since-last</span></code> it also reads its own checkpoint, <code>~/.local/state/ward/last-audit.json</code>. Nothing else is read.</dd>
         </div>
         <div class="faq-item">
           <dt>How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?</dt>
-          <dd>Prebuilt binaries are provided for Apple Silicon macOS via <code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (checksum verified, no sudo), <code>brew install whereisdw/ward/ward</code>, or <code>mise use -g aqua:whereisdw/ward</code> (mise 2026.12.18 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</dd>
+          <dd>Prebuilt binaries are provided for Apple Silicon macOS via <code>curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (checksum verified, no sudo), <code>brew install whereisdw/ward/ward</code>, or <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> (mise 2026.12.18 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code>.</dd>
         </div>
       </dl>
     </section>

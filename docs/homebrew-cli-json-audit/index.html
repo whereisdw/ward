@@ -222,6 +222,12 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    code.flag,
+    .flag {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
     pre {
       margin: 10px 0;
       padding: 12px 14px;
@@ -335,12 +341,12 @@
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only):</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. Every matched secret value is printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. Every matched secret value is printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit <span class="flag">--since-last</span></code>.
         </p>
       </section>
 
       <section id="cli-automation">
-        <h2>Automate local audits with --json, --share --markdown, --days 7, and --since-last</h2>
+        <h2>Automate local audits with <span class="flag">--json</span>, <span class="flag">--share</span> <span class="flag">--markdown</span>, <span class="flag">--days</span> 7, and <span class="flag">--since-last</span></h2>
         <p>Use the CLI flags in shell scripts, scheduled local checks, or weekly status notes without exposing private file paths or raw credentials:</p>
         <p class="cmd-label">Machine-readable JSON counts for local scripts and jq filters</p>
       <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
@@ -359,8 +365,8 @@
       </section>
 
       <section id="json-schema">
-        <h2>Exact <code>ward audit --json</code> output schema (v0.1.70)</h2>
-        <p>Running <code>ward audit --json</code> prints a single JSON object with exact count summaries and no raw secrets or private file paths:</p>
+        <h2>Exact <code>ward audit <span class="flag">--json</span></code> output schema (v0.1.70)</h2>
+        <p>Running <code>ward audit <span class="flag">--json</span></code> prints a single JSON object with exact count summaries and no raw secrets or private file paths:</p>
         <pre><code class="language-json">{
   "version": "0.1.70",
   "days": 7,
@@ -380,14 +386,14 @@
 }</code></pre>
         <ul>
           <li><code>version</code> — installed <code>ward</code> release version string (e.g., <code>"0.1.70"</code>).</li>
-          <li><code>days</code> — lookback window in days (default <code>7</code>, or the value passed to <code>--days</code>).</li>
+          <li><code>days</code> — lookback window in days (default <code>7</code>, or the value passed to <code><span class="flag">--days</span></code>).</li>
           <li><code>sessions</code> — total Claude Code and Codex sessions scanned in the window.</li>
           <li><code>actions</code> — total tool actions inspected per agent: <code>claude_code</code> and <code>codex</code>.</li>
           <li><code>counts</code> — the 4 executed agent action counts: <code>secret_files</code>, <code>secrets_in_context</code>, <code>destructive</code>, and <code>network</code>.</li>
           <li><code>hosts</code> — count of distinct external hosts contacted across audited network calls.</li>
           <li><code>rules_findings</code> — separate count of approval-rule findings from <code>~/.codex/rules/default.rules</code> and active per-project <code>.claude/settings.local.json</code> files, kept separate from the 4 executed agent action counts in <code>counts</code>.</li>
         </ul>
-        <p>When you add <code>--since-last</code> (<code>ward audit --since-last --json</code>), six additional top-level fields are appended to the same JSON object:</p>
+        <p>When you add <code><span class="flag">--since-last</span></code> (<code>ward audit <span class="flag">--since-last</span> <span class="flag">--json</span></code>), six additional top-level fields are appended to the same JSON object:</p>
         <pre><code class="language-json">{
   "version": "0.1.70",
   "days": 7,
@@ -412,7 +418,7 @@
   "checkpoint_saved": true
 }</code></pre>
         <ul>
-          <li><code>since_last</code> — always <code>true</code> when <code>--since-last</code> is active.</li>
+          <li><code>since_last</code> — always <code>true</code> when <code><span class="flag">--since-last</span></code> is active.</li>
           <li><code>previous_check</code> — ISO-8601 UTC timestamp of the prior checkpoint, or <code>null</code> on the first run.</li>
           <li><code>checked_at</code> — ISO-8601 UTC timestamp of the current audit run.</li>
           <li><code>new_risks</code> — sum of the 4 executed agent action counts in <code>counts</code> since the previous check.</li>
@@ -429,21 +435,21 @@
         <ul>
           <li><strong>Secret-file reads &amp; writes (<code>secret_files</code>):</strong> touches to <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials, or macOS Keychain dumps (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
           <li><strong>Live-looking secrets sent to the model (<code>secrets_in_context</code>):</strong> API keys and private keys in tool input or output — every matched value is always printed as <code>[masked]</code>.</li>
-          <li><strong>Destructive shell commands (<code>destructive</code>):</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> (see the <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>).</li>
+          <li><strong>Destructive shell commands (<code>destructive</code>):</strong> <code>rm <span class="flag">-rf</span></code>, <code>git reset <span class="flag">--hard</span></code>, force push, <code>git clean <span class="flag">-f</span></code>, <code>chmod <span class="flag">-R</span> 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> (see the <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a>).</li>
           <li><strong>Network calls &amp; contacted hosts (<code>network</code>):</strong> outbound <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count.</li>
         </ul>
         <p>
           Approval-rule checks on <code>~/.codex/rules/default.rules</code> and per-project <code>.claude/settings.local.json</code> (from active session working directories) flag overly broad allow rules or embedded secrets and report them in <code>rules_findings</code> separately from the 4 executed agent action counts.
         </p>
         <p>
-          <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
+          <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash <span class="flag">-c</span></code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
         </p>
       </section>
       <section id="faq">
         <h2>Frequently asked questions</h2>
-        <p><strong>How should I install ward on Apple Silicon macOS versus Intel Mac or Linux?</strong><br>On Apple Silicon macOS, install with <code>brew install whereisdw/ward/ward</code>, <code>mise use -g aqua:whereisdw/ward</code> (mise 2026.12.18+), or the <code>curl</code> installer. On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</p>
-        <p><strong>What fields are included in ward audit --json and how are approval rules separated?</strong><br><code>ward audit --json</code> outputs <code>version</code>, <code>days</code> (default 7 for the last 7 days, or pass <code>--days 30</code> for older history), <code>sessions</code>, <code>actions</code> (<code>claude_code</code> and <code>codex</code>), <code>counts</code> (<code>secret_files</code>, <code>secrets_in_context</code>, <code>destructive</code>, <code>network</code>), <code>hosts</code>, and <code>rules_findings</code>, which stays separate from the 4 executed agent action counts. Adding <code>--since-last</code> appends <code>since_last</code>, <code>previous_check</code>, <code>checked_at</code>, <code>new_risks</code>, <code>days_checked_7d</code>, and <code>checkpoint_saved</code>.</p>
-        <p><strong>Is ward audit --json safe to run in local scripts without telemetry or secret leaks?</strong><br>Yes. Plain <code>ward audit</code> and <code>ward audit --json</code> are read-only during a scan with zero network calls and zero telemetry, secrets are always printed as <code>[masked]</code>, and <code>ward audit --share --markdown</code> emits anonymous counts only. Apart from installing the <code>ward</code> binary itself, local writes are limited to <code>~/.zshrc</code> (or your shell profile) for the <code>curl</code> install <code>PATH</code> line, <code>~/.config/mise/config.toml</code> (<code>mise use -g</code>), and <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</p>
+        <p><strong>How should I install ward on Apple Silicon macOS versus Intel Mac or Linux?</strong><br>On Apple Silicon macOS, install with <code>brew install whereisdw/ward/ward</code>, <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> (mise 2026.12.18+), or the <code>curl</code> installer. On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code>.</p>
+        <p><strong>What fields are included in ward audit <span class="flag">--json</span> and how are approval rules separated?</strong><br><code>ward audit <span class="flag">--json</span></code> outputs <code>version</code>, <code>days</code> (default 7 for the last 7 days, or pass <code><span class="flag">--days</span> 30</code> for older history), <code>sessions</code>, <code>actions</code> (<code>claude_code</code> and <code>codex</code>), <code>counts</code> (<code>secret_files</code>, <code>secrets_in_context</code>, <code>destructive</code>, <code>network</code>), <code>hosts</code>, and <code>rules_findings</code>, which stays separate from the 4 executed agent action counts. Adding <code><span class="flag">--since-last</span></code> appends <code>since_last</code>, <code>previous_check</code>, <code>checked_at</code>, <code>new_risks</code>, <code>days_checked_7d</code>, and <code>checkpoint_saved</code>.</p>
+        <p><strong>Is ward audit <span class="flag">--json</span> safe to run in local scripts without telemetry or secret leaks?</strong><br>Yes. Plain <code>ward audit</code> and <code>ward audit <span class="flag">--json</span></code> are read-only during a scan with zero network calls and zero telemetry, secrets are always printed as <code>[masked]</code>, and <code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code> emits anonymous counts only. Apart from installing the <code>ward</code> binary itself, local writes are limited to <code>~/.zshrc</code> (or your shell profile) for the <code>curl</code> install <code>PATH</code> line, <code>~/.config/mise/config.toml</code> (<code>mise use <span class="flag">-g</span></code>), and <code>~/.local/state/ward/last-audit.json</code> when you run <code><span class="flag">--since-last</span></code>.</p>
       </section>
     </article>
 
