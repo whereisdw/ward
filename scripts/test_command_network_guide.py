@@ -298,6 +298,8 @@ class CommandNetworkGuideTests(unittest.TestCase):
             "zero telemetry",
             "rules_findings",
             "localhost",
+            "in each working folder of the Claude Code sessions",
+            "Apart from installing the ward binary itself",
             "~/.zshrc",
             "~/.config/mise/config.toml",
             "~/.local/state/ward/last-audit.json",
@@ -313,8 +315,100 @@ class CommandNetworkGuideTests(unittest.TestCase):
             "no writes",
             "pip install",
             "azure",
+            "each session working directory",
         ):
             self.assertNotIn(forbidden, faq_lower, f"#faq contains forbidden {forbidden!r}")
+
+    def test_faq_factual_accuracy_guard_table(self) -> None:
+        def _find_faq_fact_violations(text: str) -> list[str]:
+            hits: list[str] = []
+            if re.search(
+                r"\.claude/settings\.local\.json[^.]{0,120}\b(?:each|every|all)\s+session\s+working\s+(?:director(?:y|ies)|folder)",
+                text,
+                re.IGNORECASE,
+            ):
+                hits.append("settings_local_overbroad_session_scope")
+            for sentence in re.split(r"(?<=[.!])\s+", text):
+                if re.search(
+                    r"\b(?:the only local writes are|local writes are limited to)\b",
+                    sentence,
+                    re.IGNORECASE,
+                ) and not re.search(
+                    r"apart from installing the ward binary",
+                    sentence,
+                    re.IGNORECASE,
+                ):
+                    hits.append("local_writes_omits_ward_binary")
+                if re.search(
+                    r"limited to\s+~/.cargo/bin/ward\b",
+                    sentence,
+                    re.IGNORECASE,
+                ) and "build cache" not in sentence.lower():
+                    hits.append("cargo_writes_omits_build_cache")
+                if (
+                    "Older history? Try: ward audit --days 30" in sentence
+                    and "under 30 days" in sentence.lower()
+                    and "when sessions are found" not in sentence.lower()
+                ):
+                    hits.append("days_30_hint_omits_sessions_found_condition")
+            return hits
+
+        cases = (
+            (
+                "overbroad_each_session_dir",
+                "ward checks .claude/settings.local.json in each session working directory.",
+                ["settings_local_overbroad_session_scope"],
+            ),
+            (
+                "overbroad_all_session_dirs",
+                "ward scans .claude/settings.local.json in all session working directories.",
+                ["settings_local_overbroad_session_scope"],
+            ),
+            (
+                "only_local_writes_missing_binary",
+                "The only local writes are ~/.zshrc and ~/.local/state/ward/last-audit.json.",
+                ["local_writes_omits_ward_binary"],
+            ),
+            (
+                "limited_local_writes_missing_binary",
+                "Local writes are limited to ~/.zshrc and ~/.config/mise/config.toml.",
+                ["local_writes_omits_ward_binary"],
+            ),
+            (
+                "cargo_install_missing_build_cache",
+                "Apart from installing the ward binary itself, local writes are limited to ~/.cargo/bin/ward during Cargo install.",
+                ["cargo_writes_omits_build_cache"],
+            ),
+            (
+                "days_30_hint_missing_sessions_found",
+                "When the scan window is under 30 days, it prints Older history? Try: ward audit --days 30.",
+                ["days_30_hint_omits_sessions_found_condition"],
+            ),
+            (
+                "truthful_complete_faq_statements",
+                "ward checks .claude/settings.local.json in each working folder of the Claude Code sessions. "
+                "Apart from installing the ward binary itself (~/.cargo/bin/ward and Cargo's own build cache), "
+                "the only local writes are ~/.zshrc and ~/.local/state/ward/last-audit.json. "
+                "When sessions are found and the scan window is under 30 days, it prints Older history? Try: ward audit --days 30.",
+                [],
+            ),
+        )
+        for name, sample, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(_find_faq_fact_violations(sample), expected)
+
+        for rel in (
+            "docs/ai-agent-command-network-audit/index.html",
+            "docs/ai-agent-privacy-read-only-audit/index.html",
+            "docs/homebrew-cli-json-audit/index.html",
+            "docs/linux-intel-mac-cargo-audit/index.html",
+        ):
+            raw = (ROOT / rel).read_text(encoding="utf-8")
+            faq_plain = re.sub(
+                r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", _extract_section(raw, "faq")))
+            ).strip()
+            with self.subTest(guide=rel):
+                self.assertEqual(_find_faq_fact_violations(faq_plain), [])
 
 
 if __name__ == "__main__":

@@ -272,7 +272,9 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             "zero network calls",
             "zero telemetry",
             "cargo install --git https://github.com/whereisdw/ward",
-            "~/.cargo/bin/ward",
+            "when sessions are found",
+            "Apart from installing the ward binary itself",
+            "~/.cargo/bin/ward and Cargo's own build cache",
             "~/.zshrc",
             "~/.config/mise/config.toml",
             "~/.local/state/ward/last-audit.json",
@@ -288,6 +290,7 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             "no writes",
             "pip install",
             "azure",
+            "limited to ~/.cargo/bin/ward",
         ):
             self.assertNotIn(forbidden, faq_lower, f"#faq contains forbidden {forbidden!r}")
 

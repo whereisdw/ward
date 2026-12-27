@@ -220,6 +220,7 @@ class HomebrewJsonGuideTest(unittest.TestCase):
             "brew install whereisdw/ward/ward",
             "ward audit --json",
             "rules_findings",
+            "Apart from installing the ward binary itself",
             "~/.zshrc",
             "~/.config/mise/config.toml",
             "~/.local/state/ward/last-audit.json",
