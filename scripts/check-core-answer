@@ -696,23 +696,35 @@ class SandboxNetworkMonitor:
             "%Y-%m-%d %H:%M:%S"
         )
 
-        predicate = f'eventMessage CONTAINS "{self.session_token}"'
-        self._proc = subprocess.Popen(
-            [log_bin, "stream", "--style", "ndjson", "--predicate", predicate],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-        )
-        self._reader = threading.Thread(target=self._read_loop, daemon=True)
-        self._reader.start()
-        time.sleep(0.1)
+        predicate = f'process == "kernel" AND eventMessage CONTAINS "{self.session_token}"'
+        for _spawn_attempt in range(3):
+            self._proc = subprocess.Popen(
+                [log_bin, "stream", "--style", "ndjson", "--predicate", predicate],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            self._reader = threading.Thread(target=self._read_loop, daemon=True)
+            self._reader.start()
+            time.sleep(0.1)
 
-        for attempt in range(30):
-            btok = self._fire_barrier(f"init_{attempt}")
-            if self._wait_for_token(btok, timeout=0.15):
-                return
-        self.close()
+            stream_ready = False
+            for attempt in range(30):
+                btok = self._fire_barrier(f"init_{_spawn_attempt}_{attempt}")
+                if self._wait_for_token(btok, timeout=0.15):
+                    stream_ready = True
+                    break
+            if stream_ready:
+                # Warm up network-outbound Seatbelt log delivery before returning;
+                # a freshly spawned macOS `log stream` can occasionally receive
+                # file-read-metadata barriers while dropping network* denials.
+                # Respawning a fresh `log stream` clears the wedged stream.
+                for attempt in range(2):
+                    ntok = self._fire_network_warmup(f"net_{_spawn_attempt}_{attempt}")
+                    if self._wait_for_token(ntok, timeout=0.4):
+                        return
+            self.close()
         raise RuntimeError(
             "macOS sandbox log stream did not become ready within timeout"
         )
@@ -755,6 +767,27 @@ class SandboxNetworkMonitor:
             timeout=5,
         )
         return btok
+
+    def _fire_network_warmup(self, tag: str) -> str:
+        safe_tag = _SAFE_TOKEN_RE.sub("_", tag)
+        ntok = f"{self.session_token}_WARMUP_{safe_tag}"
+        profile = build_no_network_sandbox_profile(ntok)
+        sandbox_exec = _resolve_sandbox_exec()
+        subprocess.run(
+            [
+                sandbox_exec,
+                "-p",
+                profile,
+                sys.executable,
+                "-c",
+                "import socket\ntry:\n socket.create_connection(('127.0.0.1', 80), timeout=0.2)\nexcept Exception:\n pass\n",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        return ntok
 
     def _wait_for_token(self, token: str, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
@@ -819,8 +852,16 @@ class SandboxNetworkMonitor:
     ) -> List[str]:
         if sys.platform != "darwin" or not _is_executable(pathlib.Path(self._log_bin)):
             return []
-        predicate = f'eventMessage CONTAINS "{self.session_token}"'
+        predicate = f'process == "kernel" AND eventMessage CONTAINS "{self.session_token}"'
         start_ts = self._batch_start_time or self._start_time
+        retry_secs = max(30, int(timeout) + 15)
+        try:
+            parsed_start = dt.datetime.strptime(start_ts, "%Y-%m-%d %H:%M:%S")
+            elapsed = int((dt.datetime.now() - parsed_start).total_seconds())
+            if elapsed > 0:
+                retry_secs = max(retry_secs, elapsed + int(timeout) + 10)
+        except ValueError:
+            pass
         attempts = (
             [
                 self._log_bin,
@@ -838,7 +879,7 @@ class SandboxNetworkMonitor:
                 "show",
                 "--no-backtrace",
                 "--last",
-                "10s",
+                f"{retry_secs}s",
                 "--style",
                 "ndjson",
                 "--predicate",

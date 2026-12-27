@@ -480,12 +480,24 @@ class CheckCoreAnswerTest(unittest.TestCase):
                 self.assertGreaterEqual(first_timeout, 15)
                 start_idx = first_cmd.index("--start")
                 self.assertEqual(first_cmd[start_idx + 1], expected_start_arg)
+                pred_idx = first_cmd.index("--predicate")
+                self.assertIn('process == "kernel"', first_cmd[pred_idx + 1])
 
                 if expect_last_retry:
                     retry_cmd, retry_timeout = recorded[1]
                     self.assertIn("--last", retry_cmd)
                     self.assertIn("--no-backtrace", retry_cmd)
                     self.assertGreaterEqual(retry_timeout, 15)
+                    last_idx = retry_cmd.index("--last")
+                    last_arg = retry_cmd[last_idx + 1]
+                    self.assertTrue(last_arg.endswith("s"), f"unexpected --last arg: {last_arg!r}")
+                    self.assertGreater(
+                        int(last_arg[:-1]),
+                        first_timeout,
+                        f"--last window {last_arg!r} must exceed first attempt timeout {first_timeout}s",
+                    )
+                    retry_pred_idx = retry_cmd.index("--predicate")
+                    self.assertIn('process == "kernel"', retry_cmd[retry_pred_idx + 1])
 
     def test_crash_report_detector_catches_spawned_pid_and_ignores_unrelated(self):
         with tempfile.TemporaryDirectory() as tmp:
