@@ -86,7 +86,7 @@
         "name": "Which session logs and default time window does ward audit scan on Linux and Intel Mac?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "ward scans Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) session logs from the last 7 days by default. In default text output (not --json, --share, or --since-last), when sessions are found and the scan window is under 30 days, it prints Older history? Try: ward audit --days 30 so you can expand the lookback when needed."
+          "text": "ward scans Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) session logs from the last 7 days by default. In default text output (not --json, --share, or --since-last delta runs), when sessions are found and the scan window is under 30 days, it prints Older history? Try: ward audit --days 30 so you can expand the lookback when needed."
         }
       },
       {
@@ -222,6 +222,11 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    code.flag {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
     pre {
       margin: 10px 0;
       padding: 12px 14px;
@@ -335,18 +340,18 @@
         <p>Or install via <strong>mise</strong> on Apple Silicon macOS (<code>mise 2026.12.18+</code> / <code>aqua-registry v4.611.0</code>; <code>mise use -g</code> adds a tool entry to <code>~/.config/mise/config.toml</code>):</p>
         <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. Installing via Cargo writes only <code>~/.cargo/bin/ward</code> and Cargo's own build cache without touching your shell profile; on Apple Silicon macOS, the <code>curl</code> installer appends a <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed, and <code>mise use -g</code> adds a tool entry to <code>~/.config/mise/config.toml</code>. Beyond install, the only local write is a small checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only audit guide</a> for full details.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. Installing via Cargo writes only <code>~/.cargo/bin/ward</code> and Cargo's own build cache without touching your shell profile; on Apple Silicon macOS, the <code>curl</code> installer appends a <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed, and <code>mise use -g</code> adds a tool entry to <code>~/.config/mise/config.toml</code>. Beyond install, the only local write is a small checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code class="flag">ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only audit guide</a> for full details.
         </p>
       </section>
 
       <section id="linux-intel-commands">
         <h2>Run local audits, daily deltas, and JSON exports</h2>
-        <p>After Cargo places <code>ward</code> in <code>~/.cargo/bin</code>, <code>ward audit</code> scans the last 7 days (7-day default in <code>cargo install --git</code> builds and <code>v0.1.69+</code>). In default text output (not with <code>--json</code>, <code>--share</code>, or <code>--since-last</code> delta runs), when sessions are found in a window under 30 days, <code>ward</code> prints <code>Older history? Try: ward audit --days 30</code> so you can widen the scan on demand:</p>
+        <p>After Cargo places <code>ward</code> in <code>~/.cargo/bin</code>, <code>ward audit</code> scans the last 7 days (7-day default in <code>cargo install --git</code> builds and <code>v0.1.69+</code>). In default text output (not with <code class="flag">--json</code>, <code class="flag">--share</code>, or <code class="flag">--since-last</code> delta runs), when sessions are found in a window under 30 days, <code>ward</code> prints <code>Older history? Try: ward audit --days 30</code> so you can widen the scan on demand:</p>
         <p class="cmd-label">scan the last 7 days (7-day default, read-only)</p>
       <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       <p class="cmd-label">explicit 7-day window</p>
       <div class="cmd-box"><pre><code>ward audit --days 7</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
-      <p class="cmd-label">widen the scan to the last 30 days (<code>--days 30</code>)</p>
+      <p class="cmd-label">widen the scan to the last 30 days (<code class="flag">--days 30</code>)</p>
       <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       <p class="cmd-label">show only new risks since your previous local checkpoint</p>
       <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
@@ -377,8 +382,8 @@
       <section id="faq">
         <h2>Frequently asked questions</h2>
         <p><strong>Why do Linux and Intel Mac users install ward with cargo install --git?</strong><br>Prebuilt release binaries target Apple Silicon macOS only, where you can use <code>curl</code>, <code>brew install whereisdw/ward/ward</code>, or <code>mise use -g aqua:whereisdw/ward</code> (mise 2026.12.18+). On Linux and Intel Mac, <code>cargo install --git https://github.com/whereisdw/ward</code> builds the binary from source into <code>~/.cargo/bin/ward</code> and updates Cargo's build cache without editing your shell profile.</p>
-        <p><strong>Which session logs and default time window does ward audit scan on Linux and Intel Mac?</strong><br><code>ward</code> scans Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) session logs from the last 7 days by default. In default text output (not <code>--json</code>, <code>--share</code>, or <code>--since-last</code>), when sessions are found and the scan window is under 30 days, it prints <code>Older history? Try: ward audit --days 30</code> so you can expand the lookback when needed.</p>
-        <p><strong>Does a Cargo-built ward binary send telemetry or write local files during a scan?</strong><br>No. Plain <code>ward audit</code> is read-only during a scan with zero network calls and zero telemetry, and detected secrets are always printed as <code>[masked]</code>. Apart from installing the <code>ward</code> binary itself (<code>~/.cargo/bin/ward</code> and Cargo's own build cache during Cargo install, or the <code>curl</code>/Homebrew/mise binary on Apple Silicon macOS), local writes are limited to <code>~/.zshrc</code> (or your shell profile) for the <code>curl</code> installer <code>PATH</code> line, <code>~/.config/mise/config.toml</code> (<code>mise use -g</code>), and <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</p>
+        <p><strong>Which session logs and default time window does ward audit scan on Linux and Intel Mac?</strong><br><code>ward</code> scans Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) session logs from the last 7 days by default. In default text output (not <code class="flag">--json</code>, <code class="flag">--share</code>, or <code class="flag">--since-last</code> delta runs), when sessions are found and the scan window is under 30 days, it prints <code>Older history? Try: ward audit --days 30</code> so you can expand the lookback when needed.</p>
+        <p><strong>Does a Cargo-built ward binary send telemetry or write local files during a scan?</strong><br>No. Plain <code>ward audit</code> is read-only during a scan with zero network calls and zero telemetry, and detected secrets are always printed as <code>[masked]</code>. Apart from installing the <code>ward</code> binary itself (<code>~/.cargo/bin/ward</code> and Cargo's own build cache during Cargo install, or the <code>curl</code>/Homebrew/mise binary on Apple Silicon macOS), local writes are limited to <code>~/.zshrc</code> (or your shell profile) for the <code>curl</code> installer <code>PATH</code> line, <code>~/.config/mise/config.toml</code> (<code>mise use -g</code>), and <code>~/.local/state/ward/last-audit.json</code> when you run <code class="flag">--since-last</code>.</p>
       </section>
     </article>
 

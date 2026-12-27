@@ -107,9 +107,9 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             "Older history? Try: ward audit --days 30",
             "default text output",
             "under 30 days",
-            "<code>--json</code>",
-            "<code>--share</code>",
-            "<code>--since-last</code>",
+            '<code class="flag">--json</code>',
+            '<code class="flag">--share</code>',
+            '<code class="flag">--since-last</code>',
         ):
             self.assertIn(
                 token,
@@ -273,6 +273,7 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             "zero telemetry",
             "cargo install --git https://github.com/whereisdw/ward",
             "when sessions are found",
+            "--since-last delta runs",
             "Apart from installing the ward binary itself",
             "~/.cargo/bin/ward and Cargo's own build cache",
             "~/.zshrc (or your shell profile)",
@@ -292,8 +293,62 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             "pip install",
             "azure",
             "limited to ~/.cargo/bin/ward",
+            "or --since-last)",
         ):
             self.assertNotIn(forbidden, faq_lower, f"#faq contains forbidden {forbidden!r}")
+
+    def test_short_flags_nowrap_and_long_commands_wrap_across_updated_faq_guides(self) -> None:
+        short_flags = {
+            "--since-last",
+            "--json",
+            "--share",
+            "--days",
+            "--days 30",
+            "--days 90",
+            "--days N",
+            "-l",
+            "ward audit --since-last",
+            "ward audit --days 30",
+        }
+        guides = (
+            REPO_ROOT / "docs" / "linux-intel-mac-cargo-audit" / "index.html",
+            REPO_ROOT / "docs" / "raycast-ai-agent-audit" / "index.html",
+            REPO_ROOT / "docs" / "ai-agent-secret-leak-check" / "index.html",
+        )
+        for path in guides:
+            doc = path.read_text(encoding="utf-8")
+            with self.subTest(guide=path.parent.name):
+                # Base inline code keeps anywhere/break-word wrapping for long commands
+                self.assertRegex(
+                    doc,
+                    r"\n\s*code\s*\{[^}]*overflow-wrap:\s*anywhere;[^}]*word-break:\s*break-word;",
+                )
+                # Short flags disable hyphen/line splitting
+                self.assertRegex(
+                    doc,
+                    r"code\.flag\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow-wrap:\s*normal;[^}]*word-break:\s*normal;",
+                )
+                no_pre = re.sub(r"<pre>.*?</pre>", "", doc, flags=re.DOTALL)
+                # No short flag in prose/#faq should remain unwrapped without class="flag"
+                plain_codes = re.findall(r"<code>([^<]+)</code>", no_pre)
+                unmarked = [c for c in plain_codes if c in short_flags]
+                self.assertEqual(unmarked, [], msg=f"{path.parent.name}: short flags missing class=flag: {unmarked}")
+                # Every class="flag" element must stay short enough to never overflow 390px
+                flag_codes = re.findall(r'<code\s+class="flag">([^<]+)</code>', no_pre)
+                self.assertGreater(len(flag_codes), 0)
+                for code_text in flag_codes:
+                    self.assertLessEqual(
+                        len(html.unescape(code_text)),
+                        24,
+                        msg=f"{path.parent.name}: code.flag too wide for 390px: {code_text!r}",
+                    )
+                # Long commands/paths must remain plain <code> so they wrap cleanly at 390px
+                self.assertIn("<code>~/.local/state/ward/last-audit.json</code>", no_pre)
+                self.assertIn("<code>Older history? Try: ward audit --days 30</code>", no_pre)
+                self.assertTrue(
+                    any(len(html.unescape(c)) >= 35 for c in plain_codes),
+                    msg=f"{path.parent.name}: expected long inline <code> without class=flag",
+                )
 
 
 if __name__ == "__main__":
