@@ -671,6 +671,7 @@ class SandboxNetworkMonitor:
         self._start_time = (dt.datetime.now() - dt.timedelta(seconds=2)).strftime(
             "%Y-%m-%d %H:%M:%S"
         )
+        self._batch_start_time: Optional[str] = None
 
     def __enter__(self) -> "SandboxNetworkMonitor":
         self.start()
@@ -767,6 +768,10 @@ class SandboxNetworkMonitor:
                 self._cond.wait(timeout=min(0.05, remaining))
 
     def next_token(self, label: str) -> str:
+        if self._batch_start_time is None:
+            self._batch_start_time = (
+                dt.datetime.now() - dt.timedelta(seconds=2)
+            ).strftime("%Y-%m-%d %H:%M:%S")
         self._seq += 1
         safe_label = _SAFE_TOKEN_RE.sub("_", label)
         return f"{self.session_token}_{self._seq}_{safe_label}"
@@ -805,30 +810,59 @@ class SandboxNetworkMonitor:
                 "macOS sandbox log stream did not receive barrier event"
             )
 
-    def _query_log_show(self, _tokens: Sequence[str]) -> List[str]:
+    def _query_log_show(
+        self,
+        _tokens: Sequence[str],
+        *,
+        runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+        timeout: float = 15.0,
+    ) -> List[str]:
         if sys.platform != "darwin" or not _is_executable(pathlib.Path(self._log_bin)):
             return []
         predicate = f'eventMessage CONTAINS "{self.session_token}"'
-        try:
-            proc = subprocess.run(
-                [
-                    self._log_bin,
-                    "show",
-                    "--start",
-                    self._start_time,
-                    "--style",
-                    "ndjson",
-                    "--predicate",
-                    predicate,
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=5,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return []
-        if proc.returncode != 0 or not proc.stdout:
+        start_ts = self._batch_start_time or self._start_time
+        attempts = (
+            [
+                self._log_bin,
+                "show",
+                "--no-backtrace",
+                "--start",
+                start_ts,
+                "--style",
+                "ndjson",
+                "--predicate",
+                predicate,
+            ],
+            [
+                self._log_bin,
+                "show",
+                "--no-backtrace",
+                "--last",
+                "10s",
+                "--style",
+                "ndjson",
+                "--predicate",
+                predicate,
+            ],
+        )
+        proc: Optional[subprocess.CompletedProcess] = None
+        for idx, cmd in enumerate(attempts):
+            try:
+                proc = runner(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=timeout,
+                )
+                break
+            except subprocess.TimeoutExpired:
+                if idx == len(attempts) - 1:
+                    return []
+                continue
+            except (OSError, subprocess.SubprocessError):
+                return []
+        if proc is None or proc.returncode != 0 or not proc.stdout:
             return []
         messages: List[str] = []
         for raw_line in proc.stdout.splitlines():
@@ -869,8 +903,8 @@ class SandboxNetworkMonitor:
         self,
         timeout: float = 2.0,
         *,
-        drain_delay: float = 1.0,
-        settle_delay: float = 0.2,
+        drain_delay: float = 1.5,
+        settle_delay: float = 0.3,
         watch_tokens: Sequence[str] = (),
     ) -> None:
         """Ensure all Sandbox log events emitted before this call are received.
@@ -884,26 +918,30 @@ class SandboxNetworkMonitor:
         """
         if sys.platform != "darwin":
             return
-        if watch_tokens:
-            if self._wait_for_any_token(watch_tokens, timeout=drain_delay):
-                self._sync_barrier("flush", timeout=timeout)
-                return
-        elif drain_delay > 0:
-            time.sleep(drain_delay)
-        self._sync_barrier("flush", timeout=timeout)
-        if watch_tokens and (
-            self._has_any_token(watch_tokens) or self._ingest_log_show(watch_tokens)
-        ):
-            return
-        if settle_delay > 0:
+        try:
             if watch_tokens:
-                if self._wait_for_any_token(watch_tokens, timeout=settle_delay):
+                if self._wait_for_any_token(watch_tokens, timeout=drain_delay):
+                    self._sync_barrier("flush", timeout=timeout)
                     return
-            else:
-                time.sleep(settle_delay)
-            self._sync_barrier("flush_confirm", timeout=timeout)
-            if watch_tokens and not self._has_any_token(watch_tokens):
-                self._ingest_log_show(watch_tokens)
+            elif drain_delay > 0:
+                time.sleep(drain_delay)
+            self._sync_barrier("flush", timeout=timeout)
+            if watch_tokens and (
+                self._has_any_token(watch_tokens)
+                or self._ingest_log_show(watch_tokens)
+            ):
+                return
+            if settle_delay > 0:
+                if watch_tokens:
+                    if self._wait_for_any_token(watch_tokens, timeout=settle_delay):
+                        return
+                else:
+                    time.sleep(settle_delay)
+                self._sync_barrier("flush_confirm", timeout=timeout)
+                if watch_tokens and not self._has_any_token(watch_tokens):
+                    self._ingest_log_show(watch_tokens)
+        finally:
+            self._batch_start_time = None
 
     def violations_for(self, token: str) -> List[str]:
         """Return formatted Seatbelt denial lines matching the given token."""

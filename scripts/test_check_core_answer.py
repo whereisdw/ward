@@ -347,6 +347,146 @@ class CheckCoreAnswerTest(unittest.TestCase):
                 self.assertEqual(total_hits, expected_hits)
                 self.assertEqual(len(show_calls), expected_show_calls)
 
+    def test_query_log_show_uses_narrow_batch_window_no_backtrace_and_retries_timeout_table(self):
+        if sys.platform != "darwin":
+            self.skipTest("SandboxNetworkMonitor._query_log_show is darwin-only")
+
+        cases = [
+            (
+                "uses_batch_start_time_and_no_backtrace_with_15s_timeout",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [
+                    subprocess.CompletedProcess(
+                        ["log"],
+                        0,
+                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
+                        "",
+                    )
+                ],
+                1,
+                1,
+                "2026-12-27 21:00:25",
+                False,
+            ),
+            (
+                "retries_with_last_10s_after_first_timeout_and_recovers",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [
+                    subprocess.TimeoutExpired(cmd=["log"], timeout=15),
+                    subprocess.CompletedProcess(
+                        ["log"],
+                        0,
+                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
+                        "",
+                    ),
+                ],
+                2,
+                1,
+                "2026-12-27 21:00:25",
+                True,
+            ),
+            (
+                "both_attempts_timeout_returns_empty_without_crash",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [
+                    subprocess.TimeoutExpired(cmd=["log"], timeout=15),
+                    subprocess.TimeoutExpired(cmd=["log"], timeout=15),
+                ],
+                2,
+                0,
+                "2026-12-27 21:00:25",
+                True,
+            ),
+            (
+                "falls_back_to_session_start_time_when_no_batch_start",
+                "2026-12-27 21:00:00",
+                None,
+                [
+                    subprocess.CompletedProcess(
+                        ["log"],
+                        0,
+                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
+                        "",
+                    )
+                ],
+                1,
+                1,
+                "2026-12-27 21:00:00",
+                False,
+            ),
+            (
+                "nonzero_returncode_returns_empty",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [subprocess.CompletedProcess(["log"], 1, "", "err")],
+                1,
+                0,
+                "2026-12-27 21:00:25",
+                False,
+            ),
+            (
+                "ignores_non_json_filter_header_and_keeps_matching_ndjson",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [
+                    subprocess.CompletedProcess(
+                        ["log"],
+                        0,
+                        'Filtering the log data using "composedMessage CONTAINS ..."\n'
+                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
+                        "",
+                    )
+                ],
+                1,
+                2,
+                "2026-12-27 21:00:25",
+                False,
+            ),
+        ]
+
+        for (
+            label,
+            session_start,
+            batch_start,
+            outcomes,
+            expected_calls,
+            expected_msgs,
+            expected_start_arg,
+            expect_last_retry,
+        ) in cases:
+            with self.subTest(case=label):
+                mon = self.mod.SandboxNetworkMonitor()
+                mon._start_time = session_start
+                mon._batch_start_time = batch_start
+                recorded: List[Tuple[List[str], float]] = []
+                outcome_iter = iter(outcomes)
+
+                def fake_run(cmd, **kwargs):
+                    recorded.append((list(cmd), kwargs.get("timeout", 0)))
+                    nxt = next(outcome_iter)
+                    if isinstance(nxt, BaseException):
+                        raise nxt
+                    return nxt
+
+                msgs = mon._query_log_show(("TOK_1",), runner=fake_run)
+                self.assertEqual(len(recorded), expected_calls)
+                self.assertEqual(len(msgs), expected_msgs)
+
+                first_cmd, first_timeout = recorded[0]
+                self.assertIn("--no-backtrace", first_cmd)
+                self.assertGreaterEqual(first_timeout, 15)
+                start_idx = first_cmd.index("--start")
+                self.assertEqual(first_cmd[start_idx + 1], expected_start_arg)
+
+                if expect_last_retry:
+                    retry_cmd, retry_timeout = recorded[1]
+                    self.assertIn("--last", retry_cmd)
+                    self.assertIn("--no-backtrace", retry_cmd)
+                    self.assertGreaterEqual(retry_timeout, 15)
+
     def test_crash_report_detector_catches_spawned_pid_and_ignores_unrelated(self):
         with tempfile.TemporaryDirectory() as tmp:
             reports_dir = pathlib.Path(tmp)
