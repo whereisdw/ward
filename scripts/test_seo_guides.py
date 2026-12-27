@@ -859,5 +859,91 @@ class SeoGuideTests(unittest.TestCase):
                         msg=f"{slug} box #{idx}: zsh -f -n failed ({res.stderr.strip()}) for {text!r}",
                     )
 
+    def test_install_command_precedes_first_ward_command_across_all_guides(self) -> None:
+        guide_paths = sorted((ROOT / "docs").glob("*/index.html"))
+        self.assertGreaterEqual(len(guide_paths), 14)
+
+        general_install_markers = (
+            ONE_LINE_INSTALL,
+            BREW_INSTALL,
+            CARGO_GIT_INSTALL,
+            "mise use -g aqua:whereisdw/ward",
+        )
+        own_install_markers = {
+            "claude-code-plugin": ("/plugin marketplace add whereisdw/ward",),
+            "raycast-ai-agent-audit": ("gh repo clone whereisdw/raycast-ward",),
+        }
+        top_curl_guides = {
+            "claude-code-overnight-audit",
+            "claude-code-settings-local-audit",
+            "daily-ai-agent-audit",
+        }
+
+        for path in guide_paths:
+            slug = path.parent.name
+            html = path.read_text(encoding="utf-8")
+            with self.subTest(slug=slug):
+                m_h1 = re.search(r"</h1>", html, flags=re.IGNORECASE)
+                self.assertIsNotNone(m_h1, msg=f"{slug}: missing </h1>")
+                assert m_h1 is not None
+                after_h1 = html[m_h1.end() :]
+                raw_boxes = re.findall(
+                    r'<div\s+class="cmd-box"><pre><code[^>]*>(.*?)</code></pre>'
+                    r'<button\s+type="button"\s+class="copy-btn"\s+data-copy-pre\b[^>]*>Copy</button></div>',
+                    after_h1,
+                    flags=re.S,
+                )
+                cmds = [html_lib.unescape(re.sub(r"<[^>]+>", "", b)).strip() for b in raw_boxes]
+                self.assertGreater(len(cmds), 0, msg=f"{slug}: expected >= 1 command box after <h1>")
+
+                first_ward_idx = next(
+                    (i for i, cmd in enumerate(cmds) if re.search(r"(^|\s|&&|\|)ward\s", cmd)),
+                    None,
+                )
+                markers = own_install_markers.get(slug, general_install_markers)
+                first_install_idx = next(
+                    (i for i, cmd in enumerate(cmds) if any(m in cmd for m in markers)),
+                    None,
+                )
+
+                self.assertIsNotNone(
+                    first_install_idx,
+                    msg=f"{slug}: missing install command box matching {markers!r}",
+                )
+                assert first_install_idx is not None
+                if slug in own_install_markers:
+                    self.assertEqual(
+                        first_install_idx,
+                        0,
+                        msg=f"{slug}: own install command must be the first box after <h1>, got {cmds[0]!r}",
+                    )
+                if first_ward_idx is not None:
+                    self.assertLess(
+                        first_install_idx,
+                        first_ward_idx,
+                        msg=(
+                            f"{slug}: install command (box #{first_install_idx}) must appear before "
+                            f"first ward command (box #{first_ward_idx}: {cmds[first_ward_idx]!r})"
+                        ),
+                    )
+
+                if slug in top_curl_guides:
+                    self.assertEqual(
+                        cmds[0],
+                        ONE_LINE_INSTALL,
+                        msg=f"{slug}: first command box after <h1> must be curl one-line install, got {cmds[0]!r}",
+                    )
+                    m_quick = re.search(
+                        r'<section\b[^>]*\bid="quick-install"[^>]*>(.*?)</section>',
+                        after_h1,
+                        flags=re.S,
+                    )
+                    self.assertIsNotNone(m_quick, msg=f"{slug}: missing #quick-install section")
+                    assert m_quick is not None
+                    quick_html = m_quick.group(1)
+                    self.assertIn("Apple Silicon", quick_html, msg=f"{slug}: #quick-install must state Apple Silicon")
+                    self.assertIn('href="#install"', quick_html, msg=f"{slug}: #quick-install must link to #install")
+                    self.assertRegex(html, r'\bid="install"', msg=f"{slug}: missing id=\"install\" anchor target")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

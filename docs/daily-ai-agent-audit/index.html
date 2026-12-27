@@ -292,6 +292,11 @@
         When Claude Code or OpenAI Codex CLI runs overnight or unattended, you want a 2-second morning check that shows only what changed since yesterday. <code>ward audit --since-last</code> scans local session logs read-only with zero network calls and zero telemetry, highlighting new destructive commands, network calls, secret-file touches, and <code>[masked]</code> secrets.
       </p>
 
+      <section id="quick-install">
+        <p class="cmd-label" style="margin-top:0"><strong>Install ward (Apple Silicon macOS)</strong> — Homebrew, mise, Raycast, Intel Mac, or Linux? <a href="#install">See other install options</a>.</p>
+        <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      </section>
+
       <section id="daily-commands">
         <h2>Morning delta check &amp; reporting commands</h2>
         <p class="cmd-label">show only new risks since your previous local checkpoint</p>
@@ -334,7 +339,7 @@
       </section>
 
       <section id="install-options">
-        <h2>Install ward (Apple Silicon, Homebrew, mise, Raycast, Intel Mac &amp; Linux)</h2>
+        <h2 id="install">Install ward (Apple Silicon, Homebrew, mise, Raycast, Intel Mac &amp; Linux)</h2>
         <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified):</p>
         <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>

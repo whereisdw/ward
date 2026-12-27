@@ -460,7 +460,6 @@ class OvernightAuditGuideTests(unittest.TestCase):
             "ward audit",
             "ward audit --days 30",
             "Older history? Try: ward audit --days 30",
-            "ward audit --since-last --share",
             "&amp;&amp;",
             "||",
             ";",
@@ -495,6 +494,39 @@ class OvernightAuditGuideTests(unittest.TestCase):
                 match = pattern.search(self.plain)
                 if match is not None:
                     self.fail(f"all-0010 violation: {reason} (matched {match.group(0)!r})")
+
+    def test_quick_install_first_and_no_duplicate_share_box_or_eight_guide_wall(self) -> None:
+        after_h1 = self.html.split("</h1>", 1)[1]
+        boxes = [
+            html_lib.unescape(re.sub(r"<[^>]+>", "", b)).strip()
+            for b in re.findall(
+                r'<div\s+class="cmd-box"><pre><code[^>]*>(.*?)</code></pre>'
+                r'<button\s+type="button"\s+class="copy-btn"\s+data-copy-pre\b[^>]*>Copy</button></div>',
+                after_h1,
+                flags=re.S,
+            )
+        ]
+        self.assertGreater(len(boxes), 0)
+        self.assertEqual(
+            boxes[0],
+            f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh",
+        )
+        quick_sec = _section_html(self.html, "quick-install")
+        self.assertIn("Apple Silicon", quick_sec)
+        self.assertIn('href="#install"', quick_sec)
+        self.assertRegex(self.html, r'\bid="install"')
+
+        scan_sec = _section_html(self.html, "default-7-day-scan")
+        scan_boxes = [
+            html_lib.unescape(re.sub(r"<[^>]+>", "", b)).strip()
+            for b in re.findall(r'<div\s+class="cmd-box"><pre><code[^>]*>(.*?)</code></pre>', scan_sec, flags=re.S)
+        ]
+        self.assertNotIn("ward audit --since-last --share", scan_boxes)
+        m_related = re.search(r"Explore related workflows in the .*?</p>", scan_sec, flags=re.S)
+        self.assertIsNotNone(m_related)
+        assert m_related is not None
+        related_links = re.findall(r'<a\s+href="\.\./[^"]+">', m_related.group(0))
+        self.assertEqual(len(related_links), 3, msg=f"expected 3 related guide links, got {len(related_links)}")
 
 
 if __name__ == "__main__":

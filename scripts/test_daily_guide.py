@@ -164,6 +164,27 @@ class DailyGuideTests(unittest.TestCase):
             with self.subTest(disclosed_write=token):
                 self.assertIn(token, section)
 
+    def test_quick_install_box_precedes_first_ward_command(self) -> None:
+        after_h1 = self.html.split("</h1>", 1)[1]
+        boxes = [
+            re.sub(r"<[^>]+>", "", b).strip()
+            for b in re.findall(
+                r'<div\s+class="cmd-box"><pre><code[^>]*>(.*?)</code></pre>'
+                r'<button\s+type="button"\s+class="copy-btn"\s+data-copy-pre\b[^>]*>Copy</button></div>',
+                after_h1,
+                flags=re.S,
+            )
+        ]
+        self.assertGreater(len(boxes), 0)
+        self.assertEqual(
+            boxes[0],
+            "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
+        )
+        quick_sec = _section_html(self.html, "quick-install")
+        self.assertIn("Apple Silicon", quick_sec)
+        self.assertIn('href="#install"', quick_sec)
+        self.assertRegex(self.html, r'\bid="install"')
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
