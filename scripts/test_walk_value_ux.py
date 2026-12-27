@@ -155,7 +155,7 @@ esac
             env=env,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=20,
         )
 
     def test_run_with_first_output_stderr_pty_gives_child_tty(self) -> None:

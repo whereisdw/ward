@@ -80,7 +80,7 @@ class WalkFlakyHostTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=10,
         )
         return res, shot_dir
 
@@ -155,7 +155,7 @@ cp "{png_src}" "$shot"
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=10,
             )
             self.assertNotEqual(res.returncode, 0)
             self.assertNotIn("Traceback", res.stderr)
@@ -226,7 +226,7 @@ echo "ward installed: $HOME/.local/bin/ward"
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=60,
+                        timeout=10,
                     )
                     self.assertNotEqual(res.returncode, 0)
                     self.assertNotIn("Traceback", res.stderr)

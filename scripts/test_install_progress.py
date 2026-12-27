@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Offline tests verifying install.sh emits immediate stderr progress stages."""
-from collections.abc import Callable
 import hashlib
 import os
 import pathlib
@@ -22,12 +21,7 @@ def _make_exec(path: pathlib.Path, content: str) -> pathlib.Path:
     return path
 
 
-def _stream_run(
-    cmd: list[str],
-    env: dict[str, str],
-    timeout: float = 60.0,
-    on_stderr: Callable[[str], None] | None = None,
-) -> tuple[int, str, str, int | None]:
+def _stream_run(cmd: list[str], env: dict[str, str], timeout: float = 15.0) -> tuple[int, str, str, int | None]:
     t0 = time.monotonic()
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     assert proc.stdout is not None and proc.stderr is not None
@@ -56,8 +50,6 @@ def _stream_run(
                     if first_err_ms is None:
                         first_err_ms = int((time.monotonic() - t0) * 1000)
                     err_chunks.append(chunk)
-                    if on_stderr is not None:
-                        on_stderr(b"".join(err_chunks).decode("utf-8", errors="replace"))
         rc = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
     finally:
         sel.close()
@@ -72,7 +64,7 @@ def _stream_run(
 
 
 class InstallProgressTests(unittest.TestCase):
-    def _prepare_mock_env(self, tmp: pathlib.Path, *, curl_gate: pathlib.Path | None = None) -> dict[str, str]:
+    def _prepare_mock_env(self, tmp: pathlib.Path, *, curl_delay: float = 0.0) -> dict[str, str]:
         home = tmp / "home"
         home.mkdir()
         mock_bin = tmp / "mock-bin"
@@ -99,11 +91,7 @@ echo "Read-only. Nothing left this Mac."
 if [ "$1" = "-s" ]; then echo "Darwin"; else echo "arm64"; fi
 """,
         )
-        gate_cmd = (
-            f'while [ ! -f "{curl_gate}" ]; do sleep 0.02; done\n'
-            if curl_gate is not None
-            else ""
-        )
+        delay_cmd = f"sleep {curl_delay}\n" if curl_delay > 0 else ""
         _make_exec(
             mock_bin / "curl",
             f"""#!/bin/sh
@@ -119,7 +107,7 @@ while [ $# -gt 0 ]; do
 done
 case "$url" in
   *.sha256) cp "{sha_file}" "$out" ;;
-  *) {gate_cmd}cp "{tarball}" "$out" ;;
+  *) {delay_cmd}cp "{tarball}" "$out" ;;
 esac
 """,
         )
@@ -132,27 +120,17 @@ esac
     def test_install_sh_emits_three_progress_stages_to_stderr_immediately(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-inst-prog-") as td:
             tmp = pathlib.Path(td)
-            curl_gate = tmp / "curl.release"
-            env = self._prepare_mock_env(tmp, curl_gate=curl_gate)
-            saw_downloading_before_release = False
-
-            def release_on_downloading(acc: str) -> None:
-                nonlocal saw_downloading_before_release
-                if not curl_gate.exists() and "downloading" in acc.lower():
-                    saw_downloading_before_release = True
-                    curl_gate.write_text("go\n", encoding="utf-8")
-
-            rc, out, err, first_err_ms = _stream_run(
-                ["/bin/sh", str(INSTALL_SH)], env, on_stderr=release_on_downloading
-            )
+            env = self._prepare_mock_env(tmp, curl_delay=0.8)
+            t0 = time.monotonic()
+            rc, out, err, first_err_ms = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+            total_ms = int((time.monotonic() - t0) * 1000)
 
             self.assertEqual(rc, 0, msg=f"out={out!r} err={err!r}")
             self.assertIsNotNone(first_err_ms, msg=f"expected stderr progress, got err={err!r}")
-            self.assertTrue(
-                saw_downloading_before_release,
-                msg=f"expected 'Downloading' on stderr before mock curl was released: err={err!r}",
-            )
-            self.assertTrue(curl_gate.exists())
+            assert first_err_ms is not None
+            self.assertLessEqual(first_err_ms, 2000, msg=f"first stderr progress took {first_err_ms}ms (expected <= 2000ms)")
+            self.assertLess(first_err_ms, total_ms - 300, msg=f"progress ({first_err_ms}ms) did not stream before curl finished ({total_ms}ms)")
+            self.assertGreaterEqual(total_ms, 700)
 
             err_lower = err.lower()
             i_dl = err_lower.find("downloading")
@@ -222,7 +200,7 @@ esac
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=60,
+                        timeout=10,
                     )
                     self.assertEqual(check.returncode, 0, msg=f"stderr={check.stderr!r}")
                     self.assertEqual(check.stdout.strip(), str(home / ".local/bin/ward"))
