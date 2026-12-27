@@ -663,48 +663,72 @@ class LaneGateTests(unittest.TestCase):
                             sibling.stderr.close()
 
     def test_signal_cleanup_unregistered_child_and_mid_reparent_sighup_orphan(self):
-        """Regression for Popen-before-register race and mid-reparenting SIGHUP orphans."""
-        source = LANE_GATE.read_text(encoding="utf-8")
-        # 1) _forward_signal must invoke kill_all_trees even when active_workers is empty,
-        #    and collect_all_targets must include collect_tree(my_pid).
-        fn_start = source.index("def _forward_signal(")
-        fn_end = source.index("\n\nfor _sig in", fn_start)
-        forward_src = source[fn_start:fn_end]
-        self.assertNotIn("if active_workers:", forward_src)
-        self.assertIn("kill_all_trees(", forward_src)
+        """Table-driven live regression for Popen-before-append signal races and mid-reparent orphans."""
+        # Part 1: Inject signal right after subprocess.Popen() returns and BEFORE
+        # active_workers.append(w) executes (in a temp copy of scripts/lane-gate).
+        # On pre-fix 80a4c27, _forward_signal skips kill_all_trees when active_workers
+        # is empty (and collect_all_targets misses unregistered children of my_pid),
+        # leaving the spawned worker/descendant alive.
+        gate_source = LANE_GATE.read_text(encoding="utf-8")
+        anchor = "    w = Worker(kind, label, proc, log_path, log_fh, time.monotonic())\n    active_workers.append(w)"
+        self.assertIn(anchor, gate_source, "spawn_worker Popen->append anchor not found")
 
-        cat_start = source.index("def collect_all_targets(")
-        cat_end = source.index("\n\ndef is_alive(", cat_start)
-        self.assertIn("collect_tree(my_pid)", source[cat_start:cat_end])
-
-        # 2) Live SIGHUP regression: intermediate parent ignores HUP, spawns trapped
-        #    grandchild, and exits ~30ms later so reparenting to PID 1 completes AFTER
-        #    the outer worker dies (exercising the post-all_done rescan & final SIGKILL).
-        cases = [
-            ("cargo-SIGHUP-delayed-reparent", "cargo", signal.SIGHUP),
-            ("unittest-SIGHUP-delayed-reparent", "unittest", signal.SIGHUP),
-            ("cargo-SIGTERM-delayed-reparent", "cargo", signal.SIGTERM),
+        popen_race_cases = [
+            # (label, trigger_idx, sig, trap_clause, spawn_orphan)
+            ("first-worker-SIGHUP-unregistered", 1, signal.SIGHUP, "trap '' HUP; ", False),
+            ("first-worker-SIGTERM-unregistered", 1, signal.SIGTERM, "trap '' TERM; ", False),
+            ("first-worker-SIGINT-unregistered", 1, signal.SIGINT, "trap '' INT; ", False),
+            ("first-worker-SIGHUP-trapped-orphan", 1, signal.SIGHUP, "trap '' HUP; ", True),
+            ("second-worker-SIGHUP-unregistered", 2, signal.SIGHUP, "trap '' HUP; ", False),
         ]
-        for label, step, sig in cases:
+        for label, trigger_idx, sig, trap_clause, spawn_orphan in popen_race_cases:
             with self.subTest(case=label):
                 with tempfile.TemporaryDirectory() as tmpdir:
-                    pid_file = pathlib.Path(tmpdir) / "orphan.pids"
-                    trap_sig = "HUP" if sig == signal.SIGHUP else "TERM"
-                    orphan_cmd = (
-                        f"sh -c \"trap '' {trap_sig}; sleep 60 & echo \\$! >> '{pid_file}'; sleep 0.03\" & "
-                        "sleep 60"
+                    tmp_path = pathlib.Path(tmpdir)
+                    pid_file = tmp_path / "target.pids"
+                    # Instrument a temp copy of lane-gate so that after the Nth Popen()
+                    # writes its PID (confirming child is running) and strictly BEFORE
+                    # active_workers.append(w), it delivers `sig` to the gate process group.
+                    injected = (
+                        "    _inject_idx = getattr(spawn_worker, '_n', 0) + 1\n"
+                        "    spawn_worker._n = _inject_idx\n"
+                        f"    if _inject_idx == {trigger_idx}:\n"
+                        f"        _pf = pathlib.Path({str(pid_file)!r})\n"
+                        "        _dl = time.monotonic() + 5.0\n"
+                        "        while time.monotonic() < _dl and (not _pf.exists() or not _pf.read_text(encoding='utf-8').strip()):\n"
+                        "            time.sleep(0.01)\n"
+                        f"        os.killpg(gate_pid, {int(sig)})\n"
+                        "    w = Worker(kind, label, proc, log_path, log_fh, time.monotonic())\n"
+                        "    active_workers.append(w)"
                     )
+                    patched_gate = tmp_path / "lane-gate-race"
+                    patched_text = gate_source.replace(anchor, injected, 1).replace(
+                        'cd "$(dirname "$0")/.."',
+                        f'cd {shlex.quote(str(REPO_ROOT))}',
+                        1,
+                    )
+                    patched_gate.write_text(patched_text, encoding="utf-8")
+                    patched_gate.chmod(0o755)
+
+                    if spawn_orphan:
+                        target_cmd = (
+                            f"sh -c \"{trap_clause}sleep 60 & echo \\$! >> '{pid_file}'\"; "
+                            "sleep 60"
+                        )
+                    else:
+                        target_cmd = f"{trap_clause}sleep 60 & echo $! >> '{pid_file}'; wait"
+
                     env = dict(os.environ)
                     env["WARD_GATE_STEP_TIMEOUT"] = "30"
-                    if step == "cargo":
-                        env["WARD_GATE_CARGO_CMD"] = orphan_cmd
+                    if trigger_idx == 1:
+                        env["WARD_GATE_CARGO_CMD"] = target_cmd
                         env["WARD_GATE_UNITTEST_CMD"] = "echo 'test_ok ... ok'"
                     else:
-                        env["WARD_GATE_CARGO_CMD"] = "echo 'test fake::ok ... ok'"
-                        env["WARD_GATE_UNITTEST_CMD"] = orphan_cmd
+                        env["WARD_GATE_CARGO_CMD"] = "sleep 60"
+                        env["WARD_GATE_UNITTEST_CMD"] = target_cmd
 
                     proc = subprocess.Popen(
-                        [str(LANE_GATE)],
+                        [str(patched_gate)],
                         cwd=REPO_ROOT,
                         env=env,
                         stdout=subprocess.PIPE,
@@ -714,13 +738,17 @@ class LaneGateTests(unittest.TestCase):
                     )
                     pids = []
                     try:
-                        pids = wait_for_pids(pid_file, 1, timeout=5.0)
-                        self.assertEqual(len(pids), 1, f"{label}: orphan did not start")
-                        os.killpg(proc.pid, sig)
-                        proc.wait(timeout=5)
+                        proc.wait(timeout=10)
+                        pids = wait_for_pids(pid_file, 1, timeout=1.0)
+                        self.assertEqual(len(pids), 1, f"{label}: target child did not record PID")
+                        self.assertEqual(
+                            proc.returncode,
+                            128 + int(sig),
+                            f"{label}: expected rc={128 + int(sig)}, got {proc.returncode}; stderr={proc.stderr!r}",
+                        )
                         self.assertTrue(
                             wait_until_dead(pids[0], timeout=2.0),
-                            f"{label}: delayed-reparent orphan pid {pids[0]} survived {sig.name}",
+                            f"{label}: unregistered child/orphan pid {pids[0]} survived {sig.name}",
                         )
                     finally:
                         for pid in pids:
@@ -738,6 +766,82 @@ class LaneGateTests(unittest.TestCase):
                             proc.stdout.close()
                         if proc.stderr:
                             proc.stderr.close()
+
+        # Part 2: Detached HUP+TERM-ignoring spawner creates a late grandchild
+        # ~30ms after SIGHUP and immediately exits, verifying cleanup catches
+        # both the spawner and its late-reparented grandchild.
+        with self.subTest(case="late-spawned-reparented-SIGHUP-orphan"):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_path = pathlib.Path(tmpdir)
+                ready_file = tmp_path / "ready"
+                orphan_pid_file = tmp_path / "late-orphan.pid"
+                delayed_script = tmp_path / "spawn_late.py"
+                delayed_script.write_text(
+                    "import os, pathlib, signal, subprocess, sys, time\n"
+                    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                    "ready = pathlib.Path(sys.argv[1])\n"
+                    "pid_out = pathlib.Path(sys.argv[2])\n"
+                    "hit = [False]\n"
+                    "def _on_hup(_s, _f):\n"
+                    "    hit[0] = True\n"
+                    "signal.signal(signal.SIGHUP, _on_hup)\n"
+                    "ready.write_text(str(os.getpid()), encoding='utf-8')\n"
+                    "dl = time.monotonic() + 10.0\n"
+                    "while not hit[0] and time.monotonic() < dl:\n"
+                    "    time.sleep(0.005)\n"
+                    "time.sleep(0.03)\n"
+                    "signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
+                    "p = subprocess.Popen(['sleep', '60'])\n"
+                    "pid_out.write_text(str(p.pid), encoding='utf-8')\n",
+                    encoding="utf-8",
+                )
+                orphan_cmd = (
+                    f"sh -c \"{shlex.quote(sys.executable)} {shlex.quote(str(delayed_script))} "
+                    f"{shlex.quote(str(ready_file))} {shlex.quote(str(orphan_pid_file))} &\"; "
+                    "sleep 60"
+                )
+                env = dict(os.environ)
+                env["WARD_GATE_STEP_TIMEOUT"] = "30"
+                env["WARD_GATE_CARGO_CMD"] = orphan_cmd
+                env["WARD_GATE_UNITTEST_CMD"] = "echo 'test_ok ... ok'"
+
+                proc = subprocess.Popen(
+                    [str(LANE_GATE)],
+                    cwd=REPO_ROOT,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                )
+                late_pids = []
+                try:
+                    ready_pids = wait_for_pids(ready_file, 1, timeout=5.0)
+                    self.assertEqual(len(ready_pids), 1, "delayed spawner did not start")
+                    os.killpg(proc.pid, signal.SIGHUP)
+                    proc.wait(timeout=5)
+                    late_pids = wait_for_pids(orphan_pid_file, 1, timeout=1.0)
+                    self.assertEqual(len(late_pids), 1, "late orphan was not spawned")
+                    self.assertTrue(
+                        wait_until_dead(late_pids[0], timeout=2.0),
+                        f"late-reparented orphan pid {late_pids[0]} survived SIGHUP",
+                    )
+                finally:
+                    for pid in late_pids:
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    if proc.poll() is None:
+                        try:
+                            os.killpg(proc.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        proc.wait(timeout=5)
+                    if proc.stdout:
+                        proc.stdout.close()
+                    if proc.stderr:
+                        proc.stderr.close()
 
 
 if __name__ == "__main__":

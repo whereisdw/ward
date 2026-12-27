@@ -310,6 +310,13 @@ def collect_all_targets(root_pids, known_descendants):
     return ordered
 
 
+def _reap_direct_child(pid: int) -> None:
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+
+
 def is_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -354,6 +361,9 @@ def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5, orphan_resc
                 except subprocess.TimeoutExpired:
                     pass
         if all_done:
+            for pid in tracked:
+                if pid not in root_pid_set:
+                    _reap_direct_child(pid)
             has_live_descendant = any(pid not in root_pid_set and is_alive(pid) for pid in tracked)
             if has_live_descendant or found_new:
                 rescan_until = None
@@ -384,6 +394,9 @@ def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5, orphan_resc
             p.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
+    for pid in tracked:
+        if pid not in root_pid_set:
+            _reap_direct_child(pid)
 
 
 def extract_last_test(log_path: pathlib.Path) -> str:
