@@ -68,6 +68,38 @@
     ]
   }
   </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How do I install and run the ward Claude Code plugin?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Inside any Claude Code session, run /plugin marketplace add whereisdw/ward followed by /plugin install ward@ward, and make sure the local ward CLI is installed (curl installer, Homebrew, mise on Apple Silicon macOS, or cargo install --git https://github.com/whereisdw/ward on Intel Mac and Linux). You can then run /ward:audit (last 7 days by default, or pass --days 30 for wider history), /ward:daily (ward audit --since-last), and /ward:share directly in-session."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does the ward Claude Code plugin send session logs or secrets over the network?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. The plugin invokes your local ward CLI, and ward audit is read-only during a scan with zero network calls and zero telemetry. Every detected API key or private key in Claude Code (~/.claude/projects/**/*.jsonl) or Codex (~/.codex/sessions/**/*.jsonl) transcripts is printed as [masked], and /ward:share outputs counts only with no file paths or secrets."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What local files are written when installing the CLI or running /ward:daily?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "During install, the curl installer adds one PATH line to ~/.zshrc (or your shell profile) when needed, mise use -g aqua:whereisdw/ward adds a tool entry to ~/.config/mise/config.toml, and Cargo installs the binary to ~/.cargo/bin/ward. After install, a plain /ward:audit scan is read-only, while /ward:daily (ward audit --since-last) saves a small local checkpoint at ~/.local/state/ward/last-audit.json with timestamps, counts, and recent check dates (no file paths or secrets)."
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f14;
@@ -335,6 +367,13 @@
         <p>
           <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
         </p>
+      </section>
+
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>How do I install and run the ward Claude Code plugin?</strong><br>Inside any Claude Code session, run <code>/plugin marketplace add whereisdw/ward</code> followed by <code>/plugin install ward@ward</code>, and make sure the local <code>ward</code> CLI is installed (<code>curl</code> installer, Homebrew, <code>mise</code> on Apple Silicon macOS, or <code>cargo install --git https://github.com/whereisdw/ward</code> on Intel Mac and Linux). You can then run <code>/ward:audit</code> (last 7 days by default, or pass <code>--days 30</code> for wider history), <code>/ward:daily</code> (<code>ward audit --since-last</code>), and <code>/ward:share</code> directly in-session.</p>
+        <p><strong>Does the ward Claude Code plugin send session logs or secrets over the network?</strong><br>No. The plugin invokes your local <code>ward</code> CLI, and <code>ward audit</code> is read-only during a scan with zero network calls and zero telemetry. Every detected API key or private key in Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) or Codex (<code>~/.codex/sessions/**/*.jsonl</code>) transcripts is printed as <code>[masked]</code>, and <code>/ward:share</code> outputs counts only with no file paths or secrets.</p>
+        <p><strong>What local files are written when installing the CLI or running /ward:daily?</strong><br>During install, the <code>curl</code> installer adds one <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed, <code>mise use -g aqua:whereisdw/ward</code> adds a tool entry to <code>~/.config/mise/config.toml</code>, and Cargo installs the binary to <code>~/.cargo/bin/ward</code>. After install, a plain <code>/ward:audit</code> scan is read-only, while <code>/ward:daily</code> (<code>ward audit --since-last</code>) saves a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> with timestamps, counts, and recent check dates (no file paths or secrets).</p>
       </section>
     </article>
 

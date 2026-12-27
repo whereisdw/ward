@@ -68,6 +68,38 @@
     ]
   }
   </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How do I set up the ward Raycast extension on macOS?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "First install the local ward CLI on your Mac (via the curl installer, brew install whereisdw/ward/ward, or mise use -g aqua:whereisdw/ward on Apple Silicon macOS, or cargo install --git https://github.com/whereisdw/ward on Intel Mac). Then clone and register the open-source extension locally with gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev, and launch the ward command from Raycast."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What time window does the Raycast extension scan, and how fast is it on large log directories?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "By default, ward audit scans the last 7 days of local Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) transcripts for fast results; pass ward audit --days 30 (or a wider --days N) for older history, or run ward audit --since-last for a delta check. In v0.1.70+, ward walks session directories in parallel with Rayon and scans large .jsonl files in 8 MiB chunks across CPU cores using a SIMD byte prefilter."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does the Raycast extension make network calls or write files during an audit?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The extension invokes your local ward CLI, and ward audit is read-only during a scan with zero network calls, zero telemetry, and [masked] secret output. Apart from installing the binary, local writes are limited to one PATH line in ~/.zshrc (or your shell profile) from the curl installer, the tool entry in ~/.config/mise/config.toml when using mise use -g, and the ~/.local/state/ward/last-audit.json checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) when running ward audit --since-last."
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f14;
@@ -349,6 +381,13 @@
         <p>
           Prefer checking inside your editor or terminal? See the <a href="../claude-code-plugin/">Claude Code plugin guide</a> or the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a>.
         </p>
+      </section>
+
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>How do I set up the ward Raycast extension on macOS?</strong><br>First install the local <code>ward</code> CLI on your Mac (via the <code>curl</code> installer, <code>brew install whereisdw/ward/ward</code>, or <code>mise use -g aqua:whereisdw/ward</code> on Apple Silicon macOS, or <code>cargo install --git https://github.com/whereisdw/ward</code> on Intel Mac). Then clone and register the open-source extension locally with <code>gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code>, and launch the <code>ward</code> command from Raycast.</p>
+        <p><strong>What time window does the Raycast extension scan, and how fast is it on large log directories?</strong><br>By default, <code>ward audit</code> scans the last 7 days of local Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) transcripts for fast results; pass <code>ward audit --days 30</code> (or a wider <code>--days N</code>) for older history, or run <code>ward audit --since-last</code> for a delta check. In <code>v0.1.70+</code>, <code>ward</code> walks session directories in parallel with Rayon and scans large <code>.jsonl</code> files in 8 MiB chunks across CPU cores using a SIMD byte prefilter.</p>
+        <p><strong>Does the Raycast extension make network calls or write files during an audit?</strong><br>The extension invokes your local <code>ward</code> CLI, and <code>ward audit</code> is read-only during a scan with zero network calls, zero telemetry, and <code>[masked]</code> secret output. Apart from installing the binary, local writes are limited to one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) from the <code>curl</code> installer, the tool entry in <code>~/.config/mise/config.toml</code> when using <code>mise use -g</code>, and the <code>~/.local/state/ward/last-audit.json</code> checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) when running <code>ward audit --since-last</code>.</p>
       </section>
     </article>
 

@@ -9,6 +9,8 @@ behavior in src/main.rs, README.md, and test_truthful_write_claims.py:
 - mise install command and Apple Silicon macOS / mise 2026.12.18+ scope
 - truthful write claims matching test_truthful_write_claims.py
 """
+import html as html_lib
+import json
 import pathlib
 import re
 import sys
@@ -184,6 +186,75 @@ class DailyGuideTests(unittest.TestCase):
         self.assertIn("Apple Silicon", quick_sec)
         self.assertIn('href="#install"', quick_sec)
         self.assertRegex(self.html, r'\bid="install"')
+
+    def test_faq_page_json_ld_and_visible_faq_section(self) -> None:
+        ld_blocks = [
+            json.loads(block)
+            for block in re.findall(
+                r'<script\s+type="application/ld\+json">(.*?)</script>',
+                self.html,
+                flags=re.DOTALL,
+            )
+        ]
+        faq_blocks = [b for b in ld_blocks if b.get("@type") == "FAQPage"]
+        self.assertEqual(len(faq_blocks), 1, "Expected exactly 1 FAQPage JSON-LD block")
+        faq_ld = faq_blocks[0]
+        self.assertEqual(faq_ld.get("@context"), "https://schema.org")
+        entities = faq_ld.get("mainEntity", [])
+        self.assertGreaterEqual(len(entities), 3, "Expected at least 3 FAQPage Q&As")
+
+        faq_section = _section_html(self.html, "faq")
+        self.assertLess(
+            self.html.index('<section id="faq">'),
+            self.html.index("<footer>"),
+            "<section id='faq'> must appear before <footer>",
+        )
+        faq_plain = re.sub(
+            r"\s+",
+            " ",
+            html_lib.unescape(re.sub(r"<[^>]+>", "", faq_section)),
+        ).strip()
+
+        combined_ld_parts: list[str] = []
+        for item in entities:
+            self.assertEqual(item.get("@type"), "Question")
+            q = item.get("name", "")
+            ans = item.get("acceptedAnswer", {})
+            self.assertEqual(ans.get("@type"), "Answer")
+            a = ans.get("text", "")
+            self.assertTrue(q and a, "Each FAQPage entry must have non-empty question and answer")
+            self.assertIn(q, faq_plain, f"FAQPage question missing from visible #faq: {q!r}")
+            self.assertIn(a, faq_plain, f"FAQPage answer missing from visible #faq: {a!r}")
+            combined_ld_parts.extend([q, a])
+
+        combined_ld = " ".join(combined_ld_parts)
+        for token in (
+            "ward audit --since-last",
+            "checked N/7 days",
+            "last 7 days",
+            "--days 30",
+            "[masked]",
+            "zero network calls",
+            "zero telemetry",
+            "~/.zshrc",
+            "~/.config/mise/config.toml",
+            "~/.local/state/ward/last-audit.json",
+        ):
+            with self.subTest(faq_token=token):
+                self.assertIn(token, combined_ld)
+                self.assertIn(token, faq_plain)
+
+        lower_all = (combined_ld + " " + faq_plain).lower()
+        for forbidden in (
+            "ward pro",
+            "cargo install ward-audit",
+            "whereisdw/homebrew-tap",
+            "zero writes",
+            "no writes",
+            "azure",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, lower_all)
 
 
 if __name__ == "__main__":
