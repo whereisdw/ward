@@ -166,7 +166,8 @@ class PrivacyReadOnlyGuideTests(unittest.TestCase):
             "zero telemetry",
             "Anthropic",
             "Wi-Fi",
-            "~/.zshrc",
+            "~/.zshrc (or your shell profile)",
+            "or your shell profile",
             "~/.config/mise/config.toml",
             "~/.local/state/ward/last-audit.json",
         ):

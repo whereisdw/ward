@@ -300,7 +300,8 @@ class CommandNetworkGuideTests(unittest.TestCase):
             "localhost",
             "in each working folder of the Claude Code sessions",
             "Apart from installing the ward binary itself",
-            "~/.zshrc",
+            "~/.zshrc (or your shell profile)",
+            "or your shell profile",
             "~/.config/mise/config.toml",
             "~/.local/state/ward/last-audit.json",
         ):
@@ -351,6 +352,12 @@ class CommandNetworkGuideTests(unittest.TestCase):
                     and "when sessions are found" not in sentence.lower()
                 ):
                     hits.append("days_30_hint_omits_sessions_found_condition")
+                if "~/.zshrc" in sentence and not re.search(
+                    r"(?:shell profile|\.bash_profile|\.bashrc|\.profile)",
+                    sentence,
+                    re.IGNORECASE,
+                ):
+                    hits.append("zshrc_only_shell_profile_write")
             return hits
 
         cases = (
@@ -366,12 +373,12 @@ class CommandNetworkGuideTests(unittest.TestCase):
             ),
             (
                 "only_local_writes_missing_binary",
-                "The only local writes are ~/.zshrc and ~/.local/state/ward/last-audit.json.",
+                "The only local writes are ~/.zshrc (or your shell profile) and ~/.local/state/ward/last-audit.json.",
                 ["local_writes_omits_ward_binary"],
             ),
             (
                 "limited_local_writes_missing_binary",
-                "Local writes are limited to ~/.zshrc and ~/.config/mise/config.toml.",
+                "Local writes are limited to ~/.zshrc (or your shell profile) and ~/.config/mise/config.toml.",
                 ["local_writes_omits_ward_binary"],
             ),
             (
@@ -385,10 +392,35 @@ class CommandNetworkGuideTests(unittest.TestCase):
                 ["days_30_hint_omits_sessions_found_condition"],
             ),
             (
+                "zshrc_only_curl_path_line",
+                "Apart from installing the ward binary itself, local writes are limited to ~/.zshrc (curl install PATH line), ~/.config/mise/config.toml, and ~/.local/state/ward/last-audit.json.",
+                ["zshrc_only_shell_profile_write"],
+            ),
+            (
+                "zshrc_only_curl_installer",
+                "Apart from installing the ward binary itself, local writes are limited to ~/.zshrc (curl installer), ~/.config/mise/config.toml, and ~/.local/state/ward/last-audit.json.",
+                ["zshrc_only_shell_profile_write"],
+            ),
+            (
+                "zshrc_only_append_statement",
+                "The curl installer appends a PATH line to ~/.zshrc.",
+                ["zshrc_only_shell_profile_write"],
+            ),
+            (
+                "zshrc_only_may_add_statement",
+                "Installing ward writes ~/.local/bin/ward and may add one PATH line to ~/.zshrc during curl install.",
+                ["zshrc_only_shell_profile_write"],
+            ),
+            (
+                "zshrc_with_explicit_shell_files_allowed",
+                "Depending on SHELL, install.sh appends PATH to ~/.zshrc, ~/.bash_profile, ~/.bashrc, or ~/.profile.",
+                [],
+            ),
+            (
                 "truthful_complete_faq_statements",
                 "ward checks .claude/settings.local.json in each working folder of the Claude Code sessions. "
                 "Apart from installing the ward binary itself (~/.cargo/bin/ward and Cargo's own build cache), "
-                "the only local writes are ~/.zshrc and ~/.local/state/ward/last-audit.json. "
+                "the only local writes are ~/.zshrc (or your shell profile) and ~/.local/state/ward/last-audit.json. "
                 "When sessions are found and the scan window is under 30 days, it prints Older history? Try: ward audit --days 30.",
                 [],
             ),
@@ -407,8 +439,23 @@ class CommandNetworkGuideTests(unittest.TestCase):
             faq_plain = re.sub(
                 r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", _extract_section(raw, "faq")))
             ).strip()
-            with self.subTest(guide=rel):
+            with self.subTest(guide=rel, surface="faq"):
                 self.assertEqual(_find_faq_fact_violations(faq_plain), [])
+            scripts = re.findall(
+                r'<script\s+type="application/ld\+json">\s*(.*?)\s*</script>',
+                raw,
+                re.DOTALL,
+            )
+            faq_blocks = [
+                data for s in scripts if (data := json.loads(s)).get("@type") == "FAQPage"
+            ]
+            self.assertEqual(len(faq_blocks), 1, msg=f"Expected 1 FAQPage in {rel}")
+            ld_text = " ".join(
+                item.get("acceptedAnswer", {}).get("text", "")
+                for item in faq_blocks[0].get("mainEntity", [])
+            )
+            with self.subTest(guide=rel, surface="json-ld"):
+                self.assertEqual(_find_faq_fact_violations(ld_text), [])
 
 
 if __name__ == "__main__":

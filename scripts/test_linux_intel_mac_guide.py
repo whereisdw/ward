@@ -275,7 +275,8 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             "when sessions are found",
             "Apart from installing the ward binary itself",
             "~/.cargo/bin/ward and Cargo's own build cache",
-            "~/.zshrc",
+            "~/.zshrc (or your shell profile)",
+            "or your shell profile",
             "~/.config/mise/config.toml",
             "~/.local/state/ward/last-audit.json",
         ):

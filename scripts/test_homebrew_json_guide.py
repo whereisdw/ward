@@ -221,7 +221,8 @@ class HomebrewJsonGuideTest(unittest.TestCase):
             "ward audit --json",
             "rules_findings",
             "Apart from installing the ward binary itself",
-            "~/.zshrc",
+            "~/.zshrc (or your shell profile)",
+            "or your shell profile",
             "~/.config/mise/config.toml",
             "~/.local/state/ward/last-audit.json",
         ):
