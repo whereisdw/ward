@@ -286,6 +286,8 @@ class ClaudeCodePluginGuideTest(unittest.TestCase):
             "[masked]",
             "zero network calls",
             "zero telemetry",
+            "Anthropic",
+            "terminal",
             "~/.zshrc",
             "~/.config/mise/config.toml",
             "~/.local/state/ward/last-audit.json",
@@ -305,6 +307,85 @@ class ClaudeCodePluginGuideTest(unittest.TestCase):
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, lower_all)
+
+    def test_plugin_faq_discloses_anthropic_conversation_transmission_table(self) -> None:
+        def find_plugin_privacy_violations(answer_text: str) -> list[str]:
+            violations: list[str] = []
+            lower = answer_text.lower()
+            if re.match(r"^\s*no\b", answer_text, re.IGNORECASE):
+                violations.append("starts-with-flat-no")
+            if "anthropic" not in lower:
+                violations.append("missing-anthropic-disclosure")
+            if "conversation" not in lower:
+                violations.append("missing-conversation-disclosure")
+            if not ("ward audit" in lower and "terminal" in lower):
+                violations.append("missing-terminal-offline-guidance")
+            if "[masked]" not in answer_text:
+                violations.append("missing-masked-output-detail")
+            return violations
+
+        # 1) Verify the live JSON-LD FAQ 2 answer passes all privacy disclosure guards
+        ld_blocks = [
+            json.loads(block)
+            for block in re.findall(
+                r'<script\s+type="application/ld\+json">(.*?)</script>',
+                self.html,
+                flags=re.DOTALL,
+            )
+        ]
+        faq_ld = [b for b in ld_blocks if b.get("@type") == "FAQPage"][0]
+        network_answers = [
+            item["acceptedAnswer"]["text"]
+            for item in faq_ld.get("mainEntity", [])
+            if "network" in item.get("name", "").lower()
+        ]
+        self.assertEqual(len(network_answers), 1, "Expected 1 network privacy FAQ entry")
+        self.assertEqual(
+            find_plugin_privacy_violations(network_answers[0]),
+            [],
+            f"Live plugin FAQ 2 violated Anthropic transmission disclosure: {network_answers[0]!r}",
+        )
+
+        # 2) Table-driven detector verification across 6 synthetic cases (5 failure modes + 1 valid)
+        cases = (
+            (
+                "flat_no_omitting_anthropic",
+                "No. The plugin invokes your local ward CLI with zero network calls and [masked] secrets.",
+                "starts-with-flat-no",
+            ),
+            (
+                "missing_anthropic_provider_name",
+                "The ward audit scan runs locally with [masked] output, enters your Claude conversation, or run ward audit in your terminal.",
+                "missing-anthropic-disclosure",
+            ),
+            (
+                "missing_conversation_context",
+                "The ward audit scan runs locally with [masked] output and is sent to Anthropic; run ward audit in your terminal for offline checks.",
+                "missing-conversation-disclosure",
+            ),
+            (
+                "missing_terminal_offline_alternative",
+                "The scan runs locally with [masked] output, while plugin output enters your Claude conversation and is sent to Anthropic.",
+                "missing-terminal-offline-guidance",
+            ),
+            (
+                "missing_masked_output_detail",
+                "The ward audit scan runs locally, while plugin output enters your Claude conversation and is sent to Anthropic; run ward audit in your terminal.",
+                "missing-masked-output-detail",
+            ),
+            (
+                "valid_full_disclosure_passes",
+                "The ward audit CLI scan itself is read-only with zero network calls, zero telemetry, and [masked] output, while running via the plugin returns counts and masked example lines into your Claude conversation sent to Anthropic; run ward audit directly in your terminal for strictly offline checks.",
+                None,
+            ),
+        )
+        for label, sample, expected in cases:
+            with self.subTest(case=label):
+                hits = find_plugin_privacy_violations(sample)
+                if expected is None:
+                    self.assertEqual(hits, [])
+                else:
+                    self.assertIn(expected, hits)
 
 
 if __name__ == "__main__":

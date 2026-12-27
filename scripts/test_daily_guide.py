@@ -151,6 +151,11 @@ class DailyGuideTests(unittest.TestCase):
         # Align with README.md mise command
         self.assertIn("mise use -g aqua:whereisdw/ward", self.readme)
 
+        # Raycast extension runs 7/30/90-day audits via "Audit AI Agents", not --since-last daily checks
+        self.assertNotIn("run your daily check from Raycast", section)
+        self.assertIn("Audit AI Agents", section)
+        self.assertIn("7/30/90-day", section)
+
     def test_truthful_write_claims_alignment(self) -> None:
         for pattern, reason in FORBIDDEN_WRITE_PATTERNS:
             with self.subTest(reason=reason):

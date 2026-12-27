@@ -295,6 +295,7 @@ class RaycastGuideTests(unittest.TestCase):
         for token in (
             "whereisdw/raycast-ward",
             "npm run dev",
+            "Audit AI Agents",
             "~/.local/bin/ward",
             "/opt/homebrew/bin/ward",
             "/usr/local/bin/ward",
@@ -330,6 +331,7 @@ class RaycastGuideTests(unittest.TestCase):
     def test_raycast_extension_capability_and_binary_path_guard_table(self) -> None:
         def find_raycast_copy_violations(
             install_plain: str,
+            install_cmds: list[str],
             cli_plain: str,
             faq_questions: list[str],
             faq_plain: str,
@@ -350,6 +352,22 @@ class RaycastGuideTests(unittest.TestCase):
             ):
                 violations.append("install-claims-extension-copies-anonymous-summary")
             if (
+                re.search(r"launch the ward(?:\s+audit)? command", install_plain, re.IGNORECASE)
+                or "Audit AI Agents" not in install_plain
+            ):
+                violations.append("install-uses-wrong-raycast-command-name")
+            if (
+                re.search(r"launch the ward(?:\s+audit)? command", faq_plain, re.IGNORECASE)
+                or "Audit AI Agents" not in faq_plain
+            ):
+                violations.append("faq-uses-wrong-raycast-command-name")
+            if (
+                "--share" in install_plain
+                and "below" in install_plain.lower()
+                and not any("ward audit --share" in cmd for cmd in install_cmds)
+            ):
+                violations.append("install-mentions-share-below-without-cmd-box")
+            if (
                 ("mise" in faq_plain or "cargo" in faq_plain)
                 and "~/.local/bin/ward" not in faq_plain
             ):
@@ -368,9 +386,18 @@ class RaycastGuideTests(unittest.TestCase):
             return violations
 
         # 1) Verify the live page passes all guards
+        install_html = _section_html(self.html, "raycast-install")
         install_plain = " ".join(
-            html_lib.unescape(re.sub(r"<[^>]+>", "", _section_html(self.html, "raycast-install"))).split()
+            html_lib.unescape(re.sub(r"<[^>]+>", "", install_html)).split()
         )
+        install_cmds = [
+            html_lib.unescape(re.sub(r"<[^>]+>", "", code)).strip()
+            for code in re.findall(
+                r'<div\s+class="cmd-box"><pre><code[^>]*>(.*?)</code></pre>',
+                install_html,
+                flags=re.DOTALL,
+            )
+        ]
         cli_plain = " ".join(
             html_lib.unescape(re.sub(r"<[^>]+>", "", _section_html(self.html, "cli-install"))).split()
         )
@@ -389,16 +416,20 @@ class RaycastGuideTests(unittest.TestCase):
         faq_questions = [item.get("name", "") for item in faq_ld.get("mainEntity", [])]
 
         self.assertEqual(
-            find_raycast_copy_violations(install_plain, cli_plain, faq_questions, faq_plain),
+            find_raycast_copy_violations(
+                install_plain, install_cmds, cli_plain, faq_questions, faq_plain
+            ),
             [],
             "Live Raycast guide violated extension capability or binary path guards",
         )
 
-        # 2) Table-driven detector verification across 7 synthetic cases (6 failure modes + 1 valid)
+        # 2) Table-driven detector verification across 10 synthetic cases (9 failure modes + 1 valid)
         valid_install = (
+            'Open Raycast and launch the "Audit AI Agents" command. '
             "The extension runs ward audit --days <7|30|90> --json, defaulting to the last 7 days "
-            "with a dropdown to switch to 30 or 90 days."
+            "with a dropdown to switch to 30 or 90 days. For --since-last or --share, run the commands below."
         )
+        valid_cmds = ["ward audit", "ward audit --days 30", "ward audit --since-last", "ward audit --share"]
         valid_cli = (
             "Install via curl (~/.local/bin/ward), Homebrew, or symlink mise/cargo to ~/.local/bin/ward."
         )
@@ -407,7 +438,7 @@ class RaycastGuideTests(unittest.TestCase):
             "What time window does the Raycast extension scan, and how does it handle large log directories?",
         ]
         valid_faq = (
-            "Symlink mise or cargo binaries to ~/.local/bin/ward. "
+            'Symlink mise or cargo binaries to ~/.local/bin/ward and launch the "Audit AI Agents" command. '
             "The extension uses a dropdown for 7, 30, or 90 days."
         )
 
@@ -415,6 +446,7 @@ class RaycastGuideTests(unittest.TestCase):
             (
                 "faq_asks_how_fast_without_benchmark",
                 valid_install,
+                valid_cmds,
                 valid_cli,
                 ["What time window does it scan, and how fast is it on large log directories?"],
                 valid_faq,
@@ -423,6 +455,7 @@ class RaycastGuideTests(unittest.TestCase):
             (
                 "install_claims_extension_runs_since_last",
                 "Open Raycast and launch the ward audit command to inspect recent sessions or run a delta check (ward audit --since-last).",
+                valid_cmds,
                 valid_cli,
                 valid_qs,
                 valid_faq,
@@ -431,22 +464,52 @@ class RaycastGuideTests(unittest.TestCase):
             (
                 "install_claims_extension_copies_anonymous_summary",
                 "You can also copy an anonymous summary straight to your clipboard.",
+                valid_cmds,
                 valid_cli,
                 valid_qs,
                 valid_faq,
                 "install-claims-extension-copies-anonymous-summary",
             ),
             (
-                "faq_lists_mise_cargo_without_local_bin_link",
-                valid_install,
+                "install_uses_wrong_raycast_command_name",
+                "Open Raycast and launch the ward audit command to inspect recent sessions.",
+                valid_cmds,
                 valid_cli,
                 valid_qs,
-                "Install with mise use -g or cargo install --git. Uses a dropdown for 7, 30, or 90 days.",
+                valid_faq,
+                "install-uses-wrong-raycast-command-name",
+            ),
+            (
+                "faq_uses_wrong_raycast_command_name",
+                valid_install,
+                valid_cmds,
+                valid_cli,
+                valid_qs,
+                "Symlink mise to ~/.local/bin/ward and launch the ward command. Uses a dropdown for 7, 30, or 90 days.",
+                "faq-uses-wrong-raycast-command-name",
+            ),
+            (
+                "install_mentions_share_below_without_cmd_box",
+                valid_install,
+                ["ward audit", "ward audit --days 30", "ward audit --since-last"],
+                valid_cli,
+                valid_qs,
+                valid_faq,
+                "install-mentions-share-below-without-cmd-box",
+            ),
+            (
+                "faq_lists_mise_cargo_without_local_bin_link",
+                valid_install,
+                valid_cmds,
+                valid_cli,
+                valid_qs,
+                'Install with mise use -g or cargo install --git and launch "Audit AI Agents". Uses a dropdown for 7, 30, or 90 days.',
                 "faq-mentions-mise-or-cargo-without-local-bin-link",
             ),
             (
                 "cli_install_lists_mise_cargo_without_local_bin_link",
                 valid_install,
+                valid_cmds,
                 "Install via mise use -g or cargo install --git.",
                 valid_qs,
                 valid_faq,
@@ -455,23 +518,25 @@ class RaycastGuideTests(unittest.TestCase):
             (
                 "faq_missing_dropdown_30_90_window",
                 valid_install,
+                valid_cmds,
                 valid_cli,
                 valid_qs,
-                "Symlink mise to ~/.local/bin/ward. Pass --days 30 or --since-last.",
+                'Symlink mise to ~/.local/bin/ward and launch "Audit AI Agents". Pass --days 30 or --since-last.',
                 "faq-missing-dropdown-30-90-window",
             ),
             (
                 "valid_truthful_copy_passes",
                 valid_install,
+                valid_cmds,
                 valid_cli,
                 valid_qs,
                 valid_faq,
                 None,
             ),
         ]
-        for label, inst, cli, qs, faq, expected_violation in cases:
+        for label, inst, cmds, cli, qs, faq, expected_violation in cases:
             with self.subTest(case=label):
-                hits = find_raycast_copy_violations(inst, cli, qs, faq)
+                hits = find_raycast_copy_violations(inst, cmds, cli, qs, faq)
                 if expected_violation is None:
                     self.assertEqual(hits, [])
                 else:
