@@ -68,6 +68,38 @@
     ]
   }
   </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Where does Claude Code store local session logs, prompt history, and allow-rules?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Claude Code stores session transcripts under ~/.claude/projects/**/*.jsonl, entered prompts and pasted snippets in ~/.claude/history.jsonl, and per-project allow-rules in .claude/settings.local.json inside each active session working folder (cwd). ward audit reads all three locally in a single pass and reports risky allow-rules separately under rules_findings."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How many days of Claude Code history does ward audit scan by default?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward audit scans the last 7 days by default for fast first results. Pass ward audit --days 30 (or any --days N) for older history, or run ward audit --since-last to show only new risks since your previous local checkpoint."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does ward audit modify Claude Code logs, print raw secrets, or send data over the network?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. ward audit is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every detected secret value as [masked]. Outside installing the binary, the only local writes are one PATH line in ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml when installing via mise use -g, and ~/.local/state/ward/last-audit.json when you run ward audit --since-last."
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f14;
@@ -363,6 +395,16 @@
         <p>
           Using Claude Code interactively? Install the plugin with <code>/plugin marketplace add whereisdw/ward</code> followed by <code>/plugin install ward@ward</code>, then run <code>/ward:audit</code> or <code>/ward:daily</code> inside your session.
         </p>
+      </section>
+
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>Where does Claude Code store local session logs, prompt history, and allow-rules?</strong><br>
+        Claude Code stores session transcripts under <code>~/.claude/projects/**/*.jsonl</code>, entered prompts and pasted snippets in <code>~/.claude/history.jsonl</code>, and per-project allow-rules in <code>.claude/settings.local.json</code> inside each active session working folder (<code>cwd</code>). <code>ward audit</code> reads all three locally in a single pass and reports risky allow-rules separately under <code>rules_findings</code>.</p>
+        <p><strong>How many days of Claude Code history does ward audit scan by default?</strong><br>
+        <code>ward audit</code> scans the last 7 days by default for fast first results. Pass <code>ward audit --days 30</code> (or any <code>--days N</code>) for older history, or run <code>ward audit --since-last</code> to show only new risks since your previous local checkpoint.</p>
+        <p><strong>Does ward audit modify Claude Code logs, print raw secrets, or send data over the network?</strong><br>
+        No. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every detected secret value as <code>[masked]</code>. Outside installing the binary, the only local writes are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code>ward audit --since-last</code>.</p>
       </section>
     </article>
 

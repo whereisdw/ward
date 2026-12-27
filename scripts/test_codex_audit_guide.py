@@ -6,6 +6,7 @@ ward's 4 install paths (curl, Homebrew, mise via aqua-registry v4.611.0+, Cargo)
 7-day default scan window with --days 30 hint, and truthful local write disclosures
 (~/.zshrc, ~/.config/mise/config.toml, ~/.local/state/ward/last-audit.json).
 """
+import html as html_lib
 import json
 import pathlib
 import re
@@ -148,6 +149,64 @@ class CodexAuditGuideTests(unittest.TestCase):
         for token in ("mise", "7-day default"):
             with self.subTest(surface="json-ld-description", token=token):
                 self.assertIn(token, article_desc)
+
+    def test_faq_page_json_ld_and_visible_faq_section(self) -> None:
+        blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+            self.html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        parsed = [json.loads(b) for b in blocks]
+        faq_blocks = [d for d in parsed if isinstance(d, dict) and d.get("@type") == "FAQPage"]
+        self.assertEqual(len(faq_blocks), 1, msg="expected exactly 1 FAQPage JSON-LD block")
+        faq_ld = faq_blocks[0]
+        self.assertEqual(faq_ld.get("@context"), "https://schema.org")
+
+        entities = faq_ld.get("mainEntity", [])
+        self.assertIsInstance(entities, list)
+        self.assertGreaterEqual(len(entities), 3, msg="expected at least 3 FAQPage Question entries")
+
+        faq_html = _section_html(self.html, "faq")
+        self.assertLess(
+            self.html.index('<section id="faq">'),
+            self.html.index("<footer>"),
+            msg="<section id=\"faq\"> must appear before <footer>",
+        )
+        faq_plain = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", faq_html))).strip()
+
+        ld_texts: list[str] = []
+        for entry in entities:
+            self.assertEqual(entry.get("@type"), "Question")
+            q_name = re.sub(r"\s+", " ", entry.get("name", "")).strip()
+            ans = entry.get("acceptedAnswer", {})
+            self.assertEqual(ans.get("@type"), "Answer")
+            a_text = re.sub(r"\s+", " ", ans.get("text", "")).strip()
+            self.assertTrue(q_name, msg="FAQPage question must not be empty")
+            self.assertTrue(a_text, msg="FAQPage answer must not be empty")
+            self.assertIn(q_name, faq_plain, msg=f"FAQPage question missing from #faq: {q_name!r}")
+            self.assertIn(a_text, faq_plain, msg=f"FAQPage answer missing from #faq: {a_text!r}")
+            ld_texts.append(f"{q_name} {a_text}")
+
+        combined_ld = " ".join(ld_texts)
+        for surface_name, text in (("FAQPage JSON-LD", combined_ld), ("#faq", faq_plain)):
+            for token in (
+                "~/.codex/sessions/**/*.jsonl",
+                "~/.codex/rules/default.rules",
+                "last 7 days",
+                "--days 30",
+                "--since-last",
+                "[masked]",
+                "zero network calls",
+                "zero telemetry",
+                "~/.zshrc",
+                "~/.config/mise/config.toml",
+                "~/.local/state/ward/last-audit.json",
+            ):
+                with self.subTest(surface=surface_name, token=token):
+                    self.assertIn(token, text)
+            for forbidden in ("ward Pro", "cargo install ward-audit", "whereisdw/homebrew-tap", "zero writes", "no writes"):
+                with self.subTest(surface=surface_name, forbidden=forbidden):
+                    self.assertNotIn(forbidden.lower(), text.lower())
 
 
 if __name__ == "__main__":

@@ -68,6 +68,38 @@
     ]
   }
   </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Which secret files and credentials does ward detect in Claude Code and Codex logs?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward flags reads, writes, and shell redirections touching ~/.ssh private keys, .env files, cloud credentials (AWS, GCP, Azure, Docker, npm, PyPI), and macOS Keychain dumps while ignoring public halves such as *.pub and ~/.ssh/config. It also detects live-looking API keys, tokens, and private keys in tool inputs, tool outputs, and prompt history."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Will ward print my raw API keys or secrets to the terminal?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Every detected secret value (and password in common forms) is always printed as [masked] and never echoed raw. For copy-safe sharing without file paths or secrets, run ward audit --share --markdown."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How far back does a secret-leak check scan, and does anything leave my machine?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward audit scans the last 7 days by default (pass ward audit --days 30 or --days N for older history, or --since-last for daily deltas). Every scan is read-only with zero network calls and zero telemetry; the only local writes outside installing the binary are one PATH line in ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml via mise use -g, and ~/.local/state/ward/last-audit.json when you run ward audit --since-last."
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f14;
@@ -364,6 +396,16 @@
       <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       <p class="cmd-label">machine-readable counts for scripts</p>
       <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      </section>
+
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>Which secret files and credentials does ward detect in Claude Code and Codex logs?</strong><br>
+        <code>ward</code> flags reads, writes, and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Azure, Docker, npm, PyPI), and macOS Keychain dumps while ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>. It also detects live-looking API keys, tokens, and private keys in tool inputs, tool outputs, and prompt history.</p>
+        <p><strong>Will ward print my raw API keys or secrets to the terminal?</strong><br>
+        No. Every detected secret value (and password in common forms) is always printed as <code>[masked]</code> and never echoed raw. For copy-safe sharing without file paths or secrets, run <code>ward audit --share --markdown</code>.</p>
+        <p><strong>How far back does a secret-leak check scan, and does anything leave my machine?</strong><br>
+        <code>ward audit</code> scans the last 7 days by default (pass <code>ward audit --days 30</code> or <code>--days N</code> for older history, or <code>--since-last</code> for daily deltas). Every scan is read-only with zero network calls and zero telemetry; the only local writes outside installing the binary are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> via <code>mise use -g</code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code>ward audit --since-last</code>.</p>
       </section>
     </article>
 
