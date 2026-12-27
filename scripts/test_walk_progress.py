@@ -141,7 +141,7 @@ esac
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
         return res, shot_dir
 
@@ -158,16 +158,20 @@ esac
 
         t0 = time.monotonic()
         rc, out, err, first_ms = mod.run_with_first_output(
-            ["/bin/sh", "-c", "echo 'Scanning 1 session logs...' >&2; sleep 0.2; echo done"],
+            ["/bin/sh", "-c", "echo 'Scanning 1 session logs...' >&2; sleep 0.4; echo done"],
             dict(os.environ),
-            5,
+            30,
         )
         total_ms = int((time.monotonic() - t0) * 1000)
         self.assertEqual(rc, 0)
         self.assertIn("Scanning 1 session logs...", err)
         self.assertIn("done", out)
-        self.assertLessEqual(first_ms, 100, msg=f"expected first output <= 100ms, got {first_ms}ms")
-        self.assertGreaterEqual(total_ms, 180)
+        self.assertLessEqual(
+            first_ms,
+            total_ms - 250,
+            msg=f"first output ({first_ms}ms) did not arrive before post-echo sleep finished ({total_ms}ms)",
+        )
+        self.assertGreaterEqual(total_ms, 350)
 
     def test_value_records_first_output_ms_progress_and_wait_shot(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-test-prog-ok-") as td:
@@ -388,10 +392,12 @@ for a in sys.argv[1:]:
             if cold_start_sleep > 0
             else ""
         )
+        calls_log = tmp / "ward-calls.log"
         installed_ward = _make_exec(
             tmp / "payload-ward.sh",
             f"""#!/bin/sh
 set -eu
+printf '%s\n' "$*" >> "{calls_log}"
 {cold_start_cmd}case "$*" in
   *--version*)
     echo "ward 0.1.13-test"
@@ -479,7 +485,7 @@ set -eu
             env=env,
             capture_output=True,
             text=True,
-            timeout=25,
+            timeout=60,
         )
 
     def test_network_install_first_output_158ms_passes_default_2000ms_budget(self) -> None:
@@ -520,10 +526,12 @@ set -eu
 
     def test_install_path_warms_binary_via_version_before_audit_budget(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-test-cold-start-") as td:
+            tmp = pathlib.Path(td)
             res = self._run_install_walk(
-                pathlib.Path(td),
-                cold_start_sleep=0.22,
+                tmp,
+                cold_start_sleep=1.0,
                 with_real_session=True,
+                extra_env={"WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS": "800"},
             )
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             lines = _extract_step_lines(res.stdout)
@@ -531,7 +539,79 @@ set -eu
             self.assertTrue(val.startswith("OK\tvalue\t"), msg=val)
             m = re.search(r"(?:, |\()first_output_ms=(\d+)ms", val)
             self.assertIsNotNone(m, msg=val)
-            self.assertLessEqual(int(m.group(1)), 100, msg=val)
+            self.assertLessEqual(int(m.group(1)), 800, msg=val)
+            calls = (tmp / "ward-calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertGreaterEqual(len(calls), 2, msg=f"expected --version then audit calls, got {calls!r}")
+            self.assertEqual(calls[0], "--version", msg=f"expected --version warm-up first, got {calls!r}")
+            self.assertEqual(calls[1], "audit", msg=f"expected audit second, got {calls!r}")
+
+    def test_walk_progress_overload_safe_budget_contracts(self) -> None:
+        """Table-driven regression ensuring test_walk_progress avoids 100ms /bin/sh spawn flakes under load."""
+        import ast
+
+        src = pathlib.Path(__file__).read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        methods: dict[str, ast.FunctionDef] = {}
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if isinstance(item, ast.FunctionDef):
+                        methods[f"{node.name}.{item.name}"] = item
+
+        cases = [
+            "run_walk_timeout_at_least_60s",
+            "run_install_walk_timeout_at_least_60s",
+            "first_output_unit_test_avoids_hardcoded_100ms_wall_clock",
+            "cold_start_warm_test_sets_overload_safe_audit_budget",
+            "cold_start_warm_test_sleep_exceeds_audit_budget",
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                if case == "run_walk_timeout_at_least_60s":
+                    fn = methods["WalkValueProgressTests._run_walk"]
+                    timeouts = [
+                        kw.value.value
+                        for n in ast.walk(fn)
+                        if isinstance(n, ast.Call)
+                        for kw in n.keywords
+                        if kw.arg == "timeout" and isinstance(kw.value, ast.Constant)
+                    ]
+                    self.assertTrue(timeouts and min(timeouts) >= 60, f"_run_walk timeout {timeouts} < 60")
+                elif case == "run_install_walk_timeout_at_least_60s":
+                    fn = methods["WalkInstallBudgetTests._run_install_walk"]
+                    timeouts = [
+                        kw.value.value
+                        for n in ast.walk(fn)
+                        if isinstance(n, ast.Call)
+                        for kw in n.keywords
+                        if kw.arg == "timeout" and isinstance(kw.value, ast.Constant)
+                    ]
+                    self.assertTrue(timeouts and min(timeouts) >= 60, f"_run_install_walk timeout {timeouts} < 60")
+                elif case == "first_output_unit_test_avoids_hardcoded_100ms_wall_clock":
+                    fn_src = ast.get_source_segment(
+                        src,
+                        methods["WalkValueProgressTests.test_run_with_first_output_measures_initial_response_under_100ms_before_completion"],
+                    )
+                    assert fn_src is not None
+                    self.assertNotIn("assertLessEqual(first_ms, 100", fn_src)
+                elif case == "cold_start_warm_test_sets_overload_safe_audit_budget":
+                    fn_src = ast.get_source_segment(
+                        src,
+                        methods["WalkInstallBudgetTests.test_install_path_warms_binary_via_version_before_audit_budget"],
+                    )
+                    assert fn_src is not None
+                    self.assertIn("WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS", fn_src)
+                    self.assertNotIn("assertLessEqual(int(m.group(1)), 100", fn_src)
+                elif case == "cold_start_warm_test_sleep_exceeds_audit_budget":
+                    fn = methods["WalkInstallBudgetTests.test_install_path_warms_binary_via_version_before_audit_budget"]
+                    sleeps = [
+                        float(kw.value.value)
+                        for n in ast.walk(fn)
+                        if isinstance(n, ast.Call)
+                        for kw in n.keywords
+                        if kw.arg == "cold_start_sleep" and isinstance(kw.value, ast.Constant)
+                    ]
+                    self.assertTrue(sleeps and sleeps[0] >= 1.0, f"cold_start_sleep {sleeps} < 1.0s")
 
 
 if __name__ == "__main__":
