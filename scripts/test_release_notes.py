@@ -132,8 +132,14 @@ class ReleaseNotesTests(unittest.TestCase):
         )
         fake_gh.chmod(0o755)
 
+        isolated_git_cfg = {
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
         git_env = dict(
             os.environ,
+            **isolated_git_cfg,
             GIT_AUTHOR_NAME="Test",
             GIT_AUTHOR_EMAIL="test@example.com",
             GIT_COMMITTER_NAME="Test",
@@ -142,9 +148,14 @@ class ReleaseNotesTests(unittest.TestCase):
         subprocess.run([real_git, "init", "-q"], cwd=repo, env=git_env, check=True)
         subprocess.run([real_git, "add", "."], cwd=repo, env=git_env, check=True)
         commit_msg = f"{subject}\n\n{body}" if body else subject
-        subprocess.run([real_git, "commit", "-q", "-m", commit_msg], cwd=repo, env=git_env, check=True)
+        subprocess.run(
+            [real_git, "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "commit", "-q", "--no-gpg-sign", "--no-verify", "-m", commit_msg],
+            cwd=repo,
+            env=git_env,
+            check=True,
+        )
 
-        env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}")
+        env = dict(os.environ, **isolated_git_cfg, PATH=f"{fake_bin}:{os.environ['PATH']}")
         res = subprocess.run(
             ["sh", str(repo / "scripts" / "release")],
             cwd=repo,
@@ -283,6 +294,39 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn('depends_on arch: :arm64', rendered)
         self.assertIn('depends_on :macos', rendered)
         self.assertIn('shell_output("#{bin}/ward --version")', rendered)
+
+    def test_offline_release_ignores_host_git_signing_and_hook_config(self) -> None:
+        import unittest.mock
+
+        with tempfile.TemporaryDirectory(prefix="ward-host-gitcfg-") as td:
+            td_path = pathlib.Path(td)
+            hooks_dir = td_path / "hooks"
+            hooks_dir.mkdir()
+            bad_hook = hooks_dir / "pre-commit"
+            bad_hook.write_text("#!/bin/sh\nexit 42\n", encoding="utf-8")
+            bad_hook.chmod(0o755)
+            tpl_file = td_path / "commit-template.txt"
+            tpl_file.write_text("- Template noise that must not leak\n", encoding="utf-8")
+
+            cases = (
+                ("gpg-commit-sign", "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = /usr/bin/false\n"),
+                ("gpg-tag-sign", "[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = /usr/bin/false\n"),
+                ("ssh-commit-sign", "[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = /nonexistent/key.pub\n"),
+                ("global-failing-hook", f"[core]\n\thooksPath = {hooks_dir}\n"),
+                ("commit-template-and-strip", f"[commit]\n\ttemplate = {tpl_file}\n\tcleanup = verbatim\n"),
+            )
+            for label, cfg_text in cases:
+                with self.subTest(case=label):
+                    cfg_path = td_path / f"{label}.gitconfig"
+                    cfg_path.write_text(cfg_text, encoding="utf-8")
+                    with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(cfg_path)}):
+                        res, notes, calls, _ = self._run_release_offline(
+                            "Release 0.1.69",
+                            "- Isolated git commit test bullet.",
+                        )
+                    self.assertEqual(res.returncode, 0, msg=f"{label}: stdout={res.stdout}\nstderr={res.stderr}")
+                    self.assertIn("- Isolated git commit test bullet.", notes)
+                    self.assertIn("gh release create", calls)
 
 
 if __name__ == "__main__":
