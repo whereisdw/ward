@@ -8,20 +8,21 @@
 
 Prebuilt binaries are released for Apple Silicon macOS only. On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git`.
 
-### 1. One-line installer (Apple Silicon macOS)
+### 1. Homebrew (Apple Silicon macOS)
 
-No sudo, SHA-256 checksum verified. Installs the binary to `~/.local/bin/ward` and appends one `PATH` line to `~/.zshrc` (or your shell profile) when needed:
-
-```sh
-curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
-```
-
-### 2. Homebrew (Apple Silicon macOS)
-
-Installs from the dedicated `whereisdw/ward` tap into the Homebrew install directory:
+Apple Silicon Macs only. Installs from the dedicated `whereisdw/ward` tap into the Homebrew install directory. `brew` does not run an audit for you, so run `ward audit` next:
 
 ```sh
 brew install whereisdw/ward/ward
+ward audit
+```
+
+### 2. Without Homebrew — one-line installer (Apple Silicon macOS)
+
+Apple Silicon Macs only. No sudo, SHA-256 checksum verified. Installs the binary to `~/.local/bin/ward`, appends one `PATH` line to `~/.zshrc` (or your shell profile) when needed, and runs your first `ward audit` automatically (inspect `https://github.com/whereisdw/ward/blob/main/install.sh`):
+
+```sh
+curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
 ```
 
 ### 3. mise (Apple Silicon macOS)
@@ -114,7 +115,7 @@ No. `ward audit` itself is read-only during a scan with zero network calls and z
 
 ### How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?
 
-Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (checksum verified, no sudo), `brew install whereisdw/ward/ward`, or `mise use -g aqua:whereisdw/ward` (mise 2026.12.18 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git https://github.com/whereisdw/ward`.
+Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew install whereisdw/ward/ward` (does not run an audit automatically, so run `ward audit` next), `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (checksum verified, no sudo, runs your first `ward audit` automatically), or `mise use -g aqua:whereisdw/ward` (mise 2026.12.18 or newer). On Intel Mac, Linux, or any platform with Rust, build from source with `cargo install --git https://github.com/whereisdw/ward`.
 
 ## Links
 

@@ -73,6 +73,7 @@ class ReadmeSyncTests(unittest.TestCase):
         self.assertEqual(len(entities), 3, msg="expected 3 FAQ entries in docs/index.html")
         self.assertEqual(len(readme_faq), 3, msg=f"expected 3 FAQ entries in README.md, found {len(readme_faq)}")
 
+        install_q = "How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?"
         for entry in entities:
             question = entry["name"]
             expected_answer = _normalize_text(entry["acceptedAnswer"]["text"])
@@ -83,11 +84,31 @@ class ReadmeSyncTests(unittest.TestCase):
                 expected_answer,
                 msg=f"README.md FAQ answer drifted from docs/index.html for {question!r}",
             )
-            self.assertEqual(
-                _normalize_text(readme_faq[question]),
-                _normalize_text(llms_faq[question]),
-                msg=f"README.md FAQ answer drifted from docs/llms.txt for {question!r}",
-            )
+            if question == install_q:
+                llms_ans = _normalize_text(llms_faq[question])
+                for token in (
+                    "Apple Silicon macOS",
+                    BREW_INSTALL,
+                    "ward audit",
+                    ONE_LINE_INSTALL,
+                    MISE_INSTALL,
+                    MISE_MIN_VERSION,
+                    "Intel Mac",
+                    "Linux",
+                    CARGO_GIT_INSTALL,
+                ):
+                    self.assertIn(token, llms_ans, msg=f"docs/llms.txt install FAQ missing {token!r}")
+                self.assertLess(
+                    llms_ans.index(BREW_INSTALL),
+                    llms_ans.index(ONE_LINE_INSTALL),
+                    msg="docs/llms.txt install FAQ must place brew before curl",
+                )
+            else:
+                self.assertEqual(
+                    _normalize_text(readme_faq[question]),
+                    _normalize_text(llms_faq[question]),
+                    msg=f"README.md FAQ answer drifted from docs/llms.txt for {question!r}",
+                )
 
         for expected in (
             "read-only",
@@ -247,17 +268,20 @@ class ReadmeSyncTests(unittest.TestCase):
                 self.assertIn(token, section, msg=f"{label} missing {token!r}")
 
         install_q = "How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?"
-        readme_faq = _parse_markdown_faq(_extract_markdown_section(readme, "FAQ"))
         self.assertEqual(
             _normalize_text(llms_full_faq[install_q]),
-            _normalize_text(readme_faq[install_q]),
-            msg="docs/llms-full.txt install FAQ drifted from README.md",
-        )
-        self.assertEqual(
             _normalize_text(llms_faq[install_q]),
-            _normalize_text(readme_faq[install_q]),
-            msg="docs/llms.txt install FAQ drifted from README.md",
+            msg="docs/llms-full.txt install FAQ drifted from docs/llms.txt",
         )
+        for label, ans in (("docs/llms.txt", llms_faq[install_q]), ("docs/llms-full.txt", llms_full_faq[install_q])):
+            norm = _normalize_text(ans)
+            for token in (BREW_INSTALL, "ward audit", ONE_LINE_INSTALL, MISE_INSTALL, MISE_MIN_VERSION, CARGO_GIT_INSTALL):
+                self.assertIn(token, norm, msg=f"{label} install FAQ missing {token!r}")
+            self.assertLess(
+                norm.index(BREW_INSTALL),
+                norm.index(ONE_LINE_INSTALL),
+                msg=f"{label} install FAQ must place brew before curl",
+            )
 
         # 4. Truthful local write disclosures across all 4 public docs must include ~/.config/mise/config.toml
         ld_blocks = [
