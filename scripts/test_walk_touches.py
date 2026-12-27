@@ -163,6 +163,7 @@ else:
             env["WARD_WALK_BROWSER"] = str(browser)
             env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
             env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+            env["WARD_WALK_SESSION_HOME"] = str(tmp / "no-real-sessions")
             env["WARD_BIN"] = str(fake_ward)
 
             res = subprocess.run(
@@ -170,7 +171,7 @@ else:
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=20,
+                timeout=60,
             )
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
 

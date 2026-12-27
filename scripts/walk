@@ -591,7 +591,15 @@ def run_with_first_output(
                 proc.kill()
                 proc.wait()
                 raise subprocess.TimeoutExpired(cmd, timeout)
-            for key, _ in sel.select(timeout=min(remaining, 0.2)):
+            events = sel.select(timeout=min(remaining, 0.2))
+            if not events:
+                if proc.poll() is not None:
+                    events = sel.select(timeout=0)
+                    if not events:
+                        break
+                else:
+                    continue
+            for key, _ in events:
                 try:
                     chunk = os.read(key.fd, 4096)
                 except OSError as exc:

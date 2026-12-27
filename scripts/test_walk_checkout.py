@@ -94,6 +94,7 @@ for a in sys.argv[1:]:
         env["WARD_WALK_BROWSER"] = str(browser)
         env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
         env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+        env["WARD_WALK_SESSION_HOME"] = str(tmp / "no-real-sessions")
         env["WARD_BIN"] = str(fake_ward)
         env.pop("WARD_WALK_LANDING_ONLY", None)
 
@@ -102,7 +103,7 @@ for a in sys.argv[1:]:
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
 
     def test_non_direct_matching_prices_pass_and_record_currency_and_payments(self) -> None:

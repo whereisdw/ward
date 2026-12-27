@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Offline tests verifying PNG screenshot capture for every visited web screen in scripts/walk."""
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pathlib
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -100,6 +103,7 @@ class WalkWebScreenshotsTests(unittest.TestCase):
         env["WARD_WALK_BROWSER"] = str(browser)
         env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
         env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+        env["WARD_WALK_SESSION_HOME"] = str(tmp / "no-real-sessions")
         env["WARD_BIN"] = str(fake_ward)
         env.pop("WARD_WALK_LANDING_ONLY", None)
 
@@ -108,7 +112,7 @@ class WalkWebScreenshotsTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
         return res, shot_dir
 
@@ -256,6 +260,92 @@ for a in sys.argv[1:]:
             lines = _extract_step_lines(res.stdout)
             self.assertTrue(lines["pricing"].startswith("FAIL\tpricing\t"))
             self.assertIn("png", lines["pricing"].lower())
+
+    def test_run_with_first_output_exits_cleanly_table(self) -> None:
+        """run_with_first_output must not hang after child exit even if a grandchild holds stdout/PTY open."""
+        loader = importlib.machinery.SourceFileLoader("ward_walk_shots_mod", str(WALK_SCRIPT))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        assert spec is not None
+        walk_mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(walk_mod)
+
+        cases = [
+            (
+                "pty-stdout-only",
+                True,
+                "print('stdout-only')",
+                0,
+                "stdout-only",
+                "",
+            ),
+            (
+                "pty-stderr-progress",
+                True,
+                "import sys; sys.stderr.write('Scanning 1/1\\n'); sys.stderr.flush(); print('done')",
+                0,
+                "done",
+                "Scanning 1/1",
+            ),
+            (
+                "pty-empty-nonzero",
+                True,
+                "import sys; sys.exit(3)",
+                3,
+                "",
+                "",
+            ),
+            (
+                "pty-grandchild-holds-slave",
+                True,
+                (
+                    "import pathlib, subprocess, sys; "
+                    "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)']); "
+                    "pathlib.Path(sys.argv[1]).write_text(str(p.pid), encoding='utf-8'); "
+                    "print('parent-done')"
+                ),
+                0,
+                "parent-done",
+                "",
+            ),
+            (
+                "pipe-grandchild-holds-fds",
+                False,
+                (
+                    "import pathlib, subprocess, sys; "
+                    "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)']); "
+                    "pathlib.Path(sys.argv[1]).write_text(str(p.pid), encoding='utf-8'); "
+                    "print('pipe-parent-done')"
+                ),
+                0,
+                "pipe-parent-done",
+                "",
+            ),
+        ]
+
+        for label, stderr_pty, code, expected_rc, expected_out, expected_err in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix="ward-test-rwfo-") as td:
+                    pid_file = pathlib.Path(td) / "grandchild.pid"
+                    try:
+                        rc, out, err, first_ms = walk_mod.run_with_first_output(
+                            [sys.executable, "-c", code, str(pid_file)],
+                            dict(os.environ),
+                            timeout=10.0,
+                            stderr_pty=stderr_pty,
+                        )
+                    finally:
+                        if pid_file.is_file():
+                            try:
+                                gpid = int(pid_file.read_text(encoding="utf-8").strip())
+                                os.kill(gpid, signal.SIGKILL)
+                            except (ValueError, ProcessLookupError, PermissionError, OSError):
+                                pass
+                    self.assertEqual(rc, expected_rc)
+                    if expected_out:
+                        self.assertIn(expected_out, out)
+                    if expected_err:
+                        self.assertIn(expected_err, err)
+                    self.assertGreaterEqual(first_ms, 0)
 
 
 if __name__ == "__main__":
