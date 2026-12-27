@@ -10,18 +10,6 @@ REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
 LIDNIGHT_BUY_URL = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
-GUIDE_SLUGS = (
-    "claude-code-audit",
-    "codex-audit",
-    "ai-agent-secret-leak-check",
-    "claude-code-plugin",
-    "daily-ai-agent-audit",
-    "ai-agent-command-network-audit",
-    "raycast-ai-agent-audit",
-    "homebrew-cli-json-audit",
-    "ai-agent-privacy-read-only-audit",
-    "linux-intel-mac-cargo-audit",
-)
 
 
 class ReadmeLinksTests(unittest.TestCase):
@@ -53,8 +41,13 @@ class ReadmeLinksTests(unittest.TestCase):
         text = README_MD.read_text(encoding="utf-8")
         self.assertIn("## Guides", text, msg="README.md missing ## Guides section")
         guides_section = text.split("## Guides", 1)[1].split("## ", 1)[0]
-        self.assertEqual(len(GUIDE_SLUGS), 10)
-        for slug in GUIDE_SLUGS:
+        guide_slugs = sorted(p.parent.name for p in (ROOT / "docs").glob("*/index.html"))
+        self.assertGreaterEqual(
+            len(guide_slugs),
+            14,
+            msg=f"expected at least 14 guide pages under docs/*/index.html, found {len(guide_slugs)}",
+        )
+        for slug in guide_slugs:
             guide_file = ROOT / "docs" / slug / "index.html"
             self.assertTrue(guide_file.is_file(), msg=f"missing guide page: {guide_file}")
             url = f"{PAGES_URL}{slug}/"

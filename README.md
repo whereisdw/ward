@@ -147,6 +147,9 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - [Local-only & read-only privacy AI agent audit guide](https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/)
 - [Linux & Intel Mac (Rust Cargo) AI agent audit guide](https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/)
 - [Session log audit vs. static config & hooks guide](https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/)
+- [mise & Aqua registry AI agent audit install guide](https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/)
+- [Claude Code .claude/settings.local.json & Codex default.rules audit guide](https://whereisdw.github.io/ward/claude-code-settings-local-audit/)
+- [Overnight Claude Code & Codex audit guide (--since-last & --share)](https://whereisdw.github.io/ward/claude-code-overnight-audit/)
 
 ## What's next (planned)
 
