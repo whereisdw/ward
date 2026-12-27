@@ -15,12 +15,20 @@ import datetime as dt
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+# Seatbelt profile that immediately kills any process attempting network I/O
+# (outbound TCP/UDP, inbound listen/accept, bind, or DNS), even if the binary
+# catches and ignores socket errors.
+NO_NETWORK_SANDBOX_PROFILE = (
+    "(version 1) (allow default) (deny network* (with send-signal SIGKILL))"
+)
 
 
 def _join(*parts: str) -> str:
@@ -560,9 +568,14 @@ def _is_executable(path: pathlib.Path) -> bool:
 def resolve_ward_bin(
     repo_root: pathlib.Path = REPO_ROOT,
     env: Optional[Dict[str, str]] = None,
-    allow_build: bool = True,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> pathlib.Path:
-    """Locate a built ward binary, building it with cargo if needed."""
+    """Return WARD_BIN if explicitly set, otherwise build and return debug/ward.
+
+    Always invokes `cargo build --quiet --bin ward` when WARD_BIN is unset so a
+    stale target/release/ward or target/debug/ward binary is never silently
+    reused after src/ edits.
+    """
     env_map = os.environ if env is None else env
     override = env_map.get("WARD_BIN")
     if override:
@@ -570,26 +583,6 @@ def resolve_ward_bin(
         if _is_executable(p):
             return p
         raise RuntimeError(f"WARD_BIN is not an executable file: {override}")
-
-    candidates: List[pathlib.Path] = []
-    cargo_target = env_map.get("CARGO_TARGET_DIR")
-    if cargo_target:
-        ct = pathlib.Path(cargo_target)
-        candidates.extend([ct / "release" / "ward", ct / "debug" / "ward"])
-    candidates.extend(
-        [
-            repo_root / "target" / "release" / "ward",
-            repo_root / "target" / "debug" / "ward",
-        ]
-    )
-    for cand in candidates:
-        if _is_executable(cand):
-            return cand
-
-    if not allow_build:
-        raise RuntimeError(
-            "ward binary not found in target/{release,debug}/ward (and build disabled)"
-        )
 
     build_env = dict(env_map)
     extra_paths = [
@@ -600,7 +593,7 @@ def resolve_ward_bin(
     cur_path = build_env.get("PATH", "")
     build_env["PATH"] = ":".join(extra_paths + ([cur_path] if cur_path else []))
 
-    proc = subprocess.run(
+    proc = runner(
         ["cargo", "build", "--quiet", "--bin", "ward"],
         cwd=str(repo_root),
         env=build_env,
@@ -613,30 +606,70 @@ def resolve_ward_bin(
             f"cargo build --bin ward failed (rc={proc.returncode}): {proc.stderr.strip()}"
         )
 
-    for cand in candidates:
-        if _is_executable(cand):
-            return cand
-    raise RuntimeError("cargo build succeeded but ward binary was not found")
+    cargo_target = env_map.get("CARGO_TARGET_DIR")
+    target_root = pathlib.Path(cargo_target) if cargo_target else (repo_root / "target")
+    built = target_root / "debug" / "ward"
+    if _is_executable(built):
+        return built
+    raise RuntimeError(
+        f"cargo build succeeded but built ward binary was not found at {built}"
+    )
+
+
+def wrap_no_network_cmd(cmd: Sequence[str]) -> List[str]:
+    """Wrap command in an OS sandbox that kills any network attempt."""
+    if sys.platform == "darwin":
+        sandbox_exec = "/usr/bin/sandbox-exec"
+        if not _is_executable(pathlib.Path(sandbox_exec)):
+            found = shutil.which("sandbox-exec")
+            if not found:
+                raise RuntimeError(
+                    "sandbox-exec not found; cannot enforce zero-network invariant"
+                )
+            sandbox_exec = found
+        return [sandbox_exec, "-p", NO_NETWORK_SANDBOX_PROFILE, *cmd]
+    unshare = shutil.which("unshare")
+    if unshare:
+        return [unshare, "-r", "-n", *cmd]
+    raise RuntimeError(
+        f"no network-isolation sandbox available on platform {sys.platform!r}"
+    )
 
 
 def _audit_env(home: pathlib.Path) -> Dict[str, str]:
-    """Construct an isolated, zero-network environment for ward audit."""
-    dead_proxy = _url("http", "127.0.0.1:1")
+    """Construct an isolated environment for ward audit."""
     return {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(home),
         "XDG_STATE_HOME": str(home / ".local" / "state"),
         "XDG_CONFIG_HOME": str(home / ".config"),
         "NO_COLOR": "1",
-        "HTTP_PROXY": dead_proxy,
-        "HTTPS_PROXY": dead_proxy,
-        "ALL_PROXY": dead_proxy,
-        "NO_PROXY": "",
     }
 
 
+def _format_rc_failure(label: str, proc: subprocess.CompletedProcess) -> str:
+    rc = proc.returncode
+    stderr = proc.stderr.strip()
+    if rc < 0:
+        sig = -rc
+        return (
+            f"{label} killed by signal {sig} (rc={rc}; blocked network attempt or fatal signal) "
+            f"stderr={stderr!r}"
+        )
+    if rc > 128:
+        sig = rc - 128
+        return (
+            f"{label} killed by signal {sig} (rc={rc}; blocked network attempt or fatal signal) "
+            f"stderr={stderr!r}"
+        )
+    return f"{label} rc: expected=0 actual={rc} stderr={stderr!r}"
+
+
 def run_case(
-    ward_bin: pathlib.Path, case: CoreCase, secrets: Dict[str, str]
+    ward_bin: pathlib.Path,
+    case: CoreCase,
+    secrets: Dict[str, str],
+    *, enforce_network_sandbox: bool = True,
 ) -> List[str]:
     """Run one core-answer case and return a list of failure diff messages."""
     diffs: List[str] = []
@@ -646,8 +679,14 @@ def run_case(
         before_snap = snapshot_tree(home)
         env = _audit_env(home)
 
+        json_cmd: List[str] = [str(ward_bin), "audit", "--json"]
+        text_cmd: List[str] = [str(ward_bin), "audit"]
+        if enforce_network_sandbox:
+            json_cmd = wrap_no_network_cmd(json_cmd)
+            text_cmd = wrap_no_network_cmd(text_cmd)
+
         json_proc = subprocess.run(
-            [str(ward_bin), "audit", "--json"],
+            json_cmd,
             cwd=str(home),
             env=env,
             capture_output=True,
@@ -656,7 +695,7 @@ def run_case(
             timeout=30,
         )
         text_proc = subprocess.run(
-            [str(ward_bin), "audit"],
+            text_cmd,
             cwd=str(home),
             env=env,
             capture_output=True,
@@ -679,13 +718,9 @@ def run_case(
             )
 
         if json_proc.returncode != 0:
-            diffs.append(
-                f"ward audit --json rc: expected=0 actual={json_proc.returncode} stderr={json_proc.stderr.strip()!r}"
-            )
+            diffs.append(_format_rc_failure("ward audit --json", json_proc))
         if text_proc.returncode != 0:
-            diffs.append(
-                f"ward audit rc: expected=0 actual={text_proc.returncode} stderr={text_proc.stderr.strip()!r}"
-            )
+            diffs.append(_format_rc_failure("ward audit", text_proc))
 
         payload = None
         if json_proc.returncode == 0:
@@ -753,6 +788,7 @@ def run_all(
     ward_bin: pathlib.Path,
     cases: Optional[Sequence[CoreCase]] = None,
     stream=None,
+    *, enforce_network_sandbox: bool = True,
 ) -> int:
     """Execute all cases, report per-case diffs on failure, and return exit code."""
     out = sys.stdout if stream is None else stream
@@ -762,7 +798,12 @@ def run_all(
     failed = 0
 
     for case in active_cases:
-        diffs = run_case(ward_bin, case, secrets)
+        diffs = run_case(
+            ward_bin,
+            case,
+            secrets,
+            enforce_network_sandbox=enforce_network_sandbox,
+        )
         if diffs:
             failed += 1
             print(

@@ -2,11 +2,12 @@
 import importlib.machinery
 import importlib.util
 import io
-import json
 import os
 import pathlib
 import re
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -22,17 +23,28 @@ def load_check_core_answer():
     return mod
 
 
-def _make_fake_ward(directory: pathlib.Path, body: str) -> pathlib.Path:
-    script = directory / "fake-ward"
+def _make_fake_ward(directory: pathlib.Path, body: str, name: str = "fake-ward") -> pathlib.Path:
+    script = directory / name
     script.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
     script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return script
+
+
+def _can_apply_network_sandbox(mod) -> bool:
+    """Return True when the OS network sandbox can be applied in this process."""
+    try:
+        cmd = mod.wrap_no_network_cmd(["/usr/bin/true"])
+    except RuntimeError:
+        return False
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return proc.returncode == 0
 
 
 class CheckCoreAnswerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.mod = load_check_core_answer()
+        cls.sandbox_ok = _can_apply_network_sandbox(cls.mod)
 
     def test_script_is_executable_python3(self):
         self.assertTrue(SCRIPT.is_file(), f"missing {SCRIPT}")
@@ -112,19 +124,86 @@ class CheckCoreAnswerTest(unittest.TestCase):
         self.assertTrue(secrets["github"].startswith("".join(("gh", "p_"))))
         self.assertTrue(secrets["stripe"].startswith("".join(("sk", "_live_"))))
 
-    def test_resolve_ward_bin_honors_override_and_rejects_missing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            fake = _make_fake_ward(pathlib.Path(tmp), "import sys\nsys.exit(0)\n")
-            resolved = self.mod.resolve_ward_bin(
-                env={"WARD_BIN": str(fake)}, allow_build=False
-            )
-            self.assertEqual(resolved, fake)
+    def test_wrap_no_network_cmd_uses_os_sandbox(self):
+        wrapped = self.mod.wrap_no_network_cmd(["/bin/echo", "ok"])
+        if sys.platform == "darwin":
+            self.assertIn("sandbox-exec", wrapped[0])
+            self.assertEqual(wrapped[1], "-p")
+            self.assertIn("(deny network*", wrapped[2])
+            self.assertIn("SIGKILL", wrapped[2])
+            self.assertEqual(wrapped[3:], ["/bin/echo", "ok"])
+        else:
+            self.assertIn("unshare", wrapped[0])
 
+    def test_resolve_ward_bin_rebuilds_and_never_reuses_stale_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            # Pre-populate both a stale release binary and an older debug binary.
+            rel_bin = root / "target" / "release" / "ward"
+            dbg_bin = root / "target" / "debug" / "ward"
+            rel_bin.parent.mkdir(parents=True, exist_ok=True)
+            dbg_bin.parent.mkdir(parents=True, exist_ok=True)
+            _make_fake_ward(rel_bin.parent, "import sys\nsys.exit(0)\n", name="ward")
+            _make_fake_ward(dbg_bin.parent, "import sys\nsys.exit(0)\n", name="ward")
+
+            # 1) WARD_BIN override bypasses cargo build.
+            override_bin = _make_fake_ward(root, "import sys\nsys.exit(0)\n", name="custom-ward")
+            build_calls = []
+
+            def fake_ok_runner(cmd, **_kwargs):
+                build_calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            resolved_override = self.mod.resolve_ward_bin(
+                repo_root=root,
+                env={"WARD_BIN": str(override_bin)},
+                runner=fake_ok_runner,
+            )
+            self.assertEqual(resolved_override, override_bin)
+            self.assertEqual(build_calls, [])
+
+            # 2) Missing WARD_BIN raises RuntimeError.
             with self.assertRaises(RuntimeError):
                 self.mod.resolve_ward_bin(
-                    env={"WARD_BIN": str(pathlib.Path(tmp) / "nope")},
-                    allow_build=False,
+                    repo_root=root,
+                    env={"WARD_BIN": str(root / "does-not-exist")},
+                    runner=fake_ok_runner,
                 )
+
+            # 3) Without WARD_BIN, ALWAYS runs cargo build and returns debug/ward (not stale release/ward).
+            resolved_default = self.mod.resolve_ward_bin(
+                repo_root=root,
+                env={},
+                runner=fake_ok_runner,
+            )
+            self.assertEqual(build_calls, [["cargo", "build", "--quiet", "--bin", "ward"]])
+            self.assertEqual(resolved_default, dbg_bin)
+
+            # 4) With CARGO_TARGET_DIR set, builds and returns $CARGO_TARGET_DIR/debug/ward.
+            custom_target = root / "custom-target"
+            custom_dbg = custom_target / "debug" / "ward"
+            custom_dbg.parent.mkdir(parents=True, exist_ok=True)
+            _make_fake_ward(custom_dbg.parent, "import sys\nsys.exit(0)\n", name="ward")
+            build_calls.clear()
+            resolved_custom = self.mod.resolve_ward_bin(
+                repo_root=root,
+                env={"CARGO_TARGET_DIR": str(custom_target)},
+                runner=fake_ok_runner,
+            )
+            self.assertEqual(build_calls, [["cargo", "build", "--quiet", "--bin", "ward"]])
+            self.assertEqual(resolved_custom, custom_dbg)
+
+            # 5) Failed cargo build raises RuntimeError instead of falling back to stale binary.
+            def fake_fail_runner(cmd, **_kwargs):
+                return subprocess.CompletedProcess(cmd, 101, "", "compile error")
+
+            with self.assertRaises(RuntimeError) as ctx:
+                self.mod.resolve_ward_bin(
+                    repo_root=root,
+                    env={},
+                    runner=fake_fail_runner,
+                )
+            self.assertIn("compile error", str(ctx.exception))
 
     def test_reports_failing_case_number_and_counts_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -148,7 +227,12 @@ else:
             )
             cases = self.mod.build_cases()[:1]
             buf = io.StringIO()
-            rc = self.mod.run_all(fake, cases=cases, stream=buf)
+            rc = self.mod.run_all(
+                fake,
+                cases=cases,
+                stream=buf,
+                enforce_network_sandbox=self.sandbox_ok,
+            )
             output = buf.getvalue()
             self.assertEqual(rc, 1)
             self.assertIn("FAIL [case 1/1] claude-secret-files", output)
@@ -179,7 +263,12 @@ else:
             )
             case2 = self.mod.build_cases()[1]
             buf = io.StringIO()
-            rc = self.mod.run_all(fake, cases=[case2], stream=buf)
+            rc = self.mod.run_all(
+                fake,
+                cases=[case2],
+                stream=buf,
+                enforce_network_sandbox=self.sandbox_ok,
+            )
             output = buf.getvalue()
             self.assertEqual(rc, 1)
             self.assertIn("FAIL [case 2/1] claude-secret-bash-masked", output)
@@ -212,20 +301,91 @@ else:
             )
             case1 = self.mod.build_cases()[0]
             buf = io.StringIO()
-            rc = self.mod.run_all(fake, cases=[case1], stream=buf)
+            rc = self.mod.run_all(
+                fake,
+                cases=[case1],
+                stream=buf,
+                enforce_network_sandbox=self.sandbox_ok,
+            )
             output = buf.getvalue()
             self.assertEqual(rc, 1)
             self.assertIn("FAIL [case 1/1] claude-secret-files", output)
             self.assertIn("read-only violation", output)
             self.assertIn("last-audit.json", output)
 
-    def test_end_to_end_when_ward_binary_built(self):
-        try:
-            ward_bin = self.mod.resolve_ward_bin(allow_build=False)
-        except RuntimeError:
-            self.skipTest("ward binary not yet built in target/")
+    def test_blocks_all_network_attempts_even_when_errors_caught(self):
+        if not self.sandbox_ok:
+            self.skipTest("nested sandbox-exec unavailable inside outer sandbox")
+
+        # Table of 5 distinct network operations. Each fake ward swallows socket
+        # exceptions and prints valid JSON/text; only the OS network sandbox
+        # (SIGKILL on network*) forces FAIL.
+        attempts = [
+            (
+                "tcp_external_connect",
+                'socket.create_connection(("1.1.1.1", 80), timeout=0.5)',
+            ),
+            (
+                "tcp_loopback_connect",
+                'socket.create_connection(("127.0.0.1", 80), timeout=0.5)',
+            ),
+            (
+                "udp_dgram_send",
+                's = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b"ping", ("127.0.0.1", 9))',
+            ),
+            (
+                "tcp_bind_listen",
+                's = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.bind(("127.0.0.1", 0))',
+            ),
+            (
+                "dns_getaddrinfo",
+                'socket.getaddrinfo("example.com", 80)',
+            ),
+        ]
+        case1 = self.mod.build_cases()[0]
+        for label, snippet in attempts:
+            with self.subTest(attempt=label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    fake = _make_fake_ward(
+                        pathlib.Path(tmp),
+                        f"""
+import json, socket, sys
+try:
+    {snippet}
+except Exception:
+    pass
+if "--json" in sys.argv:
+    print(json.dumps({{
+        "version": "0.0.0",
+        "days": 7,
+        "sessions": 1,
+        "actions": {{"claude_code": 2, "codex": 0}},
+        "counts": {{"secret_files": 2, "secrets_in_context": 0, "destructive": 0, "network": 0}},
+        "hosts": 0,
+        "rules_findings": 0,
+    }}))
+else:
+    print("Read-only. Nothing left this Mac.")
+""",
+                    )
+                    buf = io.StringIO()
+                    rc = self.mod.run_all(
+                        fake,
+                        cases=[case1],
+                        stream=buf,
+                        enforce_network_sandbox=True,
+                    )
+                    output = buf.getvalue()
+                    self.assertEqual(rc, 1, f"{label} unexpectedly passed:\n{output}")
+                    self.assertIn("FAIL [case 1/1] claude-secret-files", output)
+                    self.assertIn("killed by signal", output)
+
+    def test_end_to_end_real_ward_binary(self):
+        if not self.sandbox_ok:
+            self.skipTest("nested sandbox-exec unavailable inside outer sandbox")
+        ward_bin = self.mod.resolve_ward_bin()
         buf = io.StringIO()
-        rc = self.mod.run_all(ward_bin, stream=buf)
+        rc = self.mod.run_all(ward_bin, stream=buf, enforce_network_sandbox=True)
         self.assertEqual(rc, 0, buf.getvalue())
         self.assertIn("12/12", buf.getvalue())
 
