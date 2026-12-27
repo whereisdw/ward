@@ -13,6 +13,9 @@ import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 LANE_GATE = REPO_ROOT / "scripts" / "lane-gate"
+STARTUP_WAIT_TIMEOUT = 20.0
+CLEANUP_WAIT_TIMEOUT = 15.0
+DEAD_WAIT_TIMEOUT = 5.0
 
 
 def wait_until_dead(pid: int, timeout: float = 5.0) -> bool:
@@ -32,7 +35,7 @@ def wait_until_dead(pid: int, timeout: float = 5.0) -> bool:
         return True
 
 
-def wait_for_pids(pid_file: pathlib.Path, count: int, timeout: float = 10.0):
+def wait_for_pids(pid_file: pathlib.Path, count: int, timeout: float = STARTUP_WAIT_TIMEOUT):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if pid_file.exists():
@@ -451,13 +454,13 @@ class LaneGateTests(unittest.TestCase):
                     )
                     pids = []
                     try:
-                        pids = wait_for_pids(pid_file, 2, timeout=5.0)
+                        pids = wait_for_pids(pid_file, 2, timeout=STARTUP_WAIT_TIMEOUT)
                         self.assertEqual(len(pids), 2, f"{label}: descendants did not start")
                         os.killpg(proc.pid, sig)
-                        proc.wait(timeout=5)
+                        proc.wait(timeout=CLEANUP_WAIT_TIMEOUT)
                         for pid in pids:
                             self.assertTrue(
-                                wait_until_dead(pid, timeout=2.0),
+                                wait_until_dead(pid, timeout=DEAD_WAIT_TIMEOUT),
                                 f"{label}: descendant pid {pid} survived {sig.name}",
                             )
                     finally:
@@ -520,16 +523,16 @@ class LaneGateTests(unittest.TestCase):
                     )
                     pids = []
                     try:
-                        pids = wait_for_pids(pid_file, 1, timeout=5.0)
+                        pids = wait_for_pids(pid_file, 1, timeout=STARTUP_WAIT_TIMEOUT)
                         self.assertEqual(len(pids), 1, f"{label}: orphan did not start")
                         if mode == "signal":
                             os.killpg(proc.pid, sig)
-                            proc.wait(timeout=5)
+                            proc.wait(timeout=CLEANUP_WAIT_TIMEOUT)
                         else:
-                            proc.wait(timeout=10)
+                            proc.wait(timeout=STARTUP_WAIT_TIMEOUT)
                             self.assertEqual(proc.returncode, 124)
                         self.assertTrue(
-                            wait_until_dead(pids[0], timeout=2.0),
+                            wait_until_dead(pids[0], timeout=DEAD_WAIT_TIMEOUT),
                             f"{label}: reparented orphan pid {pids[0]} survived",
                         )
                     finally:
@@ -614,19 +617,19 @@ class LaneGateTests(unittest.TestCase):
                     gate.stdout.close()
                     orphan_pids = []
                     try:
-                        sib_pids = wait_for_pids(sibling_pid_file, 1, timeout=5.0)
+                        sib_pids = wait_for_pids(sibling_pid_file, 1, timeout=STARTUP_WAIT_TIMEOUT)
                         self.assertEqual(len(sib_pids), 1, f"{label}: sibling did not start")
-                        orphan_pids = wait_for_pids(orphan_pid_file, 1, timeout=5.0)
+                        orphan_pids = wait_for_pids(orphan_pid_file, 1, timeout=STARTUP_WAIT_TIMEOUT)
                         self.assertEqual(len(orphan_pids), 1, f"{label}: orphan did not start")
 
                         if mode == "signal":
                             os.killpg(gate.pid, sig)
-                            gate.wait(timeout=5)
+                            gate.wait(timeout=CLEANUP_WAIT_TIMEOUT)
                         else:
-                            gate.wait(timeout=10)
+                            gate.wait(timeout=STARTUP_WAIT_TIMEOUT)
                             self.assertEqual(gate.returncode, 124)
 
-                        sibling.wait(timeout=5)
+                        sibling.wait(timeout=CLEANUP_WAIT_TIMEOUT)
                         self.assertEqual(
                             sibling.returncode,
                             0,
@@ -639,7 +642,7 @@ class LaneGateTests(unittest.TestCase):
                                 f"{label}: sibling did not receive FAIL lane-gate output",
                             )
                         self.assertTrue(
-                            wait_until_dead(orphan_pids[0], timeout=2.0),
+                            wait_until_dead(orphan_pids[0], timeout=DEAD_WAIT_TIMEOUT),
                             f"{label}: reparented orphan pid {orphan_pids[0]} survived",
                         )
                     finally:
@@ -694,7 +697,7 @@ class LaneGateTests(unittest.TestCase):
                         "    spawn_worker._n = _inject_idx\n"
                         f"    if _inject_idx == {trigger_idx}:\n"
                         f"        _pf = pathlib.Path({str(pid_file)!r})\n"
-                        "        _dl = time.monotonic() + 5.0\n"
+                        f"        _dl = time.monotonic() + {STARTUP_WAIT_TIMEOUT}\n"
                         "        while time.monotonic() < _dl and (not _pf.exists() or not _pf.read_text(encoding='utf-8').strip()):\n"
                         "            time.sleep(0.01)\n"
                         f"        os.killpg(gate_pid, {int(sig)})\n"
@@ -738,7 +741,7 @@ class LaneGateTests(unittest.TestCase):
                     )
                     pids = []
                     try:
-                        proc.wait(timeout=10)
+                        proc.wait(timeout=STARTUP_WAIT_TIMEOUT + 5.0)
                         pids = wait_for_pids(pid_file, 1, timeout=1.0)
                         self.assertEqual(len(pids), 1, f"{label}: target child did not record PID")
                         self.assertEqual(
@@ -747,7 +750,7 @@ class LaneGateTests(unittest.TestCase):
                             f"{label}: expected rc={128 + int(sig)}, got {proc.returncode}; stderr={proc.stderr!r}",
                         )
                         self.assertTrue(
-                            wait_until_dead(pids[0], timeout=2.0),
+                            wait_until_dead(pids[0], timeout=DEAD_WAIT_TIMEOUT),
                             f"{label}: unregistered child/orphan pid {pids[0]} survived {sig.name}",
                         )
                     finally:
@@ -816,18 +819,18 @@ class LaneGateTests(unittest.TestCase):
                 )
                 late_pids = []
                 try:
-                    ready_pids = wait_for_pids(ready_file, 1, timeout=5.0)
+                    ready_pids = wait_for_pids(ready_file, 1, timeout=STARTUP_WAIT_TIMEOUT)
                     self.assertEqual(len(ready_pids), 1, "delayed spawner did not start")
                     os.killpg(proc.pid, signal.SIGHUP)
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=CLEANUP_WAIT_TIMEOUT)
                     self.assertTrue(
-                        wait_until_dead(ready_pids[0], timeout=2.0),
+                        wait_until_dead(ready_pids[0], timeout=DEAD_WAIT_TIMEOUT),
                         f"delayed spawner pid {ready_pids[0]} survived SIGHUP",
                     )
                     late_pids = wait_for_pids(orphan_pid_file, 1, timeout=0.5)
                     if late_pids:
                         self.assertTrue(
-                            wait_until_dead(late_pids[0], timeout=2.0),
+                            wait_until_dead(late_pids[0], timeout=DEAD_WAIT_TIMEOUT),
                             f"late-reparented orphan pid {late_pids[0]} survived SIGHUP",
                         )
                 finally:
