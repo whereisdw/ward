@@ -68,6 +68,38 @@
     ]
   }
   </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How should I install ward on Apple Silicon macOS versus Intel Mac or Linux?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "On Apple Silicon macOS, install with brew install whereisdw/ward/ward, mise use -g aqua:whereisdw/ward (mise 2026.12.18+), or the curl installer. On Intel Mac, Linux, or any platform with Rust, build from source with cargo install --git https://github.com/whereisdw/ward."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What fields are included in ward audit --json and how are approval rules separated?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward audit --json outputs version, days (default 7 for the last 7 days, or pass --days 30 for older history), sessions, actions (claude_code and codex), counts (secret_files, secrets_in_context, destructive, network), hosts, and rules_findings, which stays separate from the 4 executed agent action counts. Adding --since-last appends since_last, previous_check, checked_at, new_risks, days_checked_7d, and checkpoint_saved."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is ward audit --json safe to run in local scripts without telemetry or secret leaks?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Plain ward audit and ward audit --json are read-only during a scan with zero network calls and zero telemetry, secrets are always printed as [masked], and ward audit --share --markdown emits anonymous counts only. Local writes are limited to ~/.zshrc (curl install PATH line), ~/.config/mise/config.toml (mise use -g), and ~/.local/state/ward/last-audit.json when you run --since-last."
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f14;
@@ -406,6 +438,12 @@
         <p>
           <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
         </p>
+      </section>
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>How should I install ward on Apple Silicon macOS versus Intel Mac or Linux?</strong><br>On Apple Silicon macOS, install with <code>brew install whereisdw/ward/ward</code>, <code>mise use -g aqua:whereisdw/ward</code> (mise 2026.12.18+), or the <code>curl</code> installer. On Intel Mac, Linux, or any platform with Rust, build from source with <code>cargo install --git https://github.com/whereisdw/ward</code>.</p>
+        <p><strong>What fields are included in ward audit --json and how are approval rules separated?</strong><br><code>ward audit --json</code> outputs <code>version</code>, <code>days</code> (default 7 for the last 7 days, or pass <code>--days 30</code> for older history), <code>sessions</code>, <code>actions</code> (<code>claude_code</code> and <code>codex</code>), <code>counts</code> (<code>secret_files</code>, <code>secrets_in_context</code>, <code>destructive</code>, <code>network</code>), <code>hosts</code>, and <code>rules_findings</code>, which stays separate from the 4 executed agent action counts. Adding <code>--since-last</code> appends <code>since_last</code>, <code>previous_check</code>, <code>checked_at</code>, <code>new_risks</code>, <code>days_checked_7d</code>, and <code>checkpoint_saved</code>.</p>
+        <p><strong>Is ward audit --json safe to run in local scripts without telemetry or secret leaks?</strong><br>Yes. Plain <code>ward audit</code> and <code>ward audit --json</code> are read-only during a scan with zero network calls and zero telemetry, secrets are always printed as <code>[masked]</code>, and <code>ward audit --share --markdown</code> emits anonymous counts only. Local writes are limited to <code>~/.zshrc</code> (<code>curl</code> install <code>PATH</code> line), <code>~/.config/mise/config.toml</code> (<code>mise use -g</code>), and <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</p>
       </section>
     </article>
 

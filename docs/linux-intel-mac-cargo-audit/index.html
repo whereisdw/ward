@@ -68,6 +68,38 @@
     ]
   }
   </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Why do Linux and Intel Mac users install ward with cargo install --git?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Prebuilt release binaries target Apple Silicon macOS only, where you can use curl, brew install whereisdw/ward/ward, or mise use -g aqua:whereisdw/ward (mise 2026.12.18+). On Linux and Intel Mac, cargo install --git https://github.com/whereisdw/ward builds the binary from source into ~/.cargo/bin/ward and updates Cargo's build cache without editing your shell profile."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which session logs and default time window does ward audit scan on Linux and Intel Mac?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward scans Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) session logs from the last 7 days by default. In default text output (not --json, --share, or --since-last), when the scan window is under 30 days, it prints Older history? Try: ward audit --days 30 so you can expand the lookback when needed."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does a Cargo-built ward binary send telemetry or write local files during a scan?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Plain ward audit is read-only during a scan with zero network calls and zero telemetry, and detected secrets are always printed as [masked]. Local writes are limited to ~/.cargo/bin/ward during Cargo install (or ~/.zshrc for the curl installer and ~/.config/mise/config.toml for mise use -g on Apple Silicon macOS) plus ~/.local/state/ward/last-audit.json when you run --since-last."
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f14;
@@ -341,6 +373,12 @@
         <p>
           <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
         </p>
+      </section>
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>Why do Linux and Intel Mac users install ward with cargo install --git?</strong><br>Prebuilt release binaries target Apple Silicon macOS only, where you can use <code>curl</code>, <code>brew install whereisdw/ward/ward</code>, or <code>mise use -g aqua:whereisdw/ward</code> (mise 2026.12.18+). On Linux and Intel Mac, <code>cargo install --git https://github.com/whereisdw/ward</code> builds the binary from source into <code>~/.cargo/bin/ward</code> and updates Cargo's build cache without editing your shell profile.</p>
+        <p><strong>Which session logs and default time window does ward audit scan on Linux and Intel Mac?</strong><br><code>ward</code> scans Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) session logs from the last 7 days by default. In default text output (not <code>--json</code>, <code>--share</code>, or <code>--since-last</code>), when the scan window is under 30 days, it prints <code>Older history? Try: ward audit --days 30</code> so you can expand the lookback when needed.</p>
+        <p><strong>Does a Cargo-built ward binary send telemetry or write local files during a scan?</strong><br>No. Plain <code>ward audit</code> is read-only during a scan with zero network calls and zero telemetry, and detected secrets are always printed as <code>[masked]</code>. Local writes are limited to <code>~/.cargo/bin/ward</code> during Cargo install (or <code>~/.zshrc</code> for the <code>curl</code> installer and <code>~/.config/mise/config.toml</code> for <code>mise use -g</code> on Apple Silicon macOS) plus <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</p>
       </section>
     </article>
 

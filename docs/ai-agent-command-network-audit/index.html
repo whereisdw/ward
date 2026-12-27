@@ -68,6 +68,38 @@
     ]
   }
   </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How does ward parse chained shell commands and localhost network fetches?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward splits compound shell lines on &&, ||, ;, and |, inspects bash -c subshells and file redirections (>, >>, <), and skips heredoc bodies. Local-only curl, wget, or web fetches targeting localhost, 127.0.0.1, 0.0.0.0, or [::1] are skipped, and distinct host counts only extract http(s):// URLs from web fetches and matched network commands (package installs, git fetch/pull/clone, docker, and ssh targets without http(s):// are not added to the host list)."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How are approval rules in .claude/settings.local.json and Codex default.rules reported?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "For sessions inside the scan window (last 7 days by default, or pass --days 30 for older history), ward checks .claude/settings.local.json in each session working directory and ~/.codex/rules/default.rules when modified within that window. Approval-rule findings are reported under rules_findings in ward audit --json, separate from the 4 executed agent-action counts."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does a command and network audit make network calls or modify local files?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Running ward audit is read-only during a scan with zero network calls and zero telemetry, and live-looking secrets are always printed as [masked]. The only local writes are one PATH line added to ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml when installing via mise use -g, and ~/.local/state/ward/last-audit.json when you run --since-last."
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f14;
@@ -378,6 +410,12 @@
         <p>
           Want a daily check after overnight runs? See the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a> or run <code>/ward:audit</code> in-session via the <a href="../claude-code-plugin/">Claude Code plugin</a>.
         </p>
+      </section>
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>How does ward parse chained shell commands and localhost network fetches?</strong><br><code>ward</code> splits compound shell lines on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. Local-only <code>curl</code>, <code>wget</code>, or web fetches targeting <code>localhost</code>, <code>127.0.0.1</code>, <code>0.0.0.0</code>, or <code>[::1]</code> are skipped, and distinct host counts only extract <code>http(s)://</code> URLs from web fetches and matched network commands (package installs, <code>git fetch/pull/clone</code>, <code>docker</code>, and <code>ssh</code> targets without <code>http(s)://</code> are not added to the host list).</p>
+        <p><strong>How are approval rules in .claude/settings.local.json and Codex default.rules reported?</strong><br>For sessions inside the scan window (last 7 days by default, or pass <code>--days 30</code> for older history), <code>ward</code> checks <code>.claude/settings.local.json</code> in each session working directory and <code>~/.codex/rules/default.rules</code> when modified within that window. Approval-rule findings are reported under <code>rules_findings</code> in <code>ward audit --json</code>, separate from the 4 executed agent-action counts.</p>
+        <p><strong>Does a command and network audit make network calls or modify local files?</strong><br>No. Running <code>ward audit</code> is read-only during a scan with zero network calls and zero telemetry, and live-looking secrets are always printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code>--since-last</code>.</p>
       </section>
     </article>
 

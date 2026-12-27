@@ -254,6 +254,68 @@ class CommandNetworkGuideTests(unittest.TestCase):
         self.assertIn("mise use -g aqua:whereisdw/ward", sec)
         self.assertIn("mise 2026.12.18", sec)
 
+    def test_faq_page_json_ld_and_visible_faq_section(self) -> None:
+        raw = GUIDE_HTML.read_text(encoding="utf-8")
+        scripts = re.findall(
+            r'<script\s+type="application/ld\+json">\s*(.*?)\s*</script>',
+            raw,
+            re.DOTALL,
+        )
+        faq_blocks = [
+            data for s in scripts if (data := json.loads(s)).get("@type") == "FAQPage"
+        ]
+        self.assertEqual(len(faq_blocks), 1, "Expected exactly 1 FAQPage JSON-LD block")
+        faq_ld = faq_blocks[0]
+        self.assertEqual(faq_ld.get("@context"), "https://schema.org")
+        entities = faq_ld.get("mainEntity", [])
+        self.assertGreaterEqual(len(entities), 3, "FAQPage must have at least 3 Q&As")
+
+        faq_pos = raw.find('<section id="faq">')
+        footer_pos = raw.find("<footer>")
+        self.assertNotEqual(faq_pos, -1, 'Missing <section id="faq">')
+        self.assertLess(faq_pos, footer_pos, "#faq section must appear before <footer>")
+
+        faq_sec = _extract_section(raw, "faq")
+        faq_plain = re.sub(
+            r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", faq_sec))
+        ).strip()
+
+        for item in entities:
+            self.assertEqual(item.get("@type"), "Question")
+            q = item.get("name", "").strip()
+            ans = item.get("acceptedAnswer", {})
+            self.assertEqual(ans.get("@type"), "Answer")
+            a = ans.get("text", "").strip()
+            self.assertTrue(q and a)
+            self.assertIn(q, faq_plain, f"FAQPage question missing from #faq: {q!r}")
+            self.assertIn(a, faq_plain, f"FAQPage answer missing from #faq: {a!r}")
+
+        for token in (
+            "last 7 days",
+            "--days 30",
+            "[masked]",
+            "zero network calls",
+            "zero telemetry",
+            "rules_findings",
+            "localhost",
+            "~/.zshrc",
+            "~/.config/mise/config.toml",
+            "~/.local/state/ward/last-audit.json",
+        ):
+            self.assertIn(token, faq_plain, f"#faq missing required token {token!r}")
+
+        faq_lower = faq_plain.lower()
+        for forbidden in (
+            "ward pro",
+            "cargo install ward-audit",
+            "whereisdw/homebrew-tap",
+            "zero writes",
+            "no writes",
+            "pip install",
+            "azure",
+        ):
+            self.assertNotIn(forbidden, faq_lower, f"#faq contains forbidden {forbidden!r}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

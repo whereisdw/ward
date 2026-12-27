@@ -68,6 +68,38 @@
     ]
   }
   </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Can ward audit run completely offline without sending session logs or secrets?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Running ward audit directly in your terminal is read-only during a scan with zero network calls and zero telemetry, so it works with Wi-Fi turned off. It scans the last 7 days by default (pass --days 30 for older history), masks detected secrets as [masked], and ward audit --share prints aggregate counts plus the install URL with no repo names, file paths, hostnames, or secrets."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does running ward audit in the terminal differ from the Claude Code plugin for privacy?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The Claude Code plugin runs the same local scan on your machine, but its output enters the Claude conversation and is sent to Anthropic. If you want strictly offline, local-only output that never enters an AI conversation, run ward audit directly in your terminal."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which local files can ward install or --since-last write to?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Installing ward writes the binary (such as ~/.local/bin/ward, Homebrew, mise, or Cargo) and, depending on your install method, may add one PATH line to ~/.zshrc (or your shell profile) during curl install or a tool entry in ~/.config/mise/config.toml when using mise use -g. Plain ward audit is read-only during scans, while ward audit --since-last writes a small checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) to ~/.local/state/ward/last-audit.json."
+        }
+      }
+    ]
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f14;
@@ -344,6 +376,12 @@
         <p>
           <code>ward</code> splits compound shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
         </p>
+      </section>
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>Can ward audit run completely offline without sending session logs or secrets?</strong><br>Yes. Running <code>ward audit</code> directly in your terminal is read-only during a scan with zero network calls and zero telemetry, so it works with Wi-Fi turned off. It scans the last 7 days by default (pass <code>--days 30</code> for older history), masks detected secrets as <code>[masked]</code>, and <code>ward audit --share</code> prints aggregate counts plus the install URL with no repo names, file paths, hostnames, or secrets.</p>
+        <p><strong>How does running ward audit in the terminal differ from the Claude Code plugin for privacy?</strong><br>The Claude Code plugin runs the same local scan on your machine, but its output enters the Claude conversation and is sent to Anthropic. If you want strictly offline, local-only output that never enters an AI conversation, run <code>ward audit</code> directly in your terminal.</p>
+        <p><strong>Which local files can ward install or --since-last write to?</strong><br>Installing <code>ward</code> writes the binary (such as <code>~/.local/bin/ward</code>, Homebrew, mise, or Cargo) and, depending on your install method, may add one <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install or a tool entry in <code>~/.config/mise/config.toml</code> when using <code>mise use -g</code>. Plain <code>ward audit</code> is read-only during scans, while <code>ward audit --since-last</code> writes a small checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) to <code>~/.local/state/ward/last-audit.json</code>.</p>
       </section>
     </article>
 
