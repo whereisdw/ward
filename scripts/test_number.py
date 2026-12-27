@@ -166,8 +166,11 @@ class NumberTest(unittest.TestCase):
 
             payload = json.loads(out.getvalue())
             self.assertEqual(payload, {"asof": NOW.isoformat(), "values": {"users": {"cur": 3, "prev": 0}}})
-            self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
-            self.assertIn("87", err.getvalue())
+            err_lines = err.getvalue().strip().splitlines()
+            self.assertEqual(len(err_lines), 2)
+            self.assertIn("87", err_lines[0])
+            self.assertIn("못 잼", err_lines[1])
+            self.assertIn(NOW.isoformat(), err_lines[1])
 
             tag_lines = by_tag.read_text().splitlines()
             self.assertEqual(len(tag_lines), 2)
@@ -175,6 +178,216 @@ class NumberTest(unittest.TestCase):
             self.assertEqual(ts_str, NOW.isoformat())
             self.assertEqual(latest_str, "v2.0")
             self.assertEqual(counts_str, '{"v1.0": 137, "v2.0": 53}')
+
+            by_asset = base / "downloads-by-asset.tsv"
+            asset_lines = by_asset.read_text().splitlines()
+            self.assertEqual(len(asset_lines), 1)
+            a_ts, a_latest, a_counts = asset_lines[0].split("\t")
+            self.assertEqual(a_ts, NOW.isoformat())
+            self.assertEqual(a_latest, "v2.0")
+            self.assertEqual(
+                json.loads(a_counts),
+                {
+                    "v1.0": {"tar.gz": 137, "tar.gz.sha256": 0, "install.sh": 0},
+                    "v2.0": {"tar.gz": 53, "tar.gz.sha256": 0, "install.sh": 0},
+                },
+            )
+
+    def test_summarize_assets_per_tag(self):
+        rels = [
+            {
+                "tag_name": "v1.0",
+                "published_at": "2026-12-01T00:00:00Z",
+                "assets": [
+                    {"name": "ward-darwin-arm64.tar.gz", "download_count": 30},
+                    {"name": "ward-darwin-arm64.tar.gz.sha256", "download_count": 12},
+                    {"name": "install.sh", "download_count": 15},
+                    {"name": "notes.txt", "download_count": 99},
+                ],
+            },
+            {
+                "tag_name": "v2.0",
+                "published_at": "2026-12-10T00:00:00Z",
+                "assets": [
+                    {"name": "ward-darwin-arm64.tar.gz", "download_count": 40},
+                    {"name": "ward-darwin-arm64.tar.gz.sha256", "download_count": 20},
+                ],
+            },
+        ]
+        by_asset = self.mod.summarize_assets(rels)
+        self.assertEqual(
+            by_asset,
+            {
+                "v1.0": {"tar.gz": 30, "tar.gz.sha256": 12, "install.sh": 15},
+                "v2.0": {"tar.gz": 40, "tar.gz.sha256": 20, "install.sh": 0},
+            },
+        )
+
+    def test_channel_split_no_7d_history_reports_unmeasurable_with_start_ts(self):
+        started = ago(3)
+        cur_by_asset = {"v2.0": {"tar.gz": 60, "tar.gz.sha256": 20, "install.sh": 22}}
+        asset_snaps = [
+            (started, "v2.0", {"v2.0": {"tar.gz": 40, "tar.gz.sha256": 10, "install.sh": 11}}),
+            (NOW, "v2.0", cur_by_asset),
+        ]
+        split = self.mod.compute_channel_split(NOW, cur_by_asset, asset_snaps, [])
+        self.assertFalse(split["measurable"])
+        self.assertEqual(split["started_at"], started)
+        line = self.mod.format_channel_split(split)
+        self.assertIn("못 잼", line)
+        self.assertIn(started.isoformat(), line)
+        self.assertNotIn("설치 스크립트=0", line)
+
+    def test_channel_split_normal_and_third_col_self_excluded(self):
+        base_by_asset = {
+            "v1.0": {"tar.gz": 50, "tar.gz.sha256": 10, "install.sh": 12},
+            "v2.0": {"tar.gz": 50, "tar.gz.sha256": 10, "install.sh": 12},
+        }
+        cur_by_asset = {
+            "v1.0": {"tar.gz": 50, "tar.gz.sha256": 10, "install.sh": 12},
+            "v2.0": {"tar.gz": 110, "tar.gz.sha256": 35, "install.sh": 40},
+        }
+        asset_snaps = [
+            (ago(7), "v2.0", base_by_asset),
+            (NOW, "v2.0", cur_by_asset),
+        ]
+        self_text = "\n".join([
+            f"{ago(10).isoformat()}\t1",               # outside 7d window
+            f"{ago(3).isoformat()}\t1",                # install.sh self run #1
+            f"{ago(2).isoformat()}\t1",                # install.sh self run #2
+            f"{ago(1).isoformat()}\t1\tbot",           # 3rd col: bot/manual -> NOT subtracted from install path
+            f"{ago(1).isoformat()}\t1\tmanual-check",  # 3rd col: bot/manual -> NOT subtracted from install path
+            f"{NOW.isoformat()}\t1\t",                 # empty 3rd col -> install.sh self run #3
+        ])
+        self_entries = self.mod.parse_self_entries(self_text)
+        split = self.mod.compute_channel_split(NOW, cur_by_asset, asset_snaps, self_entries)
+        self.assertTrue(split["measurable"])
+        self.assertFalse(split["self_exceeds_sha256"])
+        # tar.gz +60, sha256 +25, install.sh +28; own_install=3 (excluding 2 third-col lines)
+        self.assertEqual(split["tarball_delta"], 60)
+        self.assertEqual(split["sha256_delta"], 25)
+        self.assertEqual(split["install_sh_delta"], 28)
+        self.assertEqual(split["own_install"], 3)
+        self.assertEqual(split["install_path"], 22)
+        self.assertEqual(split["other_path"], 35)
+
+        line = self.mod.format_channel_split(split)
+        self.assertEqual(len(line.splitlines()), 1)
+        self.assertIn("설치 스크립트=22", line)
+        self.assertIn("나머지(본체만 받음: brew·mise·로봇)=35", line)
+
+    def test_channel_split_self_exceeds_sha256_clamps_to_zero_with_note(self):
+        base_by_asset = {"v2.0": {"tar.gz": 50, "tar.gz.sha256": 10, "install.sh": 10}}
+        cur_by_asset = {"v2.0": {"tar.gz": 60, "tar.gz.sha256": 12, "install.sh": 12}}
+        asset_snaps = [(ago(7), "v2.0", base_by_asset), (NOW, "v2.0", cur_by_asset)]
+        self_entries = [(ago(5), False), (ago(4), False), (ago(3), False), (ago(2), False), (ago(1), False)]
+        split = self.mod.compute_channel_split(NOW, cur_by_asset, asset_snaps, self_entries)
+        self.assertTrue(split["measurable"])
+        self.assertTrue(split["self_exceeds_sha256"])
+        self.assertEqual(split["install_path"], 0)
+        self.assertEqual(split["other_path"], 8)
+        line = self.mod.format_channel_split(split)
+        self.assertIn("설치 스크립트=0", line)
+        self.assertIn("우리 것이 더 많음", line)
+        self.assertNotIn("=-", line)
+
+    def test_corrupted_asset_and_self_lines_skipped(self):
+        asset_text = "\n".join([
+            "not-a-valid-line",
+            f"{ago(7).isoformat()}\tv2.0\t{{\"v2.0\": {{\"tar.gz\": 10, \"tar.gz.sha256\": 4, \"install.sh\": 5}}}}",
+            "2026-12-20T00:00:00\tv2.0\t{\"v2.0\": {\"tar.gz\": 99}}",   # naive ts
+            f"{ago(4).isoformat()}\tv2.0\t{{bad json",
+            f"{ago(3).isoformat()}\tv2.0\t[1, 2, 3]",
+            f"{ago(2).isoformat()}\tv2.0\t{{\"v2.0\": 123}}",            # counts not dict
+            f"{ago(1).isoformat()}\tv2.0\t{{\"v2.0\": {{\"tar.gz\": true}}}}",  # bool count
+            f"{NOW.isoformat()}\tv2.0\t{{\"v2.0\": {{\"tar.gz\": 25, \"tar.gz.sha256\": 10, \"install.sh\": 11}}}}",
+        ])
+        parsed_assets = self.mod.parse_asset_snapshots(asset_text)
+        self.assertEqual(len(parsed_assets), 2)
+
+        self_text = "\n".join([
+            "",
+            "broken-line",
+            "2026-12-24T00:00:00\t1",             # naive ts
+            f"{ago(2).isoformat()}\t1",           # valid install self
+            f"{ago(1).isoformat()}\t1\tmanual",   # valid 3rd-col self
+        ])
+        parsed_self = self.mod.parse_self_entries(self_text)
+        self.assertEqual(parsed_self, [(ago(2), False), (ago(1), True)])
+
+    def test_main_stdout_json_unchanged_and_stderr_channel_line(self):
+        rels = [
+            {
+                "tag_name": "v2.0", "draft": False, "prerelease": False,
+                "published_at": "2026-12-10T00:00:00Z",
+                "assets": [
+                    {"name": "ward-darwin-arm64.tar.gz", "download_count": 110},
+                    {"name": "ward-darwin-arm64.tar.gz.sha256", "download_count": 35},
+                    {"name": "install.sh", "download_count": 40},
+                ],
+            },
+            {
+                "tag_name": "v1.0", "draft": False, "prerelease": False,
+                "published_at": "2026-12-01T00:00:00Z",
+                "assets": [
+                    {"name": "ward-darwin-arm64.tar.gz", "download_count": 50},
+                    {"name": "ward-darwin-arm64.tar.gz.sha256", "download_count": 10},
+                    {"name": "install.sh", "download_count": 12},
+                ],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            base = pathlib.Path(d)
+            state = base / "downloads.tsv"
+            self_tsv = base / "self.tsv"
+            by_tag = base / "downloads-by-tag.tsv"
+            by_asset = base / "downloads-by-asset.tsv"
+
+            state.write_text(f"{ago(14).isoformat()}\t80\n{ago(7).isoformat()}\t100\n")
+            by_tag.write_text(f"{ago(7).isoformat()}\tv2.0\t{{\"v1.0\": 50, \"v2.0\": 50}}\n")
+            by_asset.write_text(
+                "corrupted-asset-line\n"
+                + f"{ago(7).isoformat()}\tv2.0\t"
+                + json.dumps(
+                    {
+                        "v1.0": {"tar.gz": 50, "tar.gz.sha256": 10, "install.sh": 12},
+                        "v2.0": {"tar.gz": 50, "tar.gz.sha256": 10, "install.sh": 12},
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+            self_tsv.write_text(
+                "\n".join([
+                    "corrupted-self-line",
+                    f"{ago(10).isoformat()}\t1",         # prev window own (1)
+                    f"{ago(2).isoformat()}\t1",          # cur window install self (1)
+                    f"{ago(1).isoformat()}\t1\tbot",     # cur window 3rd-col (counts in users, excluded from install path)
+                ]) + "\n"
+            )
+
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.mod.main(state, self_tsv, by_tag, fetch_releases=lambda: rels, now=NOW, by_asset_path=by_asset)
+
+            # ① stdout JSON shape and users cur/prev values strictly fixed
+            raw_stdout = out.getvalue().strip()
+            expected_json = json.dumps({"asof": NOW.isoformat(), "values": {"users": {"cur": 58, "prev": 19}}})
+            self.assertEqual(raw_stdout, expected_json)
+
+            # stderr has 1 line for crawl + 1 line for 7-day channel split
+            err_lines = err.getvalue().strip().splitlines()
+            self.assertEqual(len(err_lines), 2)
+            self.assertEqual(err_lines[0], "old-release crawl subtracted: cur=0 prev=0")
+            # tar.gz +60, sha256 +25, own_install=1 (bot line excluded) -> install=24, other=35
+            self.assertIn("설치 스크립트=24", err_lines[1])
+            self.assertIn("나머지(본체만 받음: brew·mise·로봇)=35", err_lines[1])
+
+            # downloads-by-asset.tsv appended with current snapshot
+            valid_snaps = self.mod.parse_asset_snapshots(by_asset.read_text())
+            self.assertEqual(len(valid_snaps), 2)
+            self.assertEqual(valid_snaps[1][0], NOW)
+            self.assertEqual(valid_snaps[1][2]["v2.0"], {"tar.gz": 110, "tar.gz.sha256": 35, "install.sh": 40})
 
 
 if __name__ == "__main__":

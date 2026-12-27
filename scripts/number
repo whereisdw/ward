@@ -2,15 +2,18 @@
 """users = downloads of the ward binary (GitHub release assets, outside source).
 Prints {"asof", "values": {"users": {"cur": last 7 days, "prev": the 7 days before}}}.
 GitHub only gives running totals, so each run appends a snapshot to
-~/.local/state/ward/downloads.tsv and downloads-by-tag.tsv; windows are differences
-between snapshots, minus our own checks (self.tsv) and old-release bot crawls.
+~/.local/state/ward/downloads.tsv, downloads-by-tag.tsv, and downloads-by-asset.tsv;
+windows are differences between snapshots, minus our own checks (self.tsv) and
+old-release bot crawls.
 Exits non-zero when it cannot measure."""
 import datetime as dt, json, pathlib, subprocess, sys, urllib.request
 
 REPO = "whereisdw/ward"
 STATE = pathlib.Path.home() / ".local/state/ward/downloads.tsv"
 BY_TAG = STATE.with_name("downloads-by-tag.tsv")
+BY_ASSET = STATE.with_name("downloads-by-asset.tsv")
 SELF = STATE.with_name("self.tsv")
+ASSET_KINDS = ("tar.gz", "tar.gz.sha256", "install.sh")
 
 
 def releases():
@@ -29,6 +32,16 @@ def parse_ts(s):
     return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
+def classify_asset(name):
+    if name == "install.sh":
+        return "install.sh"
+    if name.endswith(".tar.gz.sha256"):
+        return "tar.gz.sha256"
+    if name.endswith(".tar.gz"):
+        return "tar.gz"
+    return None
+
+
 def summarize_releases(rels):
     """Return (total, first_published, latest_stable_tag, counts_by_tag)."""
     by_tag = {
@@ -42,8 +55,28 @@ def summarize_releases(rels):
     return total, first, latest, by_tag
 
 
+def summarize_assets(rels):
+    """Return {tag_name: {"tar.gz": n, "tar.gz.sha256": n, "install.sh": n}}."""
+    by_asset = {}
+    for r in rels:
+        tag = r.get("tag_name")
+        if not tag:
+            continue
+        counts = {k: 0 for k in ASSET_KINDS}
+        for a in r.get("assets", []):
+            kind = classify_asset(a.get("name", ""))
+            if kind is not None:
+                counts[kind] += a.get("download_count", 0)
+        by_asset[tag] = counts
+    return by_asset
+
+
 def format_tag_snapshot(now, latest, by_tag):
     return f"{now.isoformat()}\t{latest}\t{json.dumps(by_tag, sort_keys=True)}\n"
+
+
+def format_asset_snapshot(now, latest, by_asset):
+    return f"{now.isoformat()}\t{latest}\t{json.dumps(by_asset, sort_keys=True)}\n"
 
 
 def parse_tag_snapshots(text):
@@ -70,6 +103,108 @@ def parse_tag_snapshots(text):
         snaps.append((ts, parts[1], counts))
     snaps.sort(key=lambda s: s[0])
     return snaps
+
+
+def parse_asset_snapshots(text):
+    """Parse downloads-by-asset.tsv into sorted (ts, latest, by_asset) tuples, skipping malformed lines."""
+    snaps = []
+    for line in text.splitlines():
+        if not line:
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        try:
+            ts = parse_ts(parts[0])
+            if ts.tzinfo is None:
+                continue
+            by_asset = json.loads(parts[2])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(by_asset, dict) or not all(
+            isinstance(tag, str)
+            and isinstance(counts, dict)
+            and all(
+                isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
+                for k, v in counts.items()
+            )
+            for tag, counts in by_asset.items()
+        ):
+            continue
+        snaps.append((ts, parts[1], by_asset))
+    snaps.sort(key=lambda s: s[0])
+    return snaps
+
+
+def parse_self_entries(text):
+    """Parse self.tsv into (ts, has_third_col) tuples, skipping malformed lines."""
+    entries = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        try:
+            ts = parse_ts(parts[0].strip())
+            if ts.tzinfo is None:
+                continue
+        except (ValueError, TypeError):
+            continue
+        has_third = len(parts) >= 3 and bool(parts[2].strip())
+        entries.append((ts, has_third))
+    return entries
+
+
+def sum_asset_kind(by_asset, kind):
+    return sum(counts.get(kind, 0) for counts in by_asset.values())
+
+
+def compute_channel_split(now, cur_by_asset, asset_snaps, self_entries):
+    """Split 7-day download increase into install-script path (.sha256 - own) and other path (tar.gz only)."""
+    d7 = now - dt.timedelta(days=7)
+    ordered = sorted(asset_snaps, key=lambda s: s[0])
+    older = [s for s in ordered if s[0] <= d7]
+    if not older:
+        started_at = ordered[0][0] if ordered else now
+        return {"measurable": False, "started_at": started_at}
+
+    _, _, base_by_asset = older[-1]
+    tarball_delta = max(0, sum_asset_kind(cur_by_asset, "tar.gz") - sum_asset_kind(base_by_asset, "tar.gz"))
+    sha256_delta = max(0, sum_asset_kind(cur_by_asset, "tar.gz.sha256") - sum_asset_kind(base_by_asset, "tar.gz.sha256"))
+    install_sh_delta = max(0, sum_asset_kind(cur_by_asset, "install.sh") - sum_asset_kind(base_by_asset, "install.sh"))
+    own_install = sum(1 for ts, has_third in self_entries if not has_third and d7 < ts <= now)
+    self_exceeds_sha256 = own_install > sha256_delta
+    install_path = max(0, sha256_delta - own_install)
+    other_path = max(0, tarball_delta - sha256_delta)
+    return {
+        "measurable": True,
+        "tarball_delta": tarball_delta,
+        "sha256_delta": sha256_delta,
+        "install_sh_delta": install_sh_delta,
+        "own_install": own_install,
+        "install_path": install_path,
+        "other_path": other_path,
+        "self_exceeds_sha256": self_exceeds_sha256,
+    }
+
+
+def format_channel_split(split):
+    if not split["measurable"]:
+        return f"최근 7일 설치 길: 못 잼(기록 시작 시각 {split['started_at'].isoformat()})"
+    if split["self_exceeds_sha256"]:
+        install_part = (
+            f"설치 스크립트=0 (우리 것이 더 많음; "
+            f".sha256={split['sha256_delta']}, 우리 것={split['own_install']})"
+        )
+    else:
+        install_part = (
+            f"설치 스크립트={split['install_path']} "
+            f"(.sha256={split['sha256_delta']} - 우리 것={split['own_install']})"
+        )
+    return (
+        f"최근 7일 설치 길: {install_part}, "
+        f"나머지(본체만 받음: brew·mise·로봇)={split['other_path']} "
+        f"(tar.gz={split['tarball_delta']}, install.sh={split['install_sh_delta']})"
+    )
 
 
 def old_release_crawl(tag_snaps, start, end):
@@ -111,30 +246,41 @@ def compute_users(now, total, first, snaps, self_times, tag_snaps):
     return cur, prev, crawl_cur, crawl_prev
 
 
-def main(state_path=STATE, self_path=SELF, by_tag_path=BY_TAG, fetch_releases=releases, now=None):
+def main(state_path=STATE, self_path=SELF, by_tag_path=BY_TAG, fetch_releases=releases, now=None, by_asset_path=None):
     if now is None:
         now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    if by_asset_path is None:
+        by_asset_path = state_path.with_name("downloads-by-asset.tsv")
     rels = fetch_releases()
     if not rels:
         sys.exit("unmeasurable: no release yet")
     total, first, latest, by_tag = summarize_releases(rels)
+    by_asset = summarize_assets(rels)
 
     state_path.parent.mkdir(parents=True, exist_ok=True)
+    by_tag_path.parent.mkdir(parents=True, exist_ok=True)
+    by_asset_path.parent.mkdir(parents=True, exist_ok=True)
     with state_path.open("a") as f:
         f.write(f"{now.isoformat()}\t{total}\n")
     with by_tag_path.open("a") as f:
         f.write(format_tag_snapshot(now, latest, by_tag))
+    with by_asset_path.open("a") as f:
+        f.write(format_asset_snapshot(now, latest, by_asset))
 
     snaps = [(parse_ts(t), int(n)) for t, n in (l.split("\t") for l in state_path.read_text().splitlines() if l)]
-    mine = [parse_ts(l.split("\t")[0]) for l in (self_path.read_text().splitlines() if self_path.exists() else []) if l]
+    self_entries = parse_self_entries(self_path.read_text()) if self_path.exists() else []
+    mine = [ts for ts, _ in self_entries]
     tag_snaps = parse_tag_snapshots(by_tag_path.read_text()) if by_tag_path.exists() else []
+    asset_snaps = parse_asset_snapshots(by_asset_path.read_text()) if by_asset_path.exists() else []
 
     try:
         cur, prev, crawl_cur, crawl_prev = compute_users(now, total, first, snaps, mine, tag_snaps)
     except ValueError as e:
         sys.exit(str(e))
 
+    channel_split = compute_channel_split(now, by_asset, asset_snaps, self_entries)
     print(f"old-release crawl subtracted: cur={crawl_cur} prev={crawl_prev}", file=sys.stderr)
+    print(format_channel_split(channel_split), file=sys.stderr)
     print(json.dumps({"asof": now.isoformat(), "values": {"users": {"cur": cur, "prev": prev}}}))
 
 
