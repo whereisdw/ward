@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Offline tests validating README.md top-level reach and install links."""
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 README_MD = ROOT / "README.md"
 SCHEME = "https" + "://"
+REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
-ONE_LINE_INSTALL = f"curl -fsSL {SCHEME}github.com/whereisdw/ward/releases/latest/download/install.sh | sh"
+BREW_INSTALL = "brew install whereisdw/ward/ward"
+ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
+INSPECT_INSTALL_LINK = f"[Inspect install.sh]({REPO_URL}/blob/main/install.sh)"
 
 
 class ReadmeReachTests(unittest.TestCase):
@@ -20,7 +24,32 @@ class ReadmeReachTests(unittest.TestCase):
         self.assertIn("(#install-apple-silicon-macos)", top)
         self.assertIn("(#claude-code-plugin)", top)
         self.assertIn(f"({RAYCAST_URL})", top)
+        self.assertIn(BREW_INSTALL, top)
         self.assertIn(ONE_LINE_INSTALL, top)
+        self.assertIn(INSPECT_INSTALL_LINK, top)
+        self.assertLess(
+            top.index(BREW_INSTALL),
+            top.index(ONE_LINE_INSTALL),
+            msg="README.md top must show Homebrew before curl install",
+        )
+
+    def test_readme_first_code_box_is_homebrew_two_lines_with_truthful_note(self) -> None:
+        text = README_MD.read_text(encoding="utf-8")
+        m = re.search(r"```sh\n(.*?)\n```\n\n([^\n]+)", text, flags=re.DOTALL)
+        self.assertIsNotNone(m, msg="README.md missing top sh code block and follow-up line")
+        assert m is not None
+        code_lines = [line.strip() for line in m.group(1).strip().splitlines()]
+        self.assertEqual(
+            code_lines,
+            [BREW_INSTALL, "ward audit"],
+            msg="README.md first code block must be the two copy-pasteable Homebrew lines",
+        )
+        note = m.group(2)
+        self.assertIn("Apple Silicon", note)
+        self.assertIn("`brew` installs only", note)
+        self.assertIn(ONE_LINE_INSTALL, note)
+        self.assertIn("runs your first audit right away", note)
+        self.assertIn(INSPECT_INSTALL_LINK, note)
 
     def test_readme_anchor_targets_and_channel_sections_exist(self) -> None:
         text = README_MD.read_text(encoding="utf-8")

@@ -19,6 +19,7 @@ class ReadmeLinksTests(unittest.TestCase):
         self.assertIn(f"cargo install --git {REPO_URL}", text)
         self.assertIn("brew install whereisdw/ward/ward", text)
         self.assertIn(f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh", text)
+        self.assertIn(f"{REPO_URL}/blob/main/install.sh", text)
         self.assertIn(PAGES_URL, text)
         self.assertIn("/plugin marketplace add whereisdw/ward", text)
         self.assertIn("/plugin install ward@ward", text)
