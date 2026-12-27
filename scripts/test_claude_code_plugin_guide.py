@@ -65,8 +65,8 @@ class ClaudeCodePluginGuideTest(unittest.TestCase):
 
     def test_four_cli_install_paths_including_mise_match_readme(self) -> None:
         install_commands = [
+            "brew install whereisdw/ward/ward\nward audit",
             "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
-            "brew install whereisdw/ward/ward",
             "mise use -g aqua:whereisdw/ward",
             "cargo install --git https://github.com/whereisdw/ward",
         ]

@@ -331,8 +331,10 @@
       </p>
 
       <section id="quick-install">
-        <p class="cmd-label" style="margin-top:0"><strong>Install ward (Apple Silicon macOS)</strong> — Homebrew, mise, Raycast, Intel Mac, or Linux? <a href="#install">See other install options</a>.</p>
-        <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label" style="margin-top:0"><strong>Install ward with Homebrew (Apple Silicon Macs only)</strong> — curl, mise, Raycast, Intel Mac, or Linux? <a href="#install">See other install options</a>.</p>
+        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward
+ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p style="margin-top:8px;font-size:13px;color:var(--muted)"><code>brew</code> does not run an audit for you, so run <code>ward audit</code> next. Without Homebrew, run <code>curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (no sudo, checksum verified, runs your first <code>ward audit</code> automatically — <a href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a>).</p>
       </section>
 
       <section id="daily-commands">
@@ -378,10 +380,11 @@
 
       <section id="install-options">
         <h2 id="install">Install ward (Apple Silicon, Homebrew, mise, Raycast, Intel Mac &amp; Linux)</h2>
-        <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified):</p>
+        <p><strong>Homebrew (Apple Silicon Macs only)</strong> — <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next:</p>
+        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward
+ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Without Homebrew (Apple Silicon Macs only)</strong> — prebuilt ~2.5 MB Rust binary, no sudo, SHA-256 checksum verified; runs your first <code>ward audit</code> automatically (<a href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a>):</p>
         <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
-        <p>Or install via Homebrew on Apple Silicon macOS:</p>
-        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Or install via <code>mise</code> on Apple Silicon macOS (<code>mise 2026.12.18+</code>):</p>
         <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Raycast extension on macOS</strong> (run 7/30/90-day audits via the "Audit AI Agents" command in Raycast — <a href="https://github.com/whereisdw/raycast-ward">whereisdw/raycast-ward</a>):</p>

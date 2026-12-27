@@ -394,10 +394,11 @@
 
       <section id="install-and-run">
         <h2>Install ward (Apple Silicon, Homebrew, mise, Intel Mac &amp; Linux) and run audits</h2>
-        <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified — runs your first audit right away):</p>
+        <p><strong>Homebrew (Apple Silicon Macs only)</strong> — <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next:</p>
+        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward
+ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Without Homebrew (Apple Silicon Macs only)</strong> — prebuilt ~2.5 MB Rust binary, no sudo, SHA-256 checksum verified; runs your first <code>ward audit</code> automatically (<a href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a>):</p>
         <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
-        <p>Or install via Homebrew on Apple Silicon macOS:</p>
-        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Or install via mise (<code>mise 2026.12.18</code> or newer, Apple Silicon macOS):</p>
         <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>

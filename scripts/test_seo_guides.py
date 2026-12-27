@@ -873,7 +873,7 @@ class SeoGuideTests(unittest.TestCase):
             "claude-code-plugin": ("/plugin marketplace add whereisdw/ward",),
             "raycast-ai-agent-audit": ("gh repo clone whereisdw/raycast-ward",),
         }
-        top_curl_guides = {
+        top_brew_guides = {
             "claude-code-overnight-audit",
             "claude-code-settings-local-audit",
             "daily-ai-agent-audit",
@@ -896,13 +896,18 @@ class SeoGuideTests(unittest.TestCase):
                 cmds = [html_lib.unescape(re.sub(r"<[^>]+>", "", b)).strip() for b in raw_boxes]
                 self.assertGreater(len(cmds), 0, msg=f"{slug}: expected >= 1 command box after <h1>")
 
-                first_ward_idx = next(
-                    (i for i, cmd in enumerate(cmds) if re.search(r"(^|\s|&&|\|)ward\s", cmd)),
-                    None,
-                )
                 markers = own_install_markers.get(slug, general_install_markers)
                 first_install_idx = next(
                     (i for i, cmd in enumerate(cmds) if any(m in cmd for m in markers)),
+                    None,
+                )
+                first_ward_idx = next(
+                    (
+                        i
+                        for i, cmd in enumerate(cmds)
+                        if re.search(r"(^|\s|&&|\|)ward\s", cmd)
+                        and not cmd.startswith(f"{BREW_INSTALL}\n")
+                    ),
                     None,
                 )
 
@@ -927,11 +932,11 @@ class SeoGuideTests(unittest.TestCase):
                         ),
                     )
 
-                if slug in top_curl_guides:
+                if slug in top_brew_guides:
                     self.assertEqual(
                         cmds[0],
-                        ONE_LINE_INSTALL,
-                        msg=f"{slug}: first command box after <h1> must be curl one-line install, got {cmds[0]!r}",
+                        f"{BREW_INSTALL}\nward audit",
+                        msg=f"{slug}: first command box after <h1> must be Homebrew two-line install, got {cmds[0]!r}",
                     )
                     m_quick = re.search(
                         r'<section\b[^>]*\bid="quick-install"[^>]*>(.*?)</section>',

@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Offline regression test verifying Homebrew precedes curl across the 11 general macOS SEO guides.
+
+Checks ward-0249 invariants:
+- In all 11 general macOS SEO guide bodies (outside JSON-LD/FAQ),
+  `brew install whereisdw/ward/ward` + `ward audit` appears before
+  `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh`.
+- Each guide states truthfully that Apple Silicon Macs only are supported for prebuilt
+  installs, `brew` does not run an audit automatically, `curl` runs the first audit
+  automatically, and links to `Inspect install.sh`.
+- All 11 guides have zero horizontal overflow at 390x844 when headless Chrome is available.
+"""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import pathlib
+import re
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DOCS_DIR = ROOT / "docs"
+WALK = ROOT / "scripts" / "walk"
+SCHEME = "https" + "://"
+REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
+BREW_CMD = "brew install whereisdw/ward/ward"
+BREW_TWO_LINE = f"{BREW_CMD}\nward audit"
+CURL_CMD = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
+INSPECT_LINK = f'<a href="{REPO_URL}/blob/main/install.sh">Inspect install.sh</a>'
+
+TARGET_ELEVEN_SLUGS = (
+    "ai-agent-command-network-audit",
+    "ai-agent-privacy-read-only-audit",
+    "ai-agent-secret-leak-check",
+    "claude-code-audit",
+    "claude-code-overnight-audit",
+    "claude-code-plugin",
+    "claude-code-settings-local-audit",
+    "codex-audit",
+    "daily-ai-agent-audit",
+    "raycast-ai-agent-audit",
+    "session-log-audit-vs-config-hooks",
+)
+
+PACKAGE_MANAGER_SLUGS = (
+    "homebrew-cli-json-audit",
+    "linux-intel-mac-cargo-audit",
+    "mise-aqua-ai-agent-audit",
+)
+
+
+def _load_walk_module():
+    loader = importlib.machinery.SourceFileLoader("ward_walk_guide_brew_test", str(WALK))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def _body_without_faq(doc_html: str) -> str:
+    m_body = re.search(r"<body\b[^>]*>(.*?)</body>", doc_html, flags=re.DOTALL | re.IGNORECASE)
+    if m_body is None:
+        raise AssertionError("missing <body> in guide HTML")
+    body = m_body.group(1)
+    body = re.sub(r'<section\b[^>]*\bid="faq"[^>]*>.*?</section>', "", body, flags=re.DOTALL | re.IGNORECASE)
+    return re.sub(r'<span class="flag">([^<]*)</span>', r"\1", body)
+
+
+class GuideBrewFirstTests(unittest.TestCase):
+    def test_target_eleven_guides_put_brew_before_curl_with_truthful_notes(self) -> None:
+        self.assertEqual(len(TARGET_ELEVEN_SLUGS), 11)
+        all_disk_slugs = {p.parent.name for p in DOCS_DIR.glob("*/index.html")}
+        self.assertEqual(
+            set(TARGET_ELEVEN_SLUGS) | set(PACKAGE_MANAGER_SLUGS),
+            all_disk_slugs,
+            msg="guide slug partition out of sync with docs/*/index.html",
+        )
+
+        for slug in TARGET_ELEVEN_SLUGS:
+            path = DOCS_DIR / slug / "index.html"
+            self.assertTrue(path.is_file(), msg=f"missing guide page: {path}")
+            raw_html = path.read_text(encoding="utf-8")
+            body = _body_without_faq(raw_html)
+
+            with self.subTest(slug=slug):
+                self.assertIn(BREW_TWO_LINE, body, msg=f"{slug}: missing two-line Homebrew + ward audit box")
+                self.assertIn(CURL_CMD, body, msg=f"{slug}: missing curl fallback command")
+                self.assertIn(INSPECT_LINK, body, msg=f"{slug}: missing Inspect install.sh link")
+                self.assertIn("Apple Silicon Macs only", body, msg=f"{slug}: missing Apple Silicon Macs only note")
+                self.assertIn(
+                    "<code>brew</code> does not run an audit for you",
+                    body,
+                    msg=f"{slug}: missing truthful note that brew does not auto-run audit",
+                )
+                self.assertIn(
+                    "runs your first <code>ward audit</code> automatically",
+                    body,
+                    msg=f"{slug}: missing truthful note that curl auto-runs first audit",
+                )
+
+                brew_idx = body.index(BREW_CMD)
+                curl_idx = body.index(CURL_CMD)
+                self.assertLess(
+                    brew_idx,
+                    curl_idx,
+                    msg=f"{slug}: brew install ({brew_idx}) must appear before curl install ({curl_idx})",
+                )
+
+                # Also verify the two-line brew box precedes the curl box in the full install section
+                brew_box_idx = body.index(f"<pre><code>{BREW_TWO_LINE}</code></pre>")
+                curl_box_idx = body.index(f"<pre><code>{CURL_CMD}</code></pre>")
+                self.assertLess(
+                    brew_box_idx,
+                    curl_box_idx,
+                    msg=f"{slug}: Homebrew .cmd-box must appear before curl .cmd-box",
+                )
+
+    def test_target_eleven_guides_have_zero_390px_horizontal_overflow(self) -> None:
+        walk_mod = _load_walk_module()
+        browser = walk_mod.find_browser()
+        if not browser:
+            self.skipTest("no usable headless Chrome/Chromium available for 390px overflow check")
+
+        probe_script = (
+            "<script>"
+            "(function () {"
+            "  var pre = document.createElement('pre');"
+            "  pre.id = 'ward-guide-390-probe';"
+            "  pre.textContent = JSON.stringify({"
+            "    overflowX: document.documentElement.scrollWidth > window.innerWidth,"
+            "    scrollWidth: document.documentElement.scrollWidth,"
+            "    innerWidth: window.innerWidth"
+            "  });"
+            "  document.body.appendChild(pre);"
+            "})();"
+            "</script>"
+        )
+        pattern = re.compile(r'<pre id="ward-guide-390-probe">([^<]+)</pre>')
+
+        with tempfile.TemporaryDirectory(prefix="ward-guide-390-") as tmp:
+            tmp_path = pathlib.Path(tmp)
+            for idx, slug in enumerate(TARGET_ELEVEN_SLUGS):
+                raw_html = (DOCS_DIR / slug / "index.html").read_text(encoding="utf-8")
+                page = tmp_path / f"{slug}.html"
+                page.write_text(raw_html.replace("</body>", f"{probe_script}</body>"), encoding="utf-8")
+                profile_dir = tmp_path / f"profile-{idx}"
+                cmd = [
+                    browser,
+                    "--headless=new",
+                    "--disable-gpu",
+                    "--disable-extensions",
+                    "--disable-background-networking",
+                    "--disable-sync",
+                    "--disable-component-update",
+                    "--metrics-recording-only",
+                    "--use-mock-keychain",
+                    "--password-store=basic",
+                    "--hide-scrollbars",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    f"--user-data-dir={profile_dir}",
+                    "--window-size=390,844",
+                    "--virtual-time-budget=2000",
+                    "--dump-dom",
+                    page.as_uri(),
+                ]
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+                if proc.returncode < 0 and "CVDisplayLinkCreateWithCGDisplay failed" in (proc.stderr or ""):
+                    self.skipTest("no usable headless Chrome/Chromium available for 390px overflow check")
+                m = pattern.search(proc.stdout or "")
+                self.assertIsNotNone(m, msg=f"{slug}: probe missing from rendered DOM (rc={proc.returncode}, stderr={proc.stderr})")
+                assert m is not None
+                metrics = json.loads(m.group(1))
+                with self.subTest(slug=slug):
+                    self.assertFalse(
+                        metrics["overflowX"],
+                        msg=f"{slug}: horizontal overflow at 390x844: {metrics}",
+                    )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

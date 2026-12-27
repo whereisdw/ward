@@ -534,10 +534,12 @@ class OvernightAuditGuideTests(unittest.TestCase):
         self.assertGreater(len(boxes), 0)
         self.assertEqual(
             boxes[0],
-            f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh",
+            "brew install whereisdw/ward/ward\nward audit",
         )
         quick_sec = _section_html(self.html, "quick-install")
-        self.assertIn("Apple Silicon", quick_sec)
+        self.assertIn("Apple Silicon Macs only", quick_sec)
+        self.assertIn("<code>brew</code> does not run an audit for you", quick_sec)
+        self.assertIn(f"{REPO_URL}/blob/main/install.sh", quick_sec)
         self.assertIn('href="#install"', quick_sec)
         self.assertRegex(self.html, r'\bid="install"')
 
