@@ -4,7 +4,9 @@ keeps a one-line curl fallback + Inspect install.sh note directly below it,
 and folds secondary install/integration methods (including curl copy button)
 into #other-install-methods."""
 
+import html as html_lib
 from html.parser import HTMLParser
+import json
 from pathlib import Path
 import re
 import unittest
@@ -180,6 +182,63 @@ class LandingInstallFocusTest(unittest.TestCase):
                 kept,
                 self.below_fold,
                 f".below-fold must still contain {kept!r}",
+            )
+
+    def test_faq_and_json_ld_put_homebrew_before_curl_and_match_verbatim(self) -> None:
+        raw_html = LANDING_HTML.read_text(encoding="utf-8")
+        brew_cmd = "brew install whereisdw/ward/ward"
+        curl_cmd = "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh"
+        install_q = "How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?"
+
+        ld_blocks = [
+            json.loads(block)
+            for block in re.findall(
+                r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+                raw_html,
+                flags=re.DOTALL | re.IGNORECASE,
+            )
+        ]
+        faq_blocks = [b for b in ld_blocks if isinstance(b, dict) and b.get("@type") == "FAQPage"]
+        self.assertEqual(len(faq_blocks), 1, "docs/index.html must contain exactly 1 FAQPage JSON-LD block")
+
+        faq_section = _extract_block(
+            raw_html,
+            r'<section\b[^>]*\bid="faq"[^>]*>.*?</section>',
+            '#faq section',
+        )
+        visible_qa: dict[str, str] = {}
+        for item_html in re.findall(r'<div\s+class="faq-item">(.*?)</div>', faq_section, flags=re.DOTALL):
+            dt_match = re.search(r"<dt>(.*?)</dt>", item_html, flags=re.DOTALL)
+            dd_match = re.search(r"<dd>(.*?)</dd>", item_html, flags=re.DOTALL)
+            self.assertIsNotNone(dt_match, "faq-item missing <dt>")
+            self.assertIsNotNone(dd_match, "faq-item missing <dd>")
+            q_plain = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", dt_match.group(1)))).strip()
+            a_plain = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", dd_match.group(1)))).strip()
+            visible_qa[q_plain] = a_plain
+
+        ld_install_answer = None
+        for entry in faq_blocks[0].get("mainEntity", []):
+            q_name = re.sub(r"\s+", " ", str(entry.get("name", ""))).strip()
+            a_text = re.sub(r"\s+", " ", str(entry.get("acceptedAnswer", {}).get("text", ""))).strip()
+            self.assertIn(q_name, visible_qa, f"FAQPage question missing from #faq: {q_name!r}")
+            self.assertEqual(
+                visible_qa[q_name],
+                a_text,
+                f"Visible #faq answer must match FAQPage JSON-LD verbatim for {q_name!r}",
+            )
+            if q_name == install_q:
+                ld_install_answer = a_text
+
+        self.assertIsNotNone(ld_install_answer, f"Missing install FAQ question {install_q!r} in FAQPage JSON-LD")
+        assert ld_install_answer is not None
+        visible_install_answer = visible_qa[install_q]
+        for surface, text in (("FAQPage JSON-LD", ld_install_answer), ("#faq", visible_install_answer)):
+            self.assertIn(brew_cmd, text, f"{surface} install FAQ missing {brew_cmd!r}")
+            self.assertIn(curl_cmd, text, f"{surface} install FAQ missing {curl_cmd!r}")
+            self.assertLess(
+                text.index(brew_cmd),
+                text.index(curl_cmd),
+                f"{surface} install FAQ must put {brew_cmd!r} before {curl_cmd!r}",
             )
 
 
