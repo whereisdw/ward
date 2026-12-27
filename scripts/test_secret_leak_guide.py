@@ -66,6 +66,9 @@ class SecretLeakGuideTests(unittest.TestCase):
 
     def test_seven_day_default_and_days_30_hint(self) -> None:
         section = _section_html(self.html, "install-and-daily")
+        section_plain = " ".join(
+            html_lib.unescape(re.sub(r"<[^>]+>", "", section)).split()
+        )
         for token in (
             "7-day default",
             "last 7 days",
@@ -74,7 +77,7 @@ class SecretLeakGuideTests(unittest.TestCase):
             "ward audit --since-last",
         ):
             with self.subTest(token=token):
-                self.assertIn(token, section)
+                self.assertIn(token, section_plain)
 
         self.assertIn("const DEFAULT_DAYS: u64 = 7;", self.main_rs)
         self.assertIn("const WIDER_HISTORY_DAYS: u64 = 30;", self.main_rs)
@@ -100,6 +103,9 @@ class SecretLeakGuideTests(unittest.TestCase):
         self.assertIsNotNone(note_match, msg="missing .note read-only guarantee in #log-paths")
         assert note_match is not None
         note_html = note_match.group(1)
+        note_plain = " ".join(
+            html_lib.unescape(re.sub(r"<[^>]+>", "", note_html)).split()
+        )
         for token in (
             "~/.zshrc",
             "~/.config/mise/config.toml",
@@ -110,7 +116,7 @@ class SecretLeakGuideTests(unittest.TestCase):
             "zero telemetry",
         ):
             with self.subTest(disclosed=token):
-                self.assertIn(token, note_html)
+                self.assertIn(token, note_plain)
 
     def test_scan_targets_and_static_scope_documented(self) -> None:
         log_paths = _section_html(self.html, "log-paths")

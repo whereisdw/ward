@@ -99,6 +99,9 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
         self.assertIn("const WIDER_HISTORY_DAYS: u64 = 30;", self.main_rs)
         self.assertIn("Older history? Try: ward audit --days 30", self.main_rs)
 
+        commands_plain = " ".join(
+            html.unescape(re.sub(r"<[^>]+>", "", self.commands_section)).split()
+        )
         for token in (
             "7-day default",
             "last 7 days",
@@ -107,14 +110,21 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             "Older history? Try: ward audit --days 30",
             "default text output",
             "under 30 days",
+        ):
+            self.assertIn(
+                token,
+                commands_plain,
+                f"Missing 7-day default / --days 30 hint token `{token}` in #linux-intel-commands",
+            )
+        for html_token in (
             '<code class="flag">--json</code>',
             '<code class="flag">--share</code>',
             '<code class="flag">--since-last</code>',
         ):
             self.assertIn(
-                token,
+                html_token,
                 self.commands_section,
-                f"Missing 7-day default / --days 30 hint token `{token}` in #linux-intel-commands",
+                f"Missing flag-protected token `{html_token}` in #linux-intel-commands",
             )
 
         violations = _collect_default_window_violations(self.html)
@@ -135,6 +145,7 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
         note_match = re.search(r'<p class="note">(.*?)</p>', self.install_section, re.DOTALL)
         self.assertIsNotNone(note_match, "Expected .note disclosure paragraph in #cargo-install")
         note = note_match.group(1)
+        note_plain = " ".join(html.unescape(re.sub(r"<[^>]+>", "", note)).split())
 
         for token in (
             "zero network calls",
@@ -148,7 +159,7 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
         ):
             self.assertIn(
                 token,
-                note,
+                note_plain,
                 f"Read-only guarantee note must disclose `{token}`",
             )
 
@@ -298,18 +309,78 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             self.assertNotIn(forbidden, faq_lower, f"#faq contains forbidden {forbidden!r}")
 
     def test_short_flags_nowrap_and_long_commands_wrap_across_updated_faq_guides(self) -> None:
-        short_flags = {
-            "--since-last",
-            "--json",
-            "--share",
-            "--days",
-            "--days 30",
-            "--days 90",
-            "--days N",
-            "-l",
-            "ward audit --since-last",
-            "ward audit --days 30",
-        }
+        flag_token_re = re.compile(
+            r"(?:(?<=^)|(?<=[\s(]))(--[A-Za-z][A-Za-z0-9-]*|-[A-Za-z]+)(?=$|[\s),.;:])"
+        )
+
+        def find_unprotected_inline_flags(doc_html: str) -> list[tuple[str, list[str]]]:
+            no_pre = re.sub(r"<pre\b[^>]*>.*?</pre>", "", doc_html, flags=re.DOTALL)
+            violations: list[tuple[str, list[str]]] = []
+            for m in re.finditer(
+                r"<code(?P<attrs>[^>]*)>(?P<body>.*?)</code>", no_pre, flags=re.DOTALL
+            ):
+                attrs = m.group("attrs")
+                body = m.group("body")
+                if re.search(r'\bclass="[^"]*\bflag\b[^"]*"', attrs):
+                    continue
+                unprotected = re.sub(
+                    r'<span\s+class="[^"]*\bflag\b[^"]*">.*?</span>',
+                    " ",
+                    body,
+                    flags=re.DOTALL,
+                )
+                plain = html.unescape(re.sub(r"<[^>]+>", "", unprotected))
+                hits = flag_token_re.findall(plain)
+                if hits:
+                    violations.append((body, hits))
+            return violations
+
+        # Table-driven detector checks covering inline flags in short & long commands
+        detector_cases = (
+            ("unwrapped_mise_use_g", "<p><code>mise use -g</code></p>", ["-g"]),
+            (
+                "unwrapped_hint_days_flag",
+                "<p><code>Older history? Try: ward audit --days 30</code></p>",
+                ["--days"],
+            ),
+            (
+                "unwrapped_raycast_days_and_json",
+                "<p><code>ward audit --days &lt;7|30|90&gt; --json</code></p>",
+                ["--days", "--json"],
+            ),
+            (
+                "unwrapped_cargo_git_url",
+                "<p><code>cargo install --git https://github.com/whereisdw/ward</code></p>",
+                ["--git"],
+            ),
+            (
+                "unwrapped_share_markdown",
+                "<p><code>ward audit --share --markdown</code></p>",
+                ["--share", "--markdown"],
+            ),
+            (
+                "partially_wrapped_second_flag_exposed",
+                '<p><code>ward audit <span class="flag">--share</span> --markdown</code></p>',
+                ["--markdown"],
+            ),
+            (
+                "wrapped_flags_and_hyphenated_paths_clean",
+                '<p><code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> '
+                '<code>~/.local/state/ward/last-audit.json</code> '
+                '<code class="flag">--since-last</code></p>',
+                [],
+            ),
+            (
+                "pre_code_block_ignored",
+                "<pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre>",
+                [],
+            ),
+        )
+        for case_name, sample, expected_flags in detector_cases:
+            with self.subTest(detector_case=case_name):
+                found = [f for _, flags in find_unprotected_inline_flags(sample) for f in flags]
+                self.assertEqual(found, expected_flags, msg=f"{case_name}: {sample!r}")
+
         guides = (
             REPO_ROOT / "docs" / "linux-intel-mac-cargo-audit" / "index.html",
             REPO_ROOT / "docs" / "raycast-ai-agent-audit" / "index.html",
@@ -323,31 +394,35 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
                     doc,
                     r"\n\s*code\s*\{[^}]*overflow-wrap:\s*anywhere;[^}]*word-break:\s*break-word;",
                 )
-                # Short flags disable hyphen/line splitting
+                # Both code.flag and .flag disable hyphen/line splitting
                 self.assertRegex(
                     doc,
-                    r"code\.flag\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow-wrap:\s*normal;[^}]*word-break:\s*normal;",
+                    r"code\.flag,\s*\.flag\s*\{[^}]*white-space:\s*nowrap;[^}]*overflow-wrap:\s*normal;[^}]*word-break:\s*normal;",
                 )
-                no_pre = re.sub(r"<pre>.*?</pre>", "", doc, flags=re.DOTALL)
-                # No short flag in prose/#faq should remain unwrapped without class="flag"
-                plain_codes = re.findall(r"<code>([^<]+)</code>", no_pre)
-                unmarked = [c for c in plain_codes if c in short_flags]
-                self.assertEqual(unmarked, [], msg=f"{path.parent.name}: short flags missing class=flag: {unmarked}")
-                # Every class="flag" element must stay short enough to never overflow 390px
-                flag_codes = re.findall(r'<code\s+class="flag">([^<]+)</code>', no_pre)
-                self.assertGreater(len(flag_codes), 0)
-                for code_text in flag_codes:
+                # Zero unprotected -x / --xxx flag tokens in any <pre>-outside <code>
+                unprotected = find_unprotected_inline_flags(doc)
+                self.assertEqual(
+                    unprotected,
+                    [],
+                    msg=f"{path.parent.name}: unprotected CLI flags in inline <code>: {unprotected}",
+                )
+                no_pre = re.sub(r"<pre\b[^>]*>.*?</pre>", "", doc, flags=re.DOTALL)
+                # Every .flag element (code.flag or span.flag) must stay short enough for 360-390px
+                flag_elems = re.findall(
+                    r'<(?:code|span)\s+class="flag">([^<]+)</(?:code|span)>', no_pre
+                )
+                self.assertGreater(len(flag_elems), 0)
+                for flag_text in flag_elems:
                     self.assertLessEqual(
-                        len(html.unescape(code_text)),
+                        len(html.unescape(flag_text)),
                         24,
-                        msg=f"{path.parent.name}: code.flag too wide for 390px: {code_text!r}",
+                        msg=f"{path.parent.name}: .flag too wide for 390px: {flag_text!r}",
                     )
-                # Long commands/paths must remain plain <code> so they wrap cleanly at 390px
+                # Long commands/paths must remain plain <code> (without class=flag) so they wrap at 390px
                 self.assertIn("<code>~/.local/state/ward/last-audit.json</code>", no_pre)
-                self.assertIn("<code>Older history? Try: ward audit --days 30</code>", no_pre)
-                self.assertTrue(
-                    any(len(html.unescape(c)) >= 35 for c in plain_codes),
-                    msg=f"{path.parent.name}: expected long inline <code> without class=flag",
+                self.assertIn(
+                    '<code>Older history? Try: ward audit <span class="flag">--days</span> 30</code>',
+                    no_pre,
                 )
 
 

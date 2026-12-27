@@ -176,6 +176,9 @@ class RaycastGuideTests(unittest.TestCase):
 
     def test_seven_day_default_and_days_30_expansion(self) -> None:
         section = _section_html(self.html, "raycast-install")
+        section_plain = " ".join(
+            html_lib.unescape(re.sub(r"<[^>]+>", "", section)).split()
+        )
         for token in (
             "v0.1.69+",
             "7-day default scan",
@@ -187,7 +190,7 @@ class RaycastGuideTests(unittest.TestCase):
             "--since-last",
         ):
             with self.subTest(token=token):
-                self.assertIn(token, section)
+                self.assertIn(token, section_plain)
 
         # Confirm src/main.rs matches the 7-day default and 30-day wider-history hint
         for main_rs_token in (

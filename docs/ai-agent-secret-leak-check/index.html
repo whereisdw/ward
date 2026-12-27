@@ -222,7 +222,8 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
-    code.flag {
+    code.flag,
+    .flag {
       white-space: nowrap;
       overflow-wrap: normal;
       word-break: normal;
@@ -342,7 +343,7 @@
           <li><strong>Codex approval rules (<code>~/.codex/rules/default.rules</code>):</strong> stores Starlark <code>prefix_rule</code> entries. <code>ward</code> flags embedded secrets and allowed prefixes (ignoring <code>forbidden</code>, <code>deny</code>, and <code>prompt</code> rules) that are destructive or touch secret files; it is filtered by the file's modification time (skipped if last modified before the scan window, otherwise scanned in full) and reported separately from agent-action counts (<code>rules_findings</code> in <code class="flag">--json</code>).</li>
         </ul>
         <p class="note">
-          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use -g</code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code class="flag">ward audit --since-last</code>.
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use <span class="flag">-g</span></code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code class="flag">ward audit --since-last</code>.
         </p>
       </section>
 
@@ -351,7 +352,7 @@
         <ul>
           <li><strong>Secret-file reads &amp; writes:</strong> tool calls and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Docker, npm, PyPI), or macOS Keychain dumps (ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>).</li>
           <li><strong>Live-looking secrets sent to the model:</strong> API keys, tokens, and private keys found in tool input, tool output, or prompt history — detected values (and passwords in common forms) are printed as <code>[masked]</code>.</li>
-          <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
+          <li><strong>Destructive shell commands:</strong> <code class="flag">rm -rf</code>, <code class="flag">git reset --hard</code>, force push, <code class="flag">git clean -f</code>, <code class="flag">chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound commands such as <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count so you can spot unexpected exfiltration targets.</li>
         </ul>
       </section>
@@ -370,7 +371,7 @@
       <section id="shell-scope">
         <h2>Chained shell command parsing &amp; static analysis scope</h2>
         <p>
-          Secret reads often hide inside compound shell lines. <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>) for secret-file reads/writes and destructive flags, and skips heredoc bodies (<code>&lt;&lt;'EOF' … EOF</code>) so written file content is not miscounted as executed commands.
+          Secret reads often hide inside compound shell lines. <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code class="flag">bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>) for secret-file reads/writes and destructive flags, and skips heredoc bodies (<code>&lt;&lt;'EOF' … EOF</code>) so written file content is not miscounted as executed commands.
         </p>
         <p>
           <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
@@ -383,13 +384,13 @@
         <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>
         <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
-        <p>Or install via <code>mise</code> on Apple Silicon macOS (<code>mise 2026.12.18</code> or newer, <code>aqua-registry v4.611.0</code>; <code>mise use -g</code> adds a tool entry to <code>~/.config/mise/config.toml</code>):</p>
+        <p>Or install via <code>mise</code> on Apple Silicon macOS (<code>mise 2026.12.18</code> or newer, <code>aqua-registry v4.611.0</code>; <code>mise use <span class="flag">-g</span></code> adds a tool entry to <code>~/.config/mise/config.toml</code>):</p>
         <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Run a secret-leak check and track new findings daily:</strong></p>
         <p>
-          By default, <code>ward audit</code> runs a 7-day default scan (the last 7 days) and prints <code>Older history? Try: ward audit --days 30</code> when sessions are found in a window under 30 days (outside <code class="flag">--since-last</code> delta runs).
+          By default, <code>ward audit</code> runs a 7-day default scan (the last 7 days) and prints <code>Older history? Try: ward audit <span class="flag">--days</span> 30</code> when sessions are found in a window under 30 days (outside <code class="flag">--since-last</code> delta runs).
         </p>
         <p class="cmd-label">7-day default scan (last 7 days, read-only)</p>
       <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
@@ -408,9 +409,9 @@
         <p><strong>Which secret files and credentials does ward detect in Claude Code and Codex logs?</strong><br>
         <code>ward</code> flags reads, writes, and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Docker, npm, PyPI), and macOS Keychain dumps while ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>. It also detects live-looking API keys, tokens, and private keys in tool inputs, tool outputs, and prompt history.</p>
         <p><strong>Will ward print my raw API keys or secrets to the terminal?</strong><br>
-        No. Every detected secret value (and password in common forms) is always printed as <code>[masked]</code> and never echoed raw. For copy-safe sharing without file paths or secrets, run <code>ward audit --share --markdown</code>.</p>
+        No. Every detected secret value (and password in common forms) is always printed as <code>[masked]</code> and never echoed raw. For copy-safe sharing without file paths or secrets, run <code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code>.</p>
         <p><strong>How far back does a secret-leak check scan, and does anything leave my machine?</strong><br>
-        <code>ward audit</code> scans the last 7 days by default (pass <code class="flag">ward audit --days 30</code> or <code class="flag">--days N</code> for older history, or <code class="flag">--since-last</code> for daily deltas). Every scan is read-only with zero network calls and zero telemetry; the only local writes outside installing the binary are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> via <code>mise use -g</code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code class="flag">ward audit --since-last</code>.</p>
+        <code>ward audit</code> scans the last 7 days by default (pass <code class="flag">ward audit --days 30</code> or <code class="flag">--days N</code> for older history, or <code class="flag">--since-last</code> for daily deltas). Every scan is read-only with zero network calls and zero telemetry; the only local writes outside installing the binary are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code class="flag">ward audit --since-last</code>.</p>
       </section>
     </article>
 
