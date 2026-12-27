@@ -11,7 +11,7 @@ brew install whereisdw/ward/ward
 ward audit
 ```
 
-Apple Silicon macOS (`brew` installs only — run `ward audit` next). Without Homebrew, run `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (no sudo, runs your first audit right away — [Inspect install.sh](https://github.com/whereisdw/ward/blob/main/install.sh)).
+Apple Silicon Macs only. `brew` does not run an audit for you, so run `ward audit` next. Without Homebrew, run `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (no sudo, runs your first audit right away — [Inspect install.sh](https://github.com/whereisdw/ward/blob/main/install.sh)).
 
 Claude Code and Codex run shell commands, read files and fetch URLs for you all day.
 `ward audit` reads their local session logs and counts, in seconds:
@@ -39,9 +39,13 @@ Read-only. Nothing left this Mac.
 
 ## Install (Apple Silicon macOS)
 
-- **Homebrew:** `brew install whereisdw/ward/ward` (then run `ward audit`)
-- **Without Homebrew** (`~/.local/bin/ward`, no sudo, checksum verified, runs first audit): `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` ([Inspect install.sh](https://github.com/whereisdw/ward/blob/main/install.sh))
-- **mise** (mise 2026.12.18 or newer): `mise use -g aqua:whereisdw/ward`
+Without Homebrew (`~/.local/bin/ward`, no sudo, checksum verified):
+
+```sh
+curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
+```
+
+Or with mise (mise 2026.12.18 or newer): `mise use -g aqua:whereisdw/ward`
 
 Then run:
 

@@ -45,11 +45,24 @@ class ReadmeReachTests(unittest.TestCase):
             msg="README.md first code block must be the two copy-pasteable Homebrew lines",
         )
         note = m.group(2)
-        self.assertIn("Apple Silicon", note)
-        self.assertIn("`brew` installs only", note)
+        self.assertIn("Apple Silicon Macs only.", note)
+        self.assertIn("`brew` does not run an audit for you", note)
+        self.assertNotIn("`brew` installs only", note)
         self.assertIn(ONE_LINE_INSTALL, note)
         self.assertIn("runs your first audit right away", note)
         self.assertIn(INSPECT_INSTALL_LINK, note)
+
+        install_sec = text.split("## Install (Apple Silicon macOS)", 1)[1].split("## ", 1)[0]
+        self.assertIn(
+            f"```sh\n{ONE_LINE_INSTALL}\n```",
+            install_sec,
+            msg="## Install must keep curl in a fenced sh block for GitHub copy button",
+        )
+        self.assertLessEqual(
+            len(text.splitlines()),
+            162,
+            msg="README.md line count must not grow beyond baseline (162 lines)",
+        )
 
     def test_readme_anchor_targets_and_channel_sections_exist(self) -> None:
         text = README_MD.read_text(encoding="utf-8")
