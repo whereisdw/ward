@@ -102,7 +102,7 @@
         "name": "How do I install ward on Apple Silicon macOS, Intel Mac, or Linux?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "On Apple Silicon macOS, install the prebuilt binary via curl, brew install whereisdw/ward/ward, or mise use -g aqua:whereisdw/ward (with mise 2026.12.18+, whose built-in Aqua registry includes ward; ward was added in aqua-registry v4.611.0). On Intel Mac or Linux, build from source with cargo install --git https://github.com/whereisdw/ward."
+          "text": "On Apple Silicon macOS, install the prebuilt binary via brew install whereisdw/ward/ward, curl, or mise use -g aqua:whereisdw/ward (with mise 2026.12.18+, whose built-in Aqua registry includes ward; ward was added in aqua-registry v4.611.0). On Intel Mac or Linux, build from source with cargo install --git https://github.com/whereisdw/ward."
         }
       }
     ]
@@ -428,7 +428,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <p><strong>What does <code>ward</code> write locally, and does anything leave my Mac?</strong><br>
         Nothing leaves your Mac. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every matched secret as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when using <code>mise use <span class="flag">-g</span></code>), one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and <code>~/.local/state/ward/last-audit.json</code> only when running <code>ward audit <span class="flag">--since-last</span></code>.</p>
         <p><strong>How do I install <code>ward</code> on Apple Silicon macOS, Intel Mac, or Linux?</strong><br>
-        On Apple Silicon macOS, install the prebuilt binary via <code>curl</code>, <code>brew install whereisdw/ward/ward</code>, or <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> (with <code>mise 2026.12.18+</code>, whose built-in Aqua registry includes <code>ward</code>; <code>ward</code> was added in <code>aqua-registry v4.611.0</code>). On Intel Mac or Linux, build from source with <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code>.</p>
+        On Apple Silicon macOS, install the prebuilt binary via <code>brew install whereisdw/ward/ward</code>, <code>curl</code>, or <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> (with <code>mise 2026.12.18+</code>, whose built-in Aqua registry includes <code>ward</code>; <code>ward</code> was added in <code>aqua-registry v4.611.0</code>). On Intel Mac or Linux, build from source with <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code>.</p>
       </section>
     </article>
 

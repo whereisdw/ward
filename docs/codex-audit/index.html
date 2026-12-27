@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>How to Audit OpenAI Codex CLI Session Logs Locally — ward</title>
-  <meta name="description" content="Read-only guide to auditing local OpenAI Codex CLI session logs (~/.codex/sessions/**/*.jsonl) with ward: secret-file hits, [masked] keys, destructive commands, network calls, chained shell parsing, 7-day default scan, Apple Silicon (curl, Homebrew, mise) / Intel / Linux install, and --since-last daily checks.">
+  <meta name="description" content="Read-only guide to auditing local OpenAI Codex CLI session logs (~/.codex/sessions/**/*.jsonl) with ward: secret-file hits, [masked] keys, destructive commands, network calls, chained shell parsing, 7-day default scan, Apple Silicon (Homebrew, curl, mise) / Intel / Linux install, and --since-last daily checks.">
   <link rel="canonical" href="https://whereisdw.github.io/ward/codex-audit/">
   <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
   <link rel="icon" type="image/svg+xml" href="../favicon.svg">
@@ -28,7 +28,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "How to Audit OpenAI Codex CLI Session Logs Locally",
-    "description": "Read-only local audit guide for OpenAI Codex CLI session logs (~/.codex/sessions/**/*.jsonl) using ward: four risk categories, chained shell command parsing, static log analysis scope, 7-day default scan, Apple Silicon (curl, Homebrew, mise)/Intel/Linux installation, and daily --since-last checks.",
+    "description": "Read-only local audit guide for OpenAI Codex CLI session logs (~/.codex/sessions/**/*.jsonl) using ward: four risk categories, chained shell command parsing, static log analysis scope, 7-day default scan, Apple Silicon (Homebrew, curl, mise)/Intel/Linux installation, and daily --since-last checks.",
     "url": "https://whereisdw.github.io/ward/codex-audit/",
     "mainEntityOfPage": "https://whereisdw.github.io/ward/codex-audit/",
     "image": "https://whereisdw.github.io/ward/og-card.png",
@@ -94,7 +94,7 @@
         "name": "Is ward audit read-only on macOS and Linux, and what does it write locally?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "ward audit is read-only during a scan with zero network calls, zero telemetry, and [masked] output for every detected secret. Apart from installing the binary (prebuilt for Apple Silicon macOS via curl, brew install whereisdw/ward/ward, or mise use -g aqua:whereisdw/ward; from source on Intel Mac or Linux via cargo install --git https://github.com/whereisdw/ward), the only local writes are one PATH line in ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml via mise use -g, and ~/.local/state/ward/last-audit.json when running ward audit --since-last."
+          "text": "ward audit is read-only during a scan with zero network calls, zero telemetry, and [masked] output for every detected secret. Apart from installing the binary (prebuilt for Apple Silicon macOS via brew install whereisdw/ward/ward, curl, or mise use -g aqua:whereisdw/ward; from source on Intel Mac or Linux via cargo install --git https://github.com/whereisdw/ward), the only local writes are one PATH line in ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml via mise use -g, and ~/.local/state/ward/last-audit.json when running ward audit --since-last."
         }
       }
     ]
@@ -408,7 +408,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <p><strong>How do I scan older Codex sessions beyond the 7-day default window?</strong><br>
         <code>ward audit</code> scans the last 7 days by default. Pass <code>ward audit <span class="flag">--days</span> 30</code> (or any <code><span class="flag">--days</span> N</code>) to widen the lookback window, or run <code>ward audit <span class="flag">--since-last</span></code> for daily delta checks against your local checkpoint.</p>
         <p><strong>Is ward audit read-only on macOS and Linux, and what does it write locally?</strong><br>
-        <code>ward audit</code> is read-only during a scan with zero network calls, zero telemetry, and <code>[masked]</code> output for every detected secret. Apart from installing the binary (prebuilt for Apple Silicon macOS via <code>curl</code>, <code>brew install whereisdw/ward/ward</code>, or <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code>; from source on Intel Mac or Linux via <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code>), the only local writes are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when running <code>ward audit <span class="flag">--since-last</span></code>.</p>
+        <code>ward audit</code> is read-only during a scan with zero network calls, zero telemetry, and <code>[masked]</code> output for every detected secret. Apart from installing the binary (prebuilt for Apple Silicon macOS via <code>brew install whereisdw/ward/ward</code>, <code>curl</code>, or <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code>; from source on Intel Mac or Linux via <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code>), the only local writes are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when running <code>ward audit <span class="flag">--since-last</span></code>.</p>
       </section>
     </article>
 

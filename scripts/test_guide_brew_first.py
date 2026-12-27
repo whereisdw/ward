@@ -120,6 +120,75 @@ class GuideBrewFirstTests(unittest.TestCase):
                     msg=f"{slug}: Homebrew .cmd-box must appear before curl .cmd-box",
                 )
 
+    def test_four_guides_put_brew_before_curl_in_faq_json_ld_and_meta(self) -> None:
+        import html as html_lib
+
+        faq_brew_first_cases = (
+            ("claude-code-overnight-audit", 3),
+            ("claude-code-plugin", 0),
+            ("codex-audit", 2),
+            ("raycast-ai-agent-audit", 0),
+        )
+        for slug, qa_index in faq_brew_first_cases:
+            raw_html = (DOCS_DIR / slug / "index.html").read_text(encoding="utf-8")
+            with self.subTest(slug=slug):
+                json_ld_blocks = [
+                    json.loads(m)
+                    for m in re.findall(
+                        r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+                        raw_html,
+                        flags=re.DOTALL | re.IGNORECASE,
+                    )
+                ]
+                faq_blocks = [b for b in json_ld_blocks if isinstance(b, dict) and b.get("@type") == "FAQPage"]
+                self.assertEqual(len(faq_blocks), 1, msg=f"{slug}: expected 1 FAQPage block")
+                ld_answer = faq_blocks[0]["mainEntity"][qa_index]["acceptedAnswer"]["text"]
+                self.assertIn(BREW_CMD, ld_answer, msg=f"{slug}: FAQPage Q#{qa_index + 1} missing {BREW_CMD!r}")
+                self.assertIn("curl", ld_answer, msg=f"{slug}: FAQPage Q#{qa_index + 1} missing curl")
+                self.assertLess(
+                    ld_answer.index(BREW_CMD),
+                    ld_answer.index("curl"),
+                    msg=f"{slug}: FAQPage Q#{qa_index + 1} must put {BREW_CMD!r} before curl",
+                )
+
+                faq_match = re.search(
+                    r'<section\b[^>]*\bid=["\']faq["\'][^>]*>(.*?)</section>',
+                    raw_html,
+                    flags=re.DOTALL | re.IGNORECASE,
+                )
+                self.assertIsNotNone(faq_match, msg=f"{slug}: missing #faq section")
+                assert faq_match is not None
+                faq_plain = re.sub(
+                    r"\s+",
+                    " ",
+                    html_lib.unescape(re.sub(r"<[^>]+>", "", faq_match.group(1))),
+                ).strip()
+                self.assertIn(ld_answer, faq_plain, msg=f"{slug}: visible #faq does not match JSON-LD FAQPage")
+
+                if slug == "codex-audit":
+                    meta_match = re.search(
+                        r'<meta\s+name="description"\s+content="([^"]+)"',
+                        raw_html,
+                    )
+                    self.assertIsNotNone(meta_match, msg="codex-audit: missing meta description")
+                    assert meta_match is not None
+                    meta_desc = meta_match.group(1)
+                    self.assertLess(
+                        meta_desc.index("Homebrew"),
+                        meta_desc.index("curl"),
+                        msg="codex-audit: meta description must put Homebrew before curl",
+                    )
+                    tech_articles = [
+                        b for b in json_ld_blocks if isinstance(b, dict) and b.get("@type") == "TechArticle"
+                    ]
+                    self.assertEqual(len(tech_articles), 1, msg="codex-audit: expected 1 TechArticle block")
+                    tech_desc = tech_articles[0]["description"]
+                    self.assertLess(
+                        tech_desc.index("Homebrew"),
+                        tech_desc.index("curl"),
+                        msg="codex-audit: TechArticle description must put Homebrew before curl",
+                    )
+
     def test_target_eleven_guides_have_zero_390px_horizontal_overflow(self) -> None:
         walk_mod = _load_walk_module()
         browser = walk_mod.find_browser()
