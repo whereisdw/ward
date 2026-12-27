@@ -185,9 +185,60 @@ class SecretLeakGuideTests(unittest.TestCase):
             ):
                 with self.subTest(surface=surface_name, token=token):
                     self.assertIn(token, text)
-            for forbidden in ("ward Pro", "cargo install ward-audit", "whereisdw/homebrew-tap", "zero writes", "no writes"):
+            for forbidden in ("ward Pro", "cargo install ward-audit", "whereisdw/homebrew-tap", "zero writes", "no writes", "Azure"):
                 with self.subTest(surface=surface_name, forbidden=forbidden):
                     self.assertNotIn(forbidden.lower(), text.lower())
+
+    def test_documented_secret_sources_match_main_rs_and_exclude_unsupported_claims(self) -> None:
+        m_secret_path = re.search(r'regex!\(secret_path,\s*r"([^"]+)"\);', self.main_rs)
+        self.assertIsNotNone(m_secret_path, msg="missing secret_path regex in src/main.rs")
+        assert m_secret_path is not None
+        secret_path_pat = m_secret_path.group(1)
+
+        # Every credential family named in the guide must map to a real pattern in src/main.rs
+        supported_claims = (
+            ("AWS", r"\.aws/credentials"),
+            ("GCP", r"\.config/gcloud"),
+            ("Docker", r"\.docker/config\.json"),
+            ("npm", r"\.npmrc"),
+            ("PyPI", r"\.pypirc"),
+        )
+        for label, pat_token in supported_claims:
+            with self.subTest(supported_claim=label):
+                self.assertIn(pat_token, secret_path_pat, msg=f"src/main.rs secret_path missing {pat_token} for {label}")
+                self.assertIn(label, self.html, msg=f"guide missing supported credential label {label}")
+
+        # Table-driven check rejecting unsupported credential stores absent from src/main.rs (all-0010)
+        unsupported_rules = (
+            ("Azure", re.compile(r"\bazure\b|\.azure\b", re.IGNORECASE)),
+            ("HashiCorp Vault", re.compile(r"\bhashicorp\s+vault\b", re.IGNORECASE)),
+            ("Bitwarden", re.compile(r"\bbitwarden\b", re.IGNORECASE)),
+            ("LastPass", re.compile(r"\blastpass\b", re.IGNORECASE)),
+            ("KeePass", re.compile(r"\bkeepass\b", re.IGNORECASE)),
+        )
+
+        def _find_unsupported_claims(text: str) -> list[str]:
+            return [name for name, rx in unsupported_rules if rx.search(text)]
+
+        table_cases = (
+            ("azure_in_list", "cloud credentials (AWS, GCP, Azure, Docker)", True),
+            ("azure_dot_dir", "detects ~/.azure/accessTokens.json reads", True),
+            ("hashicorp_vault", "scans HashiCorp Vault tokens automatically", True),
+            ("bitwarden_store", "flags Bitwarden CLI exports", True),
+            ("lastpass_store", "checks LastPass vault files", True),
+            ("keepass_store", "detects KeePass .kdbx reads", True),
+            ("supported_only_list", "cloud credentials (AWS, GCP, Docker, npm, PyPI)", False),
+        )
+        for case_name, sample, expect_hit in table_cases:
+            with self.subTest(table_case=case_name):
+                hits = _find_unsupported_claims(sample)
+                self.assertEqual(bool(hits), expect_hit, msg=f"{case_name}: {hits}")
+
+        self.assertEqual(
+            _find_unsupported_claims(self.html),
+            [],
+            msg="guide promises unsupported credential detection absent from src/main.rs",
+        )
 
 
 if __name__ == "__main__":

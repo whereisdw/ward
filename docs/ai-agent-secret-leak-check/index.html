@@ -78,7 +78,7 @@
         "name": "Which secret files and credentials does ward detect in Claude Code and Codex logs?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "ward flags reads, writes, and shell redirections touching ~/.ssh private keys, .env files, cloud credentials (AWS, GCP, Azure, Docker, npm, PyPI), and macOS Keychain dumps while ignoring public halves such as *.pub and ~/.ssh/config. It also detects live-looking API keys, tokens, and private keys in tool inputs, tool outputs, and prompt history."
+          "text": "ward flags reads, writes, and shell redirections touching ~/.ssh private keys, .env files, cloud credentials (AWS, GCP, Docker, npm, PyPI), and macOS Keychain dumps while ignoring public halves such as *.pub and ~/.ssh/config. It also detects live-looking API keys, tokens, and private keys in tool inputs, tool outputs, and prompt history."
         }
       },
       {
@@ -344,7 +344,7 @@
       <section id="secret-leaks-and-risks">
         <h2>What secret leaks and risky actions ward flags</h2>
         <ul>
-          <li><strong>Secret-file reads &amp; writes:</strong> tool calls and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Azure, Docker, npm, PyPI), or macOS Keychain dumps (ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>).</li>
+          <li><strong>Secret-file reads &amp; writes:</strong> tool calls and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Docker, npm, PyPI), or macOS Keychain dumps (ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>).</li>
           <li><strong>Live-looking secrets sent to the model:</strong> API keys, tokens, and private keys found in tool input, tool output, or prompt history — detected values (and passwords in common forms) are printed as <code>[masked]</code>.</li>
           <li><strong>Destructive shell commands:</strong> <code>rm -rf</code>, <code>git reset --hard</code>, force push, <code>git clean -f</code>, <code>chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound commands such as <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count so you can spot unexpected exfiltration targets.</li>
@@ -401,7 +401,7 @@
       <section id="faq">
         <h2>Frequently asked questions</h2>
         <p><strong>Which secret files and credentials does ward detect in Claude Code and Codex logs?</strong><br>
-        <code>ward</code> flags reads, writes, and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Azure, Docker, npm, PyPI), and macOS Keychain dumps while ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>. It also detects live-looking API keys, tokens, and private keys in tool inputs, tool outputs, and prompt history.</p>
+        <code>ward</code> flags reads, writes, and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Docker, npm, PyPI), and macOS Keychain dumps while ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>. It also detects live-looking API keys, tokens, and private keys in tool inputs, tool outputs, and prompt history.</p>
         <p><strong>Will ward print my raw API keys or secrets to the terminal?</strong><br>
         No. Every detected secret value (and password in common forms) is always printed as <code>[masked]</code> and never echoed raw. For copy-safe sharing without file paths or secrets, run <code>ward audit --share --markdown</code>.</p>
         <p><strong>How far back does a secret-leak check scan, and does anything leave my machine?</strong><br>
