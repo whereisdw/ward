@@ -22,4 +22,4 @@ Do not open a public GitHub issue for suspected security vulnerabilities.
 
 ## Scope Notes
 
-`ward` runs locally as a static guard and scanner for AI coding tools. Reports covering bypasses of built-in secret detection, path/command guards, or unintended data exposure in `ward` itself are welcome.
+`ward audit` is a read-only local scanner of Claude Code and Codex session logs. Reports about unmasked secrets in output, missed detections, or any unexpected write or network activity during an audit are welcome.
