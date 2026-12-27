@@ -21,6 +21,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS_DIR = ROOT / "docs"
@@ -189,6 +190,151 @@ class GuideBrewFirstTests(unittest.TestCase):
                         msg="codex-audit: TechArticle description must put Homebrew before curl",
                     )
 
+    def _run_chrome_probe(
+        self,
+        browser: str,
+        page: pathlib.Path,
+        profile_root: pathlib.Path,
+        slug: str,
+        probe_id: str = "ward-guide-390-probe",
+        timeout: float = 60.0,
+    ) -> dict | None:
+        pattern = re.compile(rf'<pre id="{re.escape(probe_id)}">([^<]+)</pre>')
+        for attempt in range(2):
+            profile_dir = profile_root / f"profile-{slug}-{attempt}"
+            extra_flags = (
+                ["--disable-gpu-compositing", "--disable-software-rasterizer"]
+                if attempt > 0
+                else []
+            )
+            cmd = [
+                browser,
+                "--headless=new",
+                "--disable-gpu",
+                *extra_flags,
+                "--disable-extensions",
+                "--disable-background-networking",
+                "--disable-sync",
+                "--disable-component-update",
+                "--metrics-recording-only",
+                "--use-mock-keychain",
+                "--password-store=basic",
+                "--hide-scrollbars",
+                "--no-first-run",
+                "--no-default-browser-check",
+                f"--user-data-dir={profile_dir}",
+                "--window-size=390,844",
+                "--virtual-time-budget=2000",
+                "--dump-dom",
+                page.as_uri(),
+            ]
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                raw_out = exc.stdout if exc.stdout is not None else exc.output
+                if isinstance(raw_out, bytes):
+                    partial_out = raw_out.decode("utf-8", errors="replace")
+                else:
+                    partial_out = raw_out or ""
+                m = pattern.search(partial_out)
+                if m is not None:
+                    return json.loads(m.group(1))
+                if attempt == 0:
+                    continue
+                self.fail(f"{slug}: Chrome probe {probe_id} timed out after {timeout:g}s on both attempts")
+            m = pattern.search(proc.stdout or "")
+            if m is not None:
+                return json.loads(m.group(1))
+            if proc.returncode != 0 and attempt == 0:
+                continue
+            stderr_text = proc.stderr or ""
+            if proc.returncode < 0 and "CVDisplayLinkCreateWithCGDisplay failed" in stderr_text:
+                return None
+            self.assertEqual(proc.returncode, 0, msg=f"{slug}: {stderr_text}")
+            self.fail(f"{slug}: probe {probe_id} missing from rendered DOM")
+        self.fail(f"{slug}: Chrome probe {probe_id} failed without output")
+
+    def test_chrome_probe_salvage_retry_and_failure_table(self) -> None:
+        display_err = "CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670"
+        ok_html = '<html><body><pre id="ward-guide-390-probe">{"overflowX":false}</pre></body></html>'
+        ok_bytes = ok_html.encode("utf-8")
+
+        cases = (
+            ("timeout_salvages_bytes", [subprocess.TimeoutExpired("c", 60, output=ok_bytes)], {"overflowX": False}, 1),
+            ("timeout_salvages_str", [subprocess.TimeoutExpired("c", 60, output=ok_html)], {"overflowX": False}, 1),
+            (
+                "timeout_retry_succeeds",
+                [
+                    subprocess.TimeoutExpired("c", 60, output="<html>partial</html>"),
+                    subprocess.CompletedProcess("c", 0, stdout=ok_html, stderr=""),
+                ],
+                {"overflowX": False},
+                2,
+            ),
+            (
+                "double_timeout_fails",
+                [
+                    subprocess.TimeoutExpired("c", 60, output=""),
+                    subprocess.TimeoutExpired("c", 60, output=""),
+                ],
+                AssertionError,
+                2,
+            ),
+            (
+                "signal_crash_retry_succeeds",
+                [
+                    subprocess.CompletedProcess("c", -10, stdout="", stderr=display_err),
+                    subprocess.CompletedProcess("c", 0, stdout=ok_html, stderr=""),
+                ],
+                {"overflowX": False},
+                2,
+            ),
+            (
+                "displayless_sigbus_returns_none",
+                [
+                    subprocess.CompletedProcess("c", -10, stdout="", stderr=display_err),
+                    subprocess.CompletedProcess("c", -10, stdout="", stderr=display_err),
+                ],
+                None,
+                2,
+            ),
+            (
+                "nonzero_exit_fails",
+                [
+                    subprocess.CompletedProcess("c", 1, stdout="", stderr="bad flag"),
+                    subprocess.CompletedProcess("c", 1, stdout="", stderr="bad flag"),
+                ],
+                AssertionError,
+                2,
+            ),
+        )
+        with tempfile.TemporaryDirectory(prefix="ward-guide-probe-unit-") as tmp:
+            tmp_path = pathlib.Path(tmp)
+            page = tmp_path / "demo.html"
+            page.write_text("<!doctype html><html><body></body></html>", encoding="utf-8")
+            for label, outcomes, expected, expected_calls in cases:
+                with self.subTest(case=label):
+                    calls: list[list[str]] = []
+
+                    def fake_run(cmd, _outcomes=outcomes, _calls=calls, **_kwargs):
+                        idx = len(_calls)
+                        _calls.append(cmd)
+                        outcome = _outcomes[idx]
+                        if isinstance(outcome, BaseException):
+                            raise outcome
+                        return outcome
+
+                    with mock.patch.object(subprocess, "run", side_effect=fake_run):
+                        if expected is AssertionError:
+                            with self.assertRaises(AssertionError):
+                                self._run_chrome_probe("/fake/chrome", page, tmp_path, "demo")
+                        else:
+                            res = self._run_chrome_probe("/fake/chrome", page, tmp_path, "demo")
+                            self.assertEqual(res, expected)
+                    self.assertEqual(len(calls), expected_calls)
+                    if expected_calls == 2:
+                        self.assertIn("--disable-gpu-compositing", calls[1])
+
     def test_target_eleven_guides_have_zero_390px_horizontal_overflow(self) -> None:
         walk_mod = _load_walk_module()
         browser = walk_mod.find_browser()
@@ -209,42 +355,16 @@ class GuideBrewFirstTests(unittest.TestCase):
             "})();"
             "</script>"
         )
-        pattern = re.compile(r'<pre id="ward-guide-390-probe">([^<]+)</pre>')
 
         with tempfile.TemporaryDirectory(prefix="ward-guide-390-") as tmp:
             tmp_path = pathlib.Path(tmp)
-            for idx, slug in enumerate(TARGET_ELEVEN_SLUGS):
+            for slug in TARGET_ELEVEN_SLUGS:
                 raw_html = (DOCS_DIR / slug / "index.html").read_text(encoding="utf-8")
                 page = tmp_path / f"{slug}.html"
                 page.write_text(raw_html.replace("</body>", f"{probe_script}</body>"), encoding="utf-8")
-                profile_dir = tmp_path / f"profile-{idx}"
-                cmd = [
-                    browser,
-                    "--headless=new",
-                    "--disable-gpu",
-                    "--disable-extensions",
-                    "--disable-background-networking",
-                    "--disable-sync",
-                    "--disable-component-update",
-                    "--metrics-recording-only",
-                    "--use-mock-keychain",
-                    "--password-store=basic",
-                    "--hide-scrollbars",
-                    "--no-first-run",
-                    "--no-default-browser-check",
-                    f"--user-data-dir={profile_dir}",
-                    "--window-size=390,844",
-                    "--virtual-time-budget=2000",
-                    "--dump-dom",
-                    page.as_uri(),
-                ]
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-                if proc.returncode < 0 and "CVDisplayLinkCreateWithCGDisplay failed" in (proc.stderr or ""):
+                metrics = self._run_chrome_probe(browser, page, tmp_path, slug)
+                if metrics is None:
                     self.skipTest("no usable headless Chrome/Chromium available for 390px overflow check")
-                m = pattern.search(proc.stdout or "")
-                self.assertIsNotNone(m, msg=f"{slug}: probe missing from rendered DOM (rc={proc.returncode}, stderr={proc.stderr})")
-                assert m is not None
-                metrics = json.loads(m.group(1))
                 with self.subTest(slug=slug):
                     self.assertFalse(
                         metrics["overflowX"],
