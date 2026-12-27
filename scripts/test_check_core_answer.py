@@ -270,6 +270,83 @@ class CheckCoreAnswerTest(unittest.TestCase):
         self.assertEqual(len(mon_slow.violations_for(tok_slow)), 1)
         self.assertEqual(barriers_slow, ["flush"])
 
+    def test_monitor_flush_recovers_dropped_stream_events_via_log_show_table(self):
+        if sys.platform != "darwin":
+            self.skipTest("SandboxNetworkMonitor.flush is darwin-only")
+
+        cases = [
+            (
+                "stream_drops_tcp_external_recovered_by_log_show",
+                [],
+                ["Sandbox: Python deny(1) network-outbound 1.1.1.1:80\n{tok}"],
+                1,
+                1,
+            ),
+            (
+                "stream_delivers_immediately_skips_log_show",
+                ["Sandbox: Python deny(1) network-outbound 127.0.0.1:80\n{tok}"],
+                ["Sandbox: Python deny(1) network-outbound 127.0.0.1:80\n{tok}"],
+                1,
+                0,
+            ),
+            (
+                "stream_empty_and_log_show_empty_stays_zero",
+                [],
+                [],
+                0,
+                2,
+            ),
+            (
+                "log_show_deduplicates_duplicate_denial_lines",
+                [],
+                [
+                    "Sandbox: Python deny(1) network-outbound 1.1.1.1:80\n{tok}",
+                    "Sandbox: Python deny(1) network-outbound 1.1.1.1:80\n{tok}",
+                ],
+                1,
+                1,
+            ),
+            (
+                "log_show_returns_unrelated_token_ignored",
+                [],
+                ["Sandbox: Python deny(1) network-outbound 1.1.1.1:80\nOTHER_TOK"],
+                0,
+                2,
+            ),
+            (
+                "log_show_recovers_second_token_when_first_missed",
+                [],
+                ["Sandbox: Python deny(1) network-outbound 1.1.1.1:80\n{tok2}"],
+                1,
+                1,
+            ),
+        ]
+
+        for label, stream_templates, show_templates, expected_hits, expected_show_calls in cases:
+            with self.subTest(case=label):
+                mon = self.mod.SandboxNetworkMonitor()
+                mon._sync_barrier = lambda _tag, timeout=2.0: None
+                tok = mon.next_token("t1")
+                tok2 = mon.next_token("t2")
+                for tmpl in stream_templates:
+                    mon._events.append(tmpl.format(tok=tok, tok2=tok2))
+
+                show_calls: List[Tuple[str, ...]] = []
+
+                def fake_query_log_show(tokens, *, _show_templates=show_templates, _tok=tok, _tok2=tok2):
+                    show_calls.append(tuple(tokens))
+                    return [t.format(tok=_tok, tok2=_tok2) for t in _show_templates]
+
+                mon._query_log_show = fake_query_log_show
+                mon.flush(
+                    drain_delay=0.01,
+                    settle_delay=0.01,
+                    watch_tokens=(tok, tok2),
+                )
+                total_hits = len(mon.violations_for(tok)) + len(mon.violations_for(tok2))
+                self.assertEqual(total_hits, expected_hits)
+                self.assertEqual(len(show_calls), expected_show_calls)
+
     def test_crash_report_detector_catches_spawned_pid_and_ignores_unrelated(self):
         with tempfile.TemporaryDirectory() as tmp:
             reports_dir = pathlib.Path(tmp)

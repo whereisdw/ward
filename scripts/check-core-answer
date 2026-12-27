@@ -667,6 +667,10 @@ class SandboxNetworkMonitor:
         self._cond = threading.Condition()
         self._proc: Optional[subprocess.Popen] = None
         self._reader: Optional[threading.Thread] = None
+        self._log_bin = "/usr/bin/log"
+        self._start_time = (dt.datetime.now() - dt.timedelta(seconds=2)).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
 
     def __enter__(self) -> "SandboxNetworkMonitor":
         self.start()
@@ -686,6 +690,10 @@ class SandboxNetworkMonitor:
                     "macOS 'log' command not found; cannot verify zero-network invariant"
                 )
             log_bin = found
+        self._log_bin = log_bin
+        self._start_time = (dt.datetime.now() - dt.timedelta(seconds=2)).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
 
         predicate = f'eventMessage CONTAINS "{self.session_token}"'
         self._proc = subprocess.Popen(
@@ -797,6 +805,66 @@ class SandboxNetworkMonitor:
                 "macOS sandbox log stream did not receive barrier event"
             )
 
+    def _query_log_show(self, _tokens: Sequence[str]) -> List[str]:
+        if sys.platform != "darwin" or not _is_executable(pathlib.Path(self._log_bin)):
+            return []
+        predicate = f'eventMessage CONTAINS "{self.session_token}"'
+        try:
+            proc = subprocess.run(
+                [
+                    self._log_bin,
+                    "show",
+                    "--start",
+                    self._start_time,
+                    "--style",
+                    "ndjson",
+                    "--predicate",
+                    predicate,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if proc.returncode != 0 or not proc.stdout:
+            return []
+        messages: List[str] = []
+        for raw_line in proc.stdout.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            msg = line
+            if line.startswith("{"):
+                try:
+                    parsed = json.loads(line)
+                    if isinstance(parsed, dict) and isinstance(
+                        parsed.get("eventMessage"), str
+                    ):
+                        msg = parsed["eventMessage"]
+                except json.JSONDecodeError:
+                    pass
+            messages.append(msg)
+        return messages
+
+    def _ingest_log_show(self, tokens: Sequence[str]) -> bool:
+        if not tokens:
+            return False
+        messages = self._query_log_show(tokens)
+        if not messages:
+            return False
+        with self._cond:
+            existing = set(self._events)
+            for msg in messages:
+                if any(tok in msg for tok in tokens) and msg not in existing:
+                    self._events.append(msg)
+                    existing.add(msg)
+            found = any(tok in ev for ev in self._events for tok in tokens)
+            if found:
+                self._cond.notify_all()
+            return found
+
     def flush(
         self,
         timeout: float = 2.0,
@@ -808,10 +876,11 @@ class SandboxNetworkMonitor:
         """Ensure all Sandbox log events emitted before this call are received.
 
         macOS logd batches unified log delivery per-PID and can lag by several
-        hundred milliseconds under load, so a barrier event from /usr/bin/stat
-        fired immediately after a child exits can arrive ahead of that child's
-        Seatbelt denial. Wake immediately when any watched token arrives, or
-        wait up to drain_delay + settle_delay with barrier confirmations.
+        hundred milliseconds under load (or drop a live-streamed line), so a
+        barrier event from /usr/bin/stat fired immediately after a child exits
+        can arrive ahead of that child's Seatbelt denial. Wake immediately when
+        any watched token arrives via `log stream`, and fall back to `log show`
+        against the unified log store if the stream delivered nothing.
         """
         if sys.platform != "darwin":
             return
@@ -822,7 +891,9 @@ class SandboxNetworkMonitor:
         elif drain_delay > 0:
             time.sleep(drain_delay)
         self._sync_barrier("flush", timeout=timeout)
-        if watch_tokens and self._has_any_token(watch_tokens):
+        if watch_tokens and (
+            self._has_any_token(watch_tokens) or self._ingest_log_show(watch_tokens)
+        ):
             return
         if settle_delay > 0:
             if watch_tokens:
@@ -831,6 +902,8 @@ class SandboxNetworkMonitor:
             else:
                 time.sleep(settle_delay)
             self._sync_barrier("flush_confirm", timeout=timeout)
+            if watch_tokens and not self._has_any_token(watch_tokens):
+                self._ingest_log_show(watch_tokens)
 
     def violations_for(self, token: str) -> List[str]:
         """Return formatted Seatbelt denial lines matching the given token."""
