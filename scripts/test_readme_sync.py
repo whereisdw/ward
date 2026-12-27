@@ -45,7 +45,148 @@ def _normalize_text(text: str) -> str:
     return " ".join(text.replace("`", "").split())
 
 
+INSTALL_FAQ_QUESTION = "How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?"
+INSTALL_FAQ_CORE_TOKENS = (
+    "Apple Silicon macOS",
+    BREW_INSTALL,
+    ONE_LINE_INSTALL,
+    MISE_INSTALL,
+    MISE_MIN_VERSION,
+    "Intel Mac",
+    "Linux",
+    CARGO_GIT_INSTALL,
+)
+
+
+def _validate_faq_sync(
+    entities: list[dict],
+    readme_faq: dict[str, str],
+    llms_faq: dict[str, str],
+) -> list[str]:
+    """Validate FAQ sync across docs/index.html, README.md, and docs/llms.txt.
+
+    Non-install FAQs must match verbatim across all three surfaces. The install FAQ
+    must carry all core install tokens on every surface and place Homebrew before curl
+    on docs/index.html and docs/llms.txt (while README.md may differ in order).
+    """
+    errors: list[str] = []
+    for entry in entities:
+        question = entry["name"]
+        landing_ans = _normalize_text(entry["acceptedAnswer"]["text"])
+        if question not in readme_faq:
+            errors.append(f"README.md ## FAQ missing question: {question!r}")
+            continue
+        if question not in llms_faq:
+            errors.append(f"docs/llms.txt ## FAQ missing question: {question!r}")
+            continue
+
+        readme_ans = _normalize_text(readme_faq[question])
+        llms_ans = _normalize_text(llms_faq[question])
+        if question == INSTALL_FAQ_QUESTION:
+            for surface, ans, extra_tokens, require_brew_first in (
+                ("docs/index.html", landing_ans, (), True),
+                ("docs/llms.txt", llms_ans, ("ward audit",), True),
+                ("README.md", readme_ans, (), False),
+            ):
+                for token in (*INSTALL_FAQ_CORE_TOKENS, *extra_tokens):
+                    if token not in ans:
+                        errors.append(f"{surface} install FAQ missing {token!r}")
+                if (
+                    require_brew_first
+                    and BREW_INSTALL in ans
+                    and ONE_LINE_INSTALL in ans
+                    and ans.index(BREW_INSTALL) >= ans.index(ONE_LINE_INSTALL)
+                ):
+                    errors.append(f"{surface} install FAQ must place brew before curl")
+        else:
+            if readme_ans != landing_ans:
+                errors.append(f"README.md FAQ answer drifted from docs/index.html for {question!r}")
+            if readme_ans != llms_ans:
+                errors.append(f"README.md FAQ answer drifted from docs/llms.txt for {question!r}")
+    return errors
+
+
 class ReadmeSyncTests(unittest.TestCase):
+    def test_faq_sync_validator_table(self) -> None:
+        other_q = "Does ward send my session logs or secrets anywhere?"
+        other_a = "No. ward audit itself is read-only."
+        brew_first_landing = (
+            f"Prebuilt binaries are provided for Apple Silicon macOS via {BREW_INSTALL}, "
+            f"{ONE_LINE_INSTALL} (checksum verified, no sudo), or {MISE_INSTALL} ({MISE_MIN_VERSION}). "
+            f"On Intel Mac, Linux, or any platform with Rust, build from source with {CARGO_GIT_INSTALL}."
+        )
+        brew_first_llms = (
+            f"Prebuilt binaries are provided for Apple Silicon macOS only: install via {BREW_INSTALL} "
+            f"(run ward audit next), {ONE_LINE_INSTALL}, or {MISE_INSTALL} ({MISE_MIN_VERSION}). "
+            f"On Intel Mac, Linux, build from source with {CARGO_GIT_INSTALL}."
+        )
+        curl_first_readme = (
+            f"Prebuilt binaries are provided for Apple Silicon macOS via {ONE_LINE_INSTALL}, "
+            f"{BREW_INSTALL}, or {MISE_INSTALL} ({MISE_MIN_VERSION}). "
+            f"On Intel Mac, Linux, build from source with {CARGO_GIT_INSTALL}."
+        )
+
+        def _entities(landing_install: str, landing_other: str = other_a) -> list[dict]:
+            return [
+                {"name": other_q, "acceptedAnswer": {"text": landing_other}},
+                {"name": INSTALL_FAQ_QUESTION, "acceptedAnswer": {"text": landing_install}},
+            ]
+
+        cases = (
+            (
+                "valid_brew_first_landing_and_llms_with_unchanged_readme",
+                _entities(brew_first_landing),
+                {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme},
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                None,
+            ),
+            (
+                "landing_curl_before_brew_fails",
+                _entities(curl_first_readme),
+                {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme},
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                "docs/index.html install FAQ must place brew before curl",
+            ),
+            (
+                "llms_curl_before_brew_fails",
+                _entities(brew_first_landing),
+                {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme},
+                {other_q: other_a, INSTALL_FAQ_QUESTION: f"{curl_first_readme} ward audit"},
+                "docs/llms.txt install FAQ must place brew before curl",
+            ),
+            (
+                "readme_missing_mise_token_fails",
+                _entities(brew_first_landing),
+                {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme.replace(MISE_INSTALL, "")},
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                f"README.md install FAQ missing {MISE_INSTALL!r}",
+            ),
+            (
+                "landing_missing_cargo_token_fails",
+                _entities(brew_first_landing.replace(CARGO_GIT_INSTALL, "")),
+                {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme},
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                f"docs/index.html install FAQ missing {CARGO_GIT_INSTALL!r}",
+            ),
+            (
+                "non_install_faq_drift_fails",
+                _entities(brew_first_landing, landing_other="Altered privacy answer."),
+                {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme},
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                f"README.md FAQ answer drifted from docs/index.html for {other_q!r}",
+            ),
+        )
+        for label, entities, readme_faq, llms_faq, expected_err in cases:
+            with self.subTest(case=label):
+                errs = _validate_faq_sync(entities, readme_faq, llms_faq)
+                if expected_err is None:
+                    self.assertEqual(errs, [], msg=f"unexpected errors: {errs}")
+                else:
+                    self.assertTrue(
+                        any(expected_err in err for err in errs),
+                        msg=f"expected error containing {expected_err!r}, got {errs}",
+                    )
+
     def test_readme_faq_synced_with_landing_and_llms_txt(self) -> None:
         for path in (README_MD, LANDING_HTML, LLMS_TXT):
             self.assertTrue(path.is_file(), msg=f"missing file: {path}")
@@ -73,42 +214,8 @@ class ReadmeSyncTests(unittest.TestCase):
         self.assertEqual(len(entities), 3, msg="expected 3 FAQ entries in docs/index.html")
         self.assertEqual(len(readme_faq), 3, msg=f"expected 3 FAQ entries in README.md, found {len(readme_faq)}")
 
-        install_q = "How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?"
-        for entry in entities:
-            question = entry["name"]
-            expected_answer = _normalize_text(entry["acceptedAnswer"]["text"])
-            self.assertIn(question, readme_faq, msg=f"README.md ## FAQ missing question: {question!r}")
-            self.assertIn(question, llms_faq, msg=f"docs/llms.txt ## FAQ missing question: {question!r}")
-            self.assertEqual(
-                _normalize_text(readme_faq[question]),
-                expected_answer,
-                msg=f"README.md FAQ answer drifted from docs/index.html for {question!r}",
-            )
-            if question == install_q:
-                llms_ans = _normalize_text(llms_faq[question])
-                for token in (
-                    "Apple Silicon macOS",
-                    BREW_INSTALL,
-                    "ward audit",
-                    ONE_LINE_INSTALL,
-                    MISE_INSTALL,
-                    MISE_MIN_VERSION,
-                    "Intel Mac",
-                    "Linux",
-                    CARGO_GIT_INSTALL,
-                ):
-                    self.assertIn(token, llms_ans, msg=f"docs/llms.txt install FAQ missing {token!r}")
-                self.assertLess(
-                    llms_ans.index(BREW_INSTALL),
-                    llms_ans.index(ONE_LINE_INSTALL),
-                    msg="docs/llms.txt install FAQ must place brew before curl",
-                )
-            else:
-                self.assertEqual(
-                    _normalize_text(readme_faq[question]),
-                    _normalize_text(llms_faq[question]),
-                    msg=f"README.md FAQ answer drifted from docs/llms.txt for {question!r}",
-                )
+        errors = _validate_faq_sync(entities, readme_faq, llms_faq)
+        self.assertEqual(errors, [], msg="\n".join(errors))
 
         for expected in (
             "read-only",
