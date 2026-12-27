@@ -78,7 +78,7 @@
         "name": "How do I audit overnight Claude Code and Codex sessions in under 1 minute each morning?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Run ward audit --since-last before leaving your MacBook for the night to save a local baseline checkpoint in ~/.local/state/ward/last-audit.json. The next morning, run ONE command — either ward audit --since-last for the detailed view or ward audit --since-last --share for a 5-line anonymous summary — because every --since-last run immediately updates the checkpoint, so running it twice in a row would diff against the checkpoint you just saved and show 0 overnight risks."
+          "text": "Run ward audit --since-last before leaving your MacBook for the night to save a baseline checkpoint in ~/.local/state/ward/last-audit.json. The next morning, run one command — either ward audit --since-last for the detailed view or ward audit --since-last --share for a 5-line anonymous summary — because each --since-last run updates the checkpoint immediately, so running it twice in a row diffs against the checkpoint you just saved and shows 0 overnight risks."
         }
       },
       {
@@ -86,7 +86,7 @@
         "name": "How does ward pair with Lidnight Pro for lid-closed overnight MacBook runs?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "ward is free and MIT-licensed for local read-only session log audits. When you want to run unattended overnight Claude Code or Codex sessions on a MacBook with the lid closed, our separate Mac app Lidnight Pro (one-time purchase at https://lidnight.app/en/buy/?from=ward-audit) keeps your Mac awake with the lid closed, and ward audit --since-last lets you inspect everything the agents did the next morning."
+          "text": "ward is free (MIT) for read-only local audits. Our separate Mac app Lidnight Pro (one-time purchase) keeps your MacBook awake with the lid closed during overnight agent runs, and ward audit --since-last checks what happened the next morning."
         }
       },
       {
@@ -94,7 +94,7 @@
         "name": "What does ward write locally, and does anything leave my Mac?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Nothing leaves your Mac. ward audit is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every matched secret value as [masked]. The only local writes are the installed binary plus ~/.config/mise/config.toml (when installing globally with mise use -g), one PATH line added to ~/.zshrc (or your shell profile when needed by the curl installer), and a small local checkpoint at ~/.local/state/ward/last-audit.json (timestamp, counts, and recent check dates — no file paths or secrets) only when you run ward audit --since-last."
+          "text": "Nothing leaves your Mac. ward audit is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every matched secret as [masked]. The only local writes are the installed binary plus ~/.config/mise/config.toml (when using mise use -g), one PATH line in ~/.zshrc (or your shell profile when needed by the curl installer), and ~/.local/state/ward/last-audit.json only when running ward audit --since-last."
         }
       },
       {
@@ -102,7 +102,7 @@
         "name": "How do I install ward on Apple Silicon macOS, Intel Mac, or Linux?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "On Apple Silicon macOS you can install the prebuilt binary with curl, brew install whereisdw/ward/ward, or mise use -g aqua:whereisdw/ward (using mise 2026.12.18+, whose built-in Aqua registry includes ward; ward was added in aqua-registry v4.611.0). On Intel Mac, Linux, or any platform with Rust, build from source with cargo install --git https://github.com/whereisdw/ward."
+          "text": "On Apple Silicon macOS, install the prebuilt binary via curl, brew install whereisdw/ward/ward, or mise use -g aqua:whereisdw/ward (with mise 2026.12.18+, whose built-in Aqua registry includes ward; ward was added in aqua-registry v4.611.0). On Intel Mac or Linux, build from source with cargo install --git https://github.com/whereisdw/ward."
         }
       }
     ]
@@ -413,7 +413,7 @@
       <section id="faq">
         <h2>Frequently asked questions</h2>
         <p><strong>How do I audit overnight Claude Code and Codex sessions in under 1 minute each morning?</strong><br>
-        Run <code>ward audit --since-last</code> before leaving your MacBook for the night to save a baseline checkpoint in <code>~/.local/state/ward/last-audit.json</code>. The next morning, run <strong>one</strong> command — either <code>ward audit --since-last</code> for the detailed view or <code>ward audit --since-last --share</code> for a 5-line anonymous summary — because each <code>--since-last</code> run updates the checkpoint immediately.</p>
+        Run <code>ward audit --since-last</code> before leaving your MacBook for the night to save a baseline checkpoint in <code>~/.local/state/ward/last-audit.json</code>. The next morning, run <strong>one</strong> command — either <code>ward audit --since-last</code> for the detailed view or <code>ward audit --since-last --share</code> for a 5-line anonymous summary — because each <code>--since-last</code> run updates the checkpoint immediately, so running it twice in a row diffs against the checkpoint you just saved and shows 0 overnight risks.</p>
         <p><strong>How does <code>ward</code> pair with Lidnight Pro for lid-closed overnight MacBook runs?</strong><br>
         <code>ward</code> is free (MIT) for read-only local audits. Our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight agent runs, and <code>ward audit --since-last</code> checks what happened the next morning.</p>
         <p><strong>What does <code>ward</code> write locally, and does anything leave my Mac?</strong><br>

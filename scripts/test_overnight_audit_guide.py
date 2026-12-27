@@ -450,6 +450,31 @@ class OvernightAuditGuideTests(unittest.TestCase):
                 with self.subTest(surface=surface_name, token=token):
                     self.assertIn(token, text)
 
+    def test_faq_page_json_ld_matches_visible_faq_and_double_run_warning(self) -> None:
+        faq_sec = _section_html(self.html, "faq")
+        faq_plain = re.sub(
+            r"\s+",
+            " ",
+            html_lib.unescape(re.sub(r"<[^>]+>", "", faq_sec)),
+        ).strip()
+        faq_ld = next(d for d in self.json_ld if isinstance(d, dict) and d.get("@type") == "FAQPage")
+        entities = faq_ld.get("mainEntity", [])
+        self.assertEqual(len(entities), 4, msg="expected 4 FAQPage entries in overnight audit guide")
+
+        ld_answers: list[str] = []
+        for idx, entry in enumerate(entities, 1):
+            q = re.sub(r"\s+", " ", entry.get("name", "")).strip()
+            a = re.sub(r"\s+", " ", entry.get("acceptedAnswer", {}).get("text", "")).strip()
+            with self.subTest(faq_index=idx):
+                self.assertIn(q, faq_plain, msg=f"FAQPage Q#{idx} missing from #faq: {q!r}")
+                self.assertIn(a, faq_plain, msg=f"FAQPage A#{idx} missing from #faq: {a!r}")
+            ld_answers.append(a)
+
+        for surface_name, text in (("#faq", faq_plain), ("FAQPage JSON-LD", " ".join(ld_answers))):
+            for warning_token in ("running it twice in a row", "0 overnight risks"):
+                with self.subTest(surface=surface_name, warning_token=warning_token):
+                    self.assertIn(warning_token, text)
+
     def test_seven_day_default_scan_and_days_30_expansion(self) -> None:
         scan_sec = _section_html(self.html, "default-7-day-scan")
         self.assertIn("const DEFAULT_DAYS: u64 = 7;", self.main_rs)
