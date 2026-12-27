@@ -94,6 +94,71 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
                 f"Missing mise install detail `{token}` in #cargo-install",
             )
 
+    def test_cargo_first_and_apple_silicon_brew_before_curl_in_install_and_faq(self) -> None:
+        cargo_cmd = "cargo install --git https://github.com/whereisdw/ward"
+        brew_cmd = "brew install whereisdw/ward/ward"
+        curl_cmd = "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh"
+        mise_cmd = "mise use -g aqua:whereisdw/ward"
+
+        # 1. #cargo-install keeps cargo install --git first, then Apple Silicon Homebrew before curl
+        cargo_pos = self.install_section.index(f"<pre><code>{cargo_cmd}</code></pre>")
+        brew_pos = self.install_section.index(f"<pre><code>{brew_cmd}</code></pre>")
+        curl_pos = self.install_section.index(f"<pre><code>{curl_cmd}</code></pre>")
+        mise_pos = self.install_section.index(f"<pre><code>{mise_cmd}</code></pre>")
+        self.assertLess(cargo_pos, brew_pos, "#cargo-install must lead with cargo install --git")
+        self.assertLess(brew_pos, curl_pos, "#cargo-install must list Apple Silicon Homebrew before curl")
+        self.assertLess(curl_pos, mise_pos, "#cargo-install must list curl fallback before mise")
+
+        install_plain = " ".join(
+            html.unescape(re.sub(r"<[^>]+>", "", self.install_section)).split()
+        )
+        for token in (
+            "Apple Silicon Macs only.",
+            "brew does not run an audit for you, so run ward audit next",
+            "Without Homebrew",
+            "runs your first ward audit automatically",
+            "inspect install.sh",
+        ):
+            self.assertIn(token, install_plain, f"#cargo-install missing {token!r}")
+
+        # 2. Both JSON-LD FAQPage Q1 and visible #faq Q1 match and put brew before curl
+        scripts = re.findall(
+            r'<script\s+type="application/ld\+json">\s*(.*?)\s*</script>',
+            self.html,
+            re.DOTALL,
+        )
+        faq_blocks = [
+            data for s in scripts if (data := json.loads(s)).get("@type") == "FAQPage"
+        ]
+        self.assertEqual(len(faq_blocks), 1)
+        first_ld_answer = faq_blocks[0]["mainEntity"][0]["acceptedAnswer"]["text"]
+        self.assertIn(brew_cmd, first_ld_answer)
+        self.assertIn(curl_cmd, first_ld_answer)
+        self.assertLess(
+            first_ld_answer.index(brew_cmd),
+            first_ld_answer.index(curl_cmd),
+            "FAQPage JSON-LD Q1 must put brew before curl",
+        )
+        for token in (
+            "does not run an audit automatically, so run ward audit next",
+            "Without Homebrew",
+            "runs your first ward audit automatically",
+        ):
+            self.assertIn(token, first_ld_answer, f"FAQPage JSON-LD Q1 missing {token!r}")
+
+        faq_sec = _extract_section(self.html, "faq")
+        first_p_match = re.search(r"<p>(.*?)</p>", faq_sec, re.DOTALL)
+        self.assertIsNotNone(first_p_match, "Expected first <p> in #faq")
+        first_visible_faq = " ".join(
+            html.unescape(re.sub(r"<[^>]+>", "", first_p_match.group(1))).split()
+        )
+        self.assertIn(first_ld_answer, first_visible_faq)
+        self.assertLess(
+            first_visible_faq.index(brew_cmd),
+            first_visible_faq.index(curl_cmd),
+            "Visible #faq Q1 must put brew before curl",
+        )
+
     def test_default_7_day_window_and_wider_history_hint_match_main_rs(self) -> None:
         self.assertIn("const DEFAULT_DAYS: u64 = 7;", self.main_rs)
         self.assertIn("const WIDER_HISTORY_DAYS: u64 = 30;", self.main_rs)
