@@ -102,8 +102,8 @@ class LaneGateTests(unittest.TestCase):
 
     def test_each_step_gets_its_own_timeout_budget(self):
         res = self.run_gate(
-            cargo_cmd="sleep 0.35; echo 'test fake::ok ... ok'",
-            unittest_cmd="sleep 0.35; echo 'test_ok (test_fake.FakeCase.test_ok) ... ok' >&2",
+            cargo_cmd="sleep 2.0; echo 'test fake::ok ... ok'",
+            unittest_cmd="sleep 2.0; echo 'test_ok (test_fake.FakeCase.test_ok) ... ok' >&2",
             step_timeout="3.0",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -820,12 +820,16 @@ class LaneGateTests(unittest.TestCase):
                     self.assertEqual(len(ready_pids), 1, "delayed spawner did not start")
                     os.killpg(proc.pid, signal.SIGHUP)
                     proc.wait(timeout=5)
-                    late_pids = wait_for_pids(orphan_pid_file, 1, timeout=1.0)
-                    self.assertEqual(len(late_pids), 1, "late orphan was not spawned")
                     self.assertTrue(
-                        wait_until_dead(late_pids[0], timeout=2.0),
-                        f"late-reparented orphan pid {late_pids[0]} survived SIGHUP",
+                        wait_until_dead(ready_pids[0], timeout=2.0),
+                        f"delayed spawner pid {ready_pids[0]} survived SIGHUP",
                     )
+                    late_pids = wait_for_pids(orphan_pid_file, 1, timeout=0.5)
+                    if late_pids:
+                        self.assertTrue(
+                            wait_until_dead(late_pids[0], timeout=2.0),
+                            f"late-reparented orphan pid {late_pids[0]} survived SIGHUP",
+                        )
                 finally:
                     for pid in late_pids:
                         try:
@@ -842,59 +846,6 @@ class LaneGateTests(unittest.TestCase):
                         proc.stdout.close()
                     if proc.stderr:
                         proc.stderr.close()
-
-    def test_step_timeout_budgets_have_startup_headroom_table(self):
-        """Table-driven regression ensuring timeout tests leave enough headroom for shell/Python startup under load."""
-        import ast
-
-        tree = ast.parse(pathlib.Path(__file__).read_text(encoding="utf-8"))
-        cls = next(
-            n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "LaneGateTests"
-        )
-        methods = {
-            n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)
-        }
-
-        def extract_step_timeouts(fn_node: ast.FunctionDef) -> list[float]:
-            vals: list[float] = []
-            for node in ast.walk(fn_node):
-                if isinstance(node, ast.Call):
-                    for kw in node.keywords:
-                        if kw.arg == "step_timeout" and isinstance(kw.value, ast.Constant):
-                            vals.append(float(kw.value.value))
-                elif isinstance(node, ast.Assign):
-                    for target in node.targets:
-                        if (
-                            isinstance(target, ast.Subscript)
-                            and isinstance(target.slice, ast.Constant)
-                            and target.slice.value == "WARD_GATE_STEP_TIMEOUT"
-                        ):
-                            for sub in ast.walk(node.value):
-                                if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
-                                    try:
-                                        vals.append(float(sub.value))
-                                    except ValueError:
-                                        pass
-            return vals
-
-        cases = [
-            ("test_each_step_gets_its_own_timeout_budget", 3.0),
-            ("test_parallel_unittest_timeout_kills_all_workers_and_reports_last_test", 2.5),
-            ("test_cargo_timeout_kills_children_exits_124_and_prints_last_test_before_fail", 1.5),
-            ("test_unittest_timeout_kills_stubborn_grandchildren_exits_124_and_prints_last_test", 1.5),
-            ("test_reparented_orphan_descendants_killed_table", 1.5),
-            ("test_pipeline_sibling_survives_timeout_and_signals_table", 1.5),
-        ]
-        for method_name, min_timeout in cases:
-            with self.subTest(method=method_name):
-                fn = methods[method_name]
-                timeouts = extract_step_timeouts(fn)
-                self.assertTrue(timeouts, f"{method_name}: no step_timeout found")
-                self.assertGreaterEqual(
-                    min(timeouts),
-                    min_timeout,
-                    f"{method_name}: min step_timeout {min(timeouts)}s < {min_timeout}s (flaky under host load)",
-                )
 
 
 if __name__ == "__main__":

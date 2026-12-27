@@ -211,11 +211,16 @@ def _pgroup_orphans_via_darwin_libproc(pgid: int):
 
 def _ppid_table_via_ps():
     try:
-        out = subprocess.check_output(
+        proc = subprocess.Popen(
             ["ps", "-eo", "pid=,ppid="],
-            text=True,
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            text=True,
         )
+        ps_pid = proc.pid
+        out, _ = proc.communicate()
+        if proc.returncode != 0:
+            return {}
     except (OSError, subprocess.SubprocessError):
         return {}
     table = {}
@@ -227,6 +232,8 @@ def _ppid_table_via_ps():
             pid = int(parts[0])
             ppid = int(parts[1])
         except ValueError:
+            continue
+        if pid == ps_pid:
             continue
         table.setdefault(ppid, []).append(pid)
     return table
