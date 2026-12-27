@@ -197,7 +197,7 @@
       font-size: 13.5px;
       color: var(--text);
       overflow-x: auto;
-      white-space: nowrap;
+      white-space: pre;
     }
     .copy-btn {
       flex: 0 0 auto;
@@ -237,6 +237,7 @@
       font-size: 13px;
       color: var(--muted);
     }
+    .install-alt > * { min-width: 0; }
     .install-alt code {
       font-family: var(--mono);
       color: var(--text);
@@ -506,20 +507,21 @@
 
     <section id="hero-install" class="install-card" aria-label="Install ward">
       <div class="install-row">
-        <code id="install-cmd" class="install-cmd">curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code>
+        <code id="install-cmd" class="install-cmd">brew install whereisdw/ward/ward
+ward audit</code>
         <div class="copy-actions">
           <button type="button" class="copy-btn" id="copy-btn" data-copy-target="install-cmd">Copy</button>
           <button type="button" class="copy-btn copy-btn-secondary" id="copy-share-btn" data-copy-text="ward — read-only local audit for Claude Code &amp; Codex on macOS (secret files, masked keys, destructive &amp; network calls): https://github.com/whereisdw/ward">Copy share line</button>
         </div>
       </div>
       <div class="install-alt">
-        <span>Apple Silicon macOS · no sudo · checksum verified · curl installer runs your first <code>ward audit</code> automatically · <a id="inspect-install-link" href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a></span>
+        <span>Apple Silicon Macs only. <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next. Without Homebrew, run <code>curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (no sudo, checksum verified, runs your first <code>ward audit</code> automatically · <a id="inspect-install-link" href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a>).</span>
       </div>
       <details id="other-install-methods" class="install-more">
-        <summary>Other install methods &amp; integrations (Homebrew, mise, Cargo, Claude Code plugin, Raycast)</summary>
+        <summary>Other install methods &amp; integrations (curl, mise, Cargo, Claude Code plugin, Raycast)</summary>
         <div class="install-more-list">
           <div class="install-more-item">
-            <span class="install-more-line"><strong>Homebrew:</strong> <code id="brew-cmd">brew install whereisdw/ward/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-brew-btn" data-copy-target="brew-cmd" aria-label="Copy Homebrew install command">Copy</button></span>
+            <span class="install-more-line"><strong>Without Homebrew (curl, no sudo, checksum verified):</strong> <code id="curl-cmd">curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-curl-btn" data-copy-target="curl-cmd" aria-label="Copy curl install command">Copy</button></span>
           </div>
           <div class="install-more-item">
             <span class="install-more-line"><strong>mise (mise 2026.12.18 or newer):</strong> <code id="mise-cmd">mise use <span class="flag">-g</span> aqua:whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-mise-btn" data-copy-target="mise-cmd" aria-label="Copy mise install command">Copy</button></span>

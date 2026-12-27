@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Verify docs/index.html exposes only the curl install path by default
-and folds secondary install/integration methods into #other-install-methods."""
+"""Verify docs/index.html leads with the two-line Homebrew install box,
+keeps a one-line curl fallback + Inspect install.sh note directly below it,
+and folds secondary install/integration methods (including curl copy button)
+into #other-install-methods."""
 
 from html.parser import HTMLParser
 from pathlib import Path
@@ -70,31 +72,36 @@ class LandingInstallFocusTest(unittest.TestCase):
             "#other-install-methods <summary> must not be empty",
         )
 
-    def test_hero_install_exposes_only_curl_outside_details(self) -> None:
+    def test_hero_install_exposes_homebrew_box_and_curl_note_outside_details(self) -> None:
         details_html = self._extract_other_install_details()
         exposed_hero = self.hero_install.replace(details_html, "")
 
         for required in (
             'id="install-cmd"',
-            "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
+            "brew install whereisdw/ward/ward\nward audit",
             'id="copy-btn"',
+            "Apple Silicon Macs only.",
+            "<code>brew</code> does not run an audit for you",
+            "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
+            "runs your first <code>ward audit</code> automatically",
             'id="inspect-install-link"',
-            "curl installer runs your first",
         ):
             self.assertIn(
                 required,
                 exposed_hero,
-                f"Primary curl install content {required!r} must stay exposed in #hero-install",
+                f"Primary Homebrew box / curl fallback content {required!r} must stay exposed in #hero-install",
             )
 
         for folded_only in (
+            "curl-cmd",
+            "copy-curl-btn",
             "brew-cmd",
+            "copy-brew-btn",
             "mise-cmd",
             "cargo-cmd",
             "plugin-marketplace-cmd",
             "plugin-cmd",
             "raycast-cmd",
-            "brew install",
             "mise use",
             "cargo install",
             "/plugin marketplace",
@@ -110,9 +117,9 @@ class LandingInstallFocusTest(unittest.TestCase):
     def test_other_install_methods_contains_all_five_secondary_options(self) -> None:
         details_html = self._extract_other_install_details()
         expected_tokens = (
-            'id="brew-cmd"',
-            'id="copy-brew-btn"',
-            "brew install whereisdw/ward/ward",
+            'id="curl-cmd"',
+            'id="copy-curl-btn"',
+            "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
             'id="mise-cmd"',
             'id="copy-mise-btn"',
             "mise use -g aqua:whereisdw/ward",
@@ -138,6 +145,12 @@ class LandingInstallFocusTest(unittest.TestCase):
                 token,
                 details_html,
                 f"Expected {token!r} inside #other-install-methods",
+            )
+        for not_in_details in ('id="brew-cmd"', 'id="copy-brew-btn"'):
+            self.assertNotIn(
+                not_in_details,
+                details_html,
+                f"Primary Homebrew command {not_in_details!r} must not be duplicated inside #other-install-methods",
             )
 
     def test_below_fold_removes_plugin_and_raycast_install_blocks(self) -> None:

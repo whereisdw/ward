@@ -110,7 +110,7 @@ class LandingPageTests(unittest.TestCase):
             "const samplePre = document.querySelector('#hero-sample pre');"
             "out._samplePre = samplePre ? {scrollWidth: Math.ceil(samplePre.scrollWidth), clientWidth: Math.floor(samplePre.clientWidth)} : null;"
             "const installCmd = document.getElementById('install-cmd');"
-            "out._installCmd = installCmd ? {scrollWidth: Math.ceil(installCmd.scrollWidth), clientWidth: Math.floor(installCmd.clientWidth)} : null;"
+            "out._installCmd = installCmd ? {scrollWidth: Math.ceil(installCmd.scrollWidth), clientWidth: Math.floor(installCmd.clientWidth), text: installCmd.textContent.trim()} : null;"
             "out._overflowX = document.documentElement.scrollWidth > window.innerWidth;"
             "const pre = document.createElement('pre');"
             "pre.id = 'ward-layout-probe';"
@@ -149,6 +149,11 @@ class LandingPageTests(unittest.TestCase):
             install_cmd["scrollWidth"],
             install_cmd["clientWidth"],
             msg=f"#install-cmd horizontally clipped at 1280x900: {install_cmd}",
+        )
+        self.assertEqual(
+            install_cmd.get("text"),
+            f"{BREW_INSTALL}\nward audit",
+            msg=f"#install-cmd must copy two-line Homebrew + ward audit command: {install_cmd}",
         )
 
     def test_walk_landing_step_passes_on_docs_index_html(self) -> None:
@@ -220,8 +225,9 @@ class LandingPageTests(unittest.TestCase):
     def test_alt_install_commands_have_one_click_copy_buttons(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
         html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
+        self.assertIn(f'<code id="install-cmd" class="install-cmd">{BREW_INSTALL}\nward audit</code>', html)
         expected = [
-            ("brew-cmd", "copy-brew-btn", "brew install whereisdw/ward/ward"),
+            ("curl-cmd", "copy-curl-btn", ONE_LINE_INSTALL),
             ("cargo-cmd", "copy-cargo-btn", f"cargo install --git {REPO_URL}"),
             ("plugin-marketplace-cmd", "copy-plugin-marketplace-btn", "/plugin marketplace add whereisdw/ward"),
             ("plugin-cmd", "copy-plugin-btn", "/plugin install ward@ward"),
@@ -893,34 +899,47 @@ class LandingPageTests(unittest.TestCase):
 
     def test_hero_install_links_to_install_sh_and_explains_first_audit(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
-        html = LANDING_HTML.read_text(encoding="utf-8")
+        html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
         hero_match = re.search(r'<section\b[^>]*\bid="hero-install"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
         self.assertIsNotNone(hero_match, msg="missing #hero-install section")
         assert hero_match is not None
         hero_html = hero_match.group(1)
+        install_marker = f'<code id="install-cmd" class="install-cmd">{BREW_INSTALL}\nward audit</code>'
+        apple_silicon_note = "Apple Silicon Macs only."
+        brew_no_auto_note = "<code>brew</code> does not run an audit for you"
+        curl_fallback = f"<code>{ONE_LINE_INSTALL}</code>"
+        auto_audit_note = "runs your first <code>ward audit</code> automatically"
         inspect_link = f'<a id="inspect-install-link" href="{REPO_URL}/blob/main/install.sh">Inspect install.sh</a>'
-        auto_audit_note = "curl installer runs your first <code>ward audit</code> automatically"
-        self.assertIn(
-            inspect_link,
-            hero_html,
-            msg="#hero-install must link directly to install.sh so visitors can inspect before piping curl | sh",
-        )
-        self.assertIn(
+        details_marker = '<details id="other-install-methods"'
+        for expected in (
+            install_marker,
+            apple_silicon_note,
+            brew_no_auto_note,
+            curl_fallback,
             auto_audit_note,
-            hero_html,
-            msg="#hero-install must clearly state that the curl installer runs the user's first ward audit automatically",
+            inspect_link,
+            details_marker,
+        ):
+            self.assertIn(expected, hero_html, msg=f"#hero-install missing {expected!r}")
+        self.assertLess(
+            hero_html.index(install_marker),
+            hero_html.index(brew_no_auto_note),
+            msg="brew non-auto-audit note must appear below #install-cmd",
         )
-        brew_marker = '<code id="brew-cmd">'
-        self.assertIn(brew_marker, hero_html, msg="#hero-install missing #brew-cmd")
+        self.assertLess(
+            hero_html.index(brew_no_auto_note),
+            hero_html.index(curl_fallback),
+            msg="brew note must appear before the curl fallback line",
+        )
         self.assertLess(
             hero_html.index(auto_audit_note),
-            hero_html.index(brew_marker),
-            msg="curl installer auto-audit note must appear directly under curl command, before Homebrew",
+            hero_html.index(details_marker),
+            msg="curl auto-audit note must appear above #other-install-methods",
         )
         self.assertLess(
             hero_html.index(inspect_link),
-            hero_html.index(brew_marker),
-            msg="Inspect install.sh link must appear directly under curl command, before Homebrew",
+            hero_html.index(details_marker),
+            msg="Inspect install.sh link must appear above #other-install-methods",
         )
 
     def test_public_repo_has_only_customer_files(self) -> None:
