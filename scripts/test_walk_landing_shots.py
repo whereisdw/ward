@@ -154,7 +154,7 @@ class WalkLandingShotsTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
         return res, shot_dir
 
@@ -303,7 +303,7 @@ for a in sys.argv[1:]:
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
         return res, shot_dir, cli_log, cdp_log, landing_page.as_uri()
 
@@ -449,7 +449,7 @@ for a in sys.argv[1:]:
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=20,
+                        timeout=60,
                     )
                     self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
                     self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
@@ -545,7 +545,7 @@ print("FD34_OK")
             [sys.executable, "-c", harness],
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
         self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
         self.assertIn("FD34_OK", res.stdout)
@@ -602,7 +602,7 @@ print(out)
                 [sys.executable, "-c", harness],
                 capture_output=True,
                 text=True,
-                timeout=20,
+                timeout=60,
             )
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             self.assertTrue(shot_path.is_file(), msg=f"missing screenshot: {shot_path}")

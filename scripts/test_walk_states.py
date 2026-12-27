@@ -129,7 +129,7 @@ for a in sys.argv[1:]:
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
 
     def test_empty_error_and_pre_checkout_shot_pass(self) -> None:

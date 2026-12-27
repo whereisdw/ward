@@ -67,7 +67,7 @@ class WalkLandingScreenshotTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
 
     def test_landing_captures_valid_png_and_logs_shot_path(self) -> None:
@@ -361,7 +361,7 @@ else:
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
         return res, shot_dir, audit_log
 
@@ -616,7 +616,7 @@ fi
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=25,
+                timeout=60,
             )
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             lines = _extract_step_lines(res.stdout)

@@ -591,9 +591,10 @@ def run_with_first_output(
                 proc.kill()
                 proc.wait()
                 raise subprocess.TimeoutExpired(cmd, timeout)
-            events = sel.select(timeout=min(remaining, 0.2))
+            exited = proc.poll() is not None
+            events = sel.select(timeout=0 if exited else min(remaining, 0.05))
             if not events:
-                if proc.poll() is not None:
+                if exited or proc.poll() is not None:
                     events = sel.select(timeout=0)
                     if not events:
                         break

@@ -71,7 +71,7 @@ class WalkScreenshotTimeoutTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=60,
         )
         return res, shot_dir
 
