@@ -20,7 +20,7 @@
   <meta property="og:image:alt" content="ward — Raycast extension for read-only local audits of Claude Code and Codex session logs">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Raycast Extension to Audit Claude Code &amp; Codex Session Logs — ward">
-  <meta name="twitter:description" content="Install whereisdw/raycast-ward to audit local Claude Code and Codex logs from Raycast with read-only scanning, [masked] secrets, and --since-last checks.">
+  <meta name="twitter:description" content="Install whereisdw/raycast-ward to audit local Claude Code and Codex logs from Raycast with read-only scanning, [masked] secrets, and 7/30/90-day lookbacks.">
   <meta name="twitter:image" content="https://whereisdw.github.io/ward/og-card.png">
   <meta name="twitter:image:alt" content="ward — Raycast extension for read-only local audits of Claude Code and Codex session logs">
   <script type="application/ld+json">
@@ -78,15 +78,15 @@
         "name": "How do I set up the ward Raycast extension on macOS?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "First install the local ward CLI on your Mac (via the curl installer, brew install whereisdw/ward/ward, or mise use -g aqua:whereisdw/ward on Apple Silicon macOS, or cargo install --git https://github.com/whereisdw/ward on Intel Mac). Then clone and register the open-source extension locally with gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev, and launch the ward command from Raycast."
+          "text": "First install the local ward CLI via the curl installer (~/.local/bin/ward) or brew install whereisdw/ward/ward (/opt/homebrew/bin/ward on Apple Silicon macOS), which Raycast detects automatically. If you install via mise use -g aqua:whereisdw/ward or cargo install --git https://github.com/whereisdw/ward (Intel Mac), symlink the binary to ~/.local/bin/ward because the extension checks ~/.local/bin/ward, /opt/homebrew/bin/ward, /usr/local/bin/ward, and PATH. Then clone and register the open-source extension locally with gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev, and launch the ward command from Raycast."
         }
       },
       {
         "@type": "Question",
-        "name": "What time window does the Raycast extension scan, and how fast is it on large log directories?",
+        "name": "What time window does the Raycast extension scan, and how does it handle large log directories?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "By default, ward audit scans the last 7 days of local Claude Code (~/.claude/projects/**/*.jsonl) and OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl) transcripts for fast results; pass ward audit --days 30 (or a wider --days N) for older history, or run ward audit --since-last for a delta check. In v0.1.70+, ward walks session directories in parallel with Rayon and scans large .jsonl files in 8 MiB chunks across CPU cores using a SIMD byte prefilter."
+          "text": "The Raycast extension runs ward audit --days <7|30|90> --json, defaulting to the last 7 days with a dropdown to switch to 30 or 90 days (--days 30 or --days 90). For ward audit --since-last delta checks or custom --days N windows, run ward audit directly in your terminal. In v0.1.70+, ward walks session directories in parallel with Rayon and scans large .jsonl files in 8 MiB chunks across CPU cores using a SIMD byte prefilter."
         }
       },
       {
@@ -94,7 +94,7 @@
         "name": "Does the Raycast extension make network calls or write files during an audit?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "The extension invokes your local ward CLI, and ward audit is read-only during a scan with zero network calls, zero telemetry, and [masked] secret output. Apart from installing the binary, local writes are limited to one PATH line in ~/.zshrc (or your shell profile) from the curl installer, the tool entry in ~/.config/mise/config.toml when using mise use -g, and the ~/.local/state/ward/last-audit.json checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) when running ward audit --since-last."
+          "text": "The extension invokes your local ward CLI, and ward audit is read-only during a scan with zero network calls, zero telemetry, and [masked] secret output. Apart from installing the binary, local writes are limited to one PATH line in ~/.zshrc (or your shell profile) from the curl installer, the tool entry in ~/.config/mise/config.toml when using mise use -g, and the ~/.local/state/ward/last-audit.json checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) when you run ward audit --since-last in your terminal."
         }
       }
     ]
@@ -329,7 +329,7 @@
         <p>Clone <a href="https://github.com/whereisdw/raycast-ward">whereisdw/raycast-ward</a> and load it into Raycast locally:</p>
         <div class="cmd-box"><pre><code>gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
-          Once registered in Raycast, open Raycast and launch the <code>ward</code> audit command to inspect recent sessions or run a delta check (<code>ward audit --since-last</code>) after overnight or unattended agent runs. You can also copy an anonymous summary (counts only, no file paths or secrets) straight to your clipboard.
+          Once registered in Raycast, open Raycast and launch the <code>ward</code> audit command to inspect recent Claude Code and Codex sessions. The extension runs <code>ward audit --days &lt;7|30|90&gt; --json</code>, defaulting to the last 7 days with a dropdown to switch to 30 or 90 days. For <code>--since-last</code> delta checks or <code>--share</code> anonymous summaries, run the CLI commands below in your terminal.
         </p>
         <p>
           <strong>7-day default scan (<code>v0.1.69+</code>):</strong> Running <code>ward audit</code> scans the <strong>last 7 days</strong> of local Claude Code and Codex transcripts by default for fast first results. In default text output (not <code>--json</code>, <code>--share</code>, or <code>--since-last</code> delta runs), when sessions are found in a window under 30 days, <code>ward</code> prints <code>Older history? Try: ward audit --days 30</code>; pass <code>ward audit --days 30</code> (or a wider <code>--days N</code>) whenever you want to audit older history:
@@ -344,7 +344,7 @@
 
       <section id="cli-install">
         <h2>Install the local ward CLI (Apple Silicon, Homebrew, mise, Intel Mac &amp; Linux)</h2>
-        <p>The Raycast extension calls your local <code>ward</code> binary on disk.</p>
+        <p>The Raycast extension looks for your local <code>ward</code> binary at <code>~/.local/bin/ward</code>, <code>/opt/homebrew/bin/ward</code>, <code>/usr/local/bin/ward</code>, or on Raycast's <code>PATH</code>. Both the <code>curl</code> installer (<code>~/.local/bin/ward</code>) and Homebrew (<code>/opt/homebrew/bin/ward</code>) work out of the box; if you install via <code>mise</code> or <code>cargo</code>, symlink your <code>ward</code> binary to <code>~/.local/bin/ward</code> so Raycast detects it without showing &ldquo;ward CLI Required&rdquo;.</p>
         <p><strong>Apple Silicon macOS</strong> (prebuilt ~2.5 MB Rust binary, no sudo, checksum verified):</p>
         <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Or install via Homebrew on Apple Silicon macOS:</p>
@@ -385,9 +385,9 @@
 
       <section id="faq">
         <h2>Frequently asked questions</h2>
-        <p><strong>How do I set up the ward Raycast extension on macOS?</strong><br>First install the local <code>ward</code> CLI on your Mac (via the <code>curl</code> installer, <code>brew install whereisdw/ward/ward</code>, or <code>mise use -g aqua:whereisdw/ward</code> on Apple Silicon macOS, or <code>cargo install --git https://github.com/whereisdw/ward</code> on Intel Mac). Then clone and register the open-source extension locally with <code>gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code>, and launch the <code>ward</code> command from Raycast.</p>
-        <p><strong>What time window does the Raycast extension scan, and how fast is it on large log directories?</strong><br>By default, <code>ward audit</code> scans the last 7 days of local Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) transcripts for fast results; pass <code>ward audit --days 30</code> (or a wider <code>--days N</code>) for older history, or run <code>ward audit --since-last</code> for a delta check. In <code>v0.1.70+</code>, <code>ward</code> walks session directories in parallel with Rayon and scans large <code>.jsonl</code> files in 8 MiB chunks across CPU cores using a SIMD byte prefilter.</p>
-        <p><strong>Does the Raycast extension make network calls or write files during an audit?</strong><br>The extension invokes your local <code>ward</code> CLI, and <code>ward audit</code> is read-only during a scan with zero network calls, zero telemetry, and <code>[masked]</code> secret output. Apart from installing the binary, local writes are limited to one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) from the <code>curl</code> installer, the tool entry in <code>~/.config/mise/config.toml</code> when using <code>mise use -g</code>, and the <code>~/.local/state/ward/last-audit.json</code> checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) when running <code>ward audit --since-last</code>.</p>
+        <p><strong>How do I set up the ward Raycast extension on macOS?</strong><br>First install the local <code>ward</code> CLI via the <code>curl</code> installer (<code>~/.local/bin/ward</code>) or <code>brew install whereisdw/ward/ward</code> (<code>/opt/homebrew/bin/ward</code> on Apple Silicon macOS), which Raycast detects automatically. If you install via <code>mise use -g aqua:whereisdw/ward</code> or <code>cargo install --git https://github.com/whereisdw/ward</code> (Intel Mac), symlink the binary to <code>~/.local/bin/ward</code> because the extension checks <code>~/.local/bin/ward</code>, <code>/opt/homebrew/bin/ward</code>, <code>/usr/local/bin/ward</code>, and <code>PATH</code>. Then clone and register the open-source extension locally with <code>gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code>, and launch the <code>ward</code> command from Raycast.</p>
+        <p><strong>What time window does the Raycast extension scan, and how does it handle large log directories?</strong><br>The Raycast extension runs <code>ward audit --days &lt;7|30|90&gt; --json</code>, defaulting to the last 7 days with a dropdown to switch to 30 or 90 days (<code>--days 30</code> or <code>--days 90</code>). For <code>ward audit --since-last</code> delta checks or custom <code>--days N</code> windows, run <code>ward audit</code> directly in your terminal. In <code>v0.1.70+</code>, <code>ward</code> walks session directories in parallel with Rayon and scans large <code>.jsonl</code> files in 8 MiB chunks across CPU cores using a SIMD byte prefilter.</p>
+        <p><strong>Does the Raycast extension make network calls or write files during an audit?</strong><br>The extension invokes your local <code>ward</code> CLI, and <code>ward audit</code> is read-only during a scan with zero network calls, zero telemetry, and <code>[masked]</code> secret output. Apart from installing the binary, local writes are limited to one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) from the <code>curl</code> installer, the tool entry in <code>~/.config/mise/config.toml</code> when using <code>mise use -g</code>, and the <code>~/.local/state/ward/last-audit.json</code> checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit --since-last</code> in your terminal.</p>
       </section>
     </article>
 

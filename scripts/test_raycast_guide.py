@@ -295,6 +295,12 @@ class RaycastGuideTests(unittest.TestCase):
         for token in (
             "whereisdw/raycast-ward",
             "npm run dev",
+            "~/.local/bin/ward",
+            "/opt/homebrew/bin/ward",
+            "/usr/local/bin/ward",
+            "ward audit --days <7|30|90> --json",
+            "dropdown",
+            "30 or 90 days",
             "last 7 days",
             "--days 30",
             "[masked]",
@@ -316,9 +322,160 @@ class RaycastGuideTests(unittest.TestCase):
             "zero writes",
             "no writes",
             "azure",
+            "how fast",
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, lower_all)
+
+    def test_raycast_extension_capability_and_binary_path_guard_table(self) -> None:
+        def find_raycast_copy_violations(
+            install_plain: str,
+            cli_plain: str,
+            faq_questions: list[str],
+            faq_plain: str,
+        ) -> list[str]:
+            violations: list[str] = []
+            if any("how fast" in q.lower() for q in faq_questions):
+                violations.append("faq-asks-how-fast-without-benchmark")
+            if re.search(
+                r"launch the ward audit command to inspect recent sessions or run a delta check",
+                install_plain,
+                re.IGNORECASE,
+            ):
+                violations.append("install-claims-extension-runs-since-last")
+            if re.search(
+                r"copy an anonymous summary.*clipboard",
+                install_plain,
+                re.IGNORECASE,
+            ):
+                violations.append("install-claims-extension-copies-anonymous-summary")
+            if (
+                ("mise" in faq_plain or "cargo" in faq_plain)
+                and "~/.local/bin/ward" not in faq_plain
+            ):
+                violations.append("faq-mentions-mise-or-cargo-without-local-bin-link")
+            if (
+                ("mise" in cli_plain or "cargo" in cli_plain)
+                and "~/.local/bin/ward" not in cli_plain
+            ):
+                violations.append("cli-install-mentions-mise-or-cargo-without-local-bin-link")
+            if not (
+                "dropdown" in faq_plain.lower()
+                and "30" in faq_plain
+                and "90" in faq_plain
+            ):
+                violations.append("faq-missing-dropdown-30-90-window")
+            return violations
+
+        # 1) Verify the live page passes all guards
+        install_plain = " ".join(
+            html_lib.unescape(re.sub(r"<[^>]+>", "", _section_html(self.html, "raycast-install"))).split()
+        )
+        cli_plain = " ".join(
+            html_lib.unescape(re.sub(r"<[^>]+>", "", _section_html(self.html, "cli-install"))).split()
+        )
+        faq_plain = " ".join(
+            html_lib.unescape(re.sub(r"<[^>]+>", "", _section_html(self.html, "faq"))).split()
+        )
+        ld_blocks = [
+            json.loads(block)
+            for block in re.findall(
+                r'<script\s+type="application/ld\+json">(.*?)</script>',
+                self.html,
+                flags=re.DOTALL,
+            )
+        ]
+        faq_ld = [b for b in ld_blocks if b.get("@type") == "FAQPage"][0]
+        faq_questions = [item.get("name", "") for item in faq_ld.get("mainEntity", [])]
+
+        self.assertEqual(
+            find_raycast_copy_violations(install_plain, cli_plain, faq_questions, faq_plain),
+            [],
+            "Live Raycast guide violated extension capability or binary path guards",
+        )
+
+        # 2) Table-driven detector verification across 7 synthetic cases (6 failure modes + 1 valid)
+        valid_install = (
+            "The extension runs ward audit --days <7|30|90> --json, defaulting to the last 7 days "
+            "with a dropdown to switch to 30 or 90 days."
+        )
+        valid_cli = (
+            "Install via curl (~/.local/bin/ward), Homebrew, or symlink mise/cargo to ~/.local/bin/ward."
+        )
+        valid_qs = [
+            "How do I set up the ward Raycast extension on macOS?",
+            "What time window does the Raycast extension scan, and how does it handle large log directories?",
+        ]
+        valid_faq = (
+            "Symlink mise or cargo binaries to ~/.local/bin/ward. "
+            "The extension uses a dropdown for 7, 30, or 90 days."
+        )
+
+        cases = [
+            (
+                "faq_asks_how_fast_without_benchmark",
+                valid_install,
+                valid_cli,
+                ["What time window does it scan, and how fast is it on large log directories?"],
+                valid_faq,
+                "faq-asks-how-fast-without-benchmark",
+            ),
+            (
+                "install_claims_extension_runs_since_last",
+                "Open Raycast and launch the ward audit command to inspect recent sessions or run a delta check (ward audit --since-last).",
+                valid_cli,
+                valid_qs,
+                valid_faq,
+                "install-claims-extension-runs-since-last",
+            ),
+            (
+                "install_claims_extension_copies_anonymous_summary",
+                "You can also copy an anonymous summary straight to your clipboard.",
+                valid_cli,
+                valid_qs,
+                valid_faq,
+                "install-claims-extension-copies-anonymous-summary",
+            ),
+            (
+                "faq_lists_mise_cargo_without_local_bin_link",
+                valid_install,
+                valid_cli,
+                valid_qs,
+                "Install with mise use -g or cargo install --git. Uses a dropdown for 7, 30, or 90 days.",
+                "faq-mentions-mise-or-cargo-without-local-bin-link",
+            ),
+            (
+                "cli_install_lists_mise_cargo_without_local_bin_link",
+                valid_install,
+                "Install via mise use -g or cargo install --git.",
+                valid_qs,
+                valid_faq,
+                "cli-install-mentions-mise-or-cargo-without-local-bin-link",
+            ),
+            (
+                "faq_missing_dropdown_30_90_window",
+                valid_install,
+                valid_cli,
+                valid_qs,
+                "Symlink mise to ~/.local/bin/ward. Pass --days 30 or --since-last.",
+                "faq-missing-dropdown-30-90-window",
+            ),
+            (
+                "valid_truthful_copy_passes",
+                valid_install,
+                valid_cli,
+                valid_qs,
+                valid_faq,
+                None,
+            ),
+        ]
+        for label, inst, cli, qs, faq, expected_violation in cases:
+            with self.subTest(case=label):
+                hits = find_raycast_copy_violations(inst, cli, qs, faq)
+                if expected_violation is None:
+                    self.assertEqual(hits, [])
+                else:
+                    self.assertIn(expected_violation, hits)
 
 
 if __name__ == "__main__":
