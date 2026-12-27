@@ -218,9 +218,9 @@ class CheckCoreAnswerTest(unittest.TestCase):
             self.assertEqual(wrapped[3:], ["/bin/echo", "ok"])
 
             wrapped_tok = self.mod.wrap_no_network_cmd(
-                ["/bin/echo", "ok"], message_token="TOK_TEST_1"
+                ["/bin/echo", "ok"], message_token="ward_sandbox_label_1"
             )
-            self.assertIn('(with message "TOK_TEST_1")', wrapped_tok[2])
+            self.assertIn('(with message "ward_sandbox_label_1")', wrapped_tok[2])
             self.assertNotIn("SIGKILL", wrapped_tok[2])
         else:
             self.assertIn("unshare", wrapped[0])

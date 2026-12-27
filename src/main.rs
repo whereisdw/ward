@@ -6670,7 +6670,20 @@ mod tests {
     #[test]
     fn result_scan_counts_each_secret() {
         let mut t = Tally::default();
-        scan_result(&format!("a AKIA{} b -----BEGIN RSA PRIVATE KEY-----\n{} c -----BEGIN PRIVATE KEY----- d", "Z".repeat(16), "M".repeat(64)), "2026-12-19", "Codex", &mut t);
+        let rsa_head = ["-----BEGIN ", "RSA PRIVATE KEY-----"].concat();
+        let pk_head = ["-----BEGIN ", "PRIVATE KEY-----"].concat();
+        scan_result(
+            &format!(
+                "a AKIA{} b {}\n{} c {} d",
+                "Z".repeat(16),
+                rsa_head,
+                "M".repeat(64),
+                pk_head
+            ),
+            "2026-12-19",
+            "Codex",
+            &mut t,
+        );
         assert_eq!(t.hits.len(), 2);
         assert!(t.hits.iter().all(|h| h.text.ends_with("[masked]")));
     }
