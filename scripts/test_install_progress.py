@@ -4,11 +4,13 @@ import hashlib
 import os
 import pathlib
 import selectors
+import signal
 import stat
 import subprocess
 import tarfile
 import tempfile
 import time
+import typing
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -21,22 +23,36 @@ def _make_exec(path: pathlib.Path, content: str) -> pathlib.Path:
     return path
 
 
-def _stream_run(cmd: list[str], env: dict[str, str], timeout: float = 15.0) -> tuple[int, str, str, int | None]:
+def _stream_run(
+    cmd: list[str],
+    env: dict[str, str],
+    timeout: float = 30.0,
+    on_stderr: typing.Callable[[str], None] | None = None,
+) -> tuple[int, str, str]:
     t0 = time.monotonic()
-    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    proc = subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+        start_new_session=True,
+    )
     assert proc.stdout is not None and proc.stderr is not None
     sel = selectors.DefaultSelector()
     sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
     sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
     out_chunks: list[bytes] = []
     err_chunks: list[bytes] = []
-    first_err_ms: int | None = None
     deadline = t0 + timeout
     try:
         while sel.get_map():
             rem = deadline - time.monotonic()
             if rem <= 0:
-                proc.kill()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    proc.kill()
                 proc.wait()
                 raise subprocess.TimeoutExpired(cmd, timeout)
             for key, _ in sel.select(timeout=min(rem, 0.1)):
@@ -47,9 +63,9 @@ def _stream_run(cmd: list[str], env: dict[str, str], timeout: float = 15.0) -> t
                 if key.data == "stdout":
                     out_chunks.append(chunk)
                 else:
-                    if first_err_ms is None:
-                        first_err_ms = int((time.monotonic() - t0) * 1000)
                     err_chunks.append(chunk)
+                    if on_stderr is not None:
+                        on_stderr(b"".join(err_chunks).decode("utf-8", errors="replace"))
         rc = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
     finally:
         sel.close()
@@ -59,12 +75,16 @@ def _stream_run(cmd: list[str], env: dict[str, str], timeout: float = 15.0) -> t
         rc,
         b"".join(out_chunks).decode("utf-8", errors="replace"),
         b"".join(err_chunks).decode("utf-8", errors="replace"),
-        first_err_ms,
     )
 
 
 class InstallProgressTests(unittest.TestCase):
-    def _prepare_mock_env(self, tmp: pathlib.Path, *, curl_delay: float = 0.0) -> dict[str, str]:
+    def _prepare_mock_env(
+        self,
+        tmp: pathlib.Path,
+        *,
+        release_file: pathlib.Path | None = None,
+    ) -> dict[str, str]:
         home = tmp / "home"
         home.mkdir()
         mock_bin = tmp / "mock-bin"
@@ -91,7 +111,11 @@ echo "Read-only. Nothing left this Mac."
 if [ "$1" = "-s" ]; then echo "Darwin"; else echo "arm64"; fi
 """,
         )
-        delay_cmd = f"sleep {curl_delay}\n" if curl_delay > 0 else ""
+        barrier_cmd = (
+            f'while [ ! -f "{release_file}" ]; do sleep 0.02; done\n'
+            if release_file is not None
+            else ""
+        )
         _make_exec(
             mock_bin / "curl",
             f"""#!/bin/sh
@@ -107,7 +131,7 @@ while [ $# -gt 0 ]; do
 done
 case "$url" in
   *.sha256) cp "{sha_file}" "$out" ;;
-  *) {delay_cmd}cp "{tarball}" "$out" ;;
+  *) {barrier_cmd}cp "{tarball}" "$out" ;;
 esac
 """,
         )
@@ -120,17 +144,43 @@ esac
     def test_install_sh_emits_three_progress_stages_to_stderr_immediately(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-inst-prog-") as td:
             tmp = pathlib.Path(td)
-            env = self._prepare_mock_env(tmp, curl_delay=0.8)
-            t0 = time.monotonic()
-            rc, out, err, first_err_ms = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
-            total_ms = int((time.monotonic() - t0) * 1000)
+            release_file = tmp / "curl-release"
+            env = self._prepare_mock_env(tmp, release_file=release_file)
+            err_at_release: str | None = None
+
+            def _release_on_downloading(err_so_far: str) -> None:
+                nonlocal err_at_release
+                if err_at_release is None and "downloading" in err_so_far.lower():
+                    err_at_release = err_so_far
+                    release_file.write_text("go\n", encoding="utf-8")
+
+            try:
+                rc, out, err = _stream_run(
+                    ["/bin/sh", str(INSTALL_SH)],
+                    env,
+                    on_stderr=_release_on_downloading,
+                )
+            finally:
+                release_file.touch(exist_ok=True)
 
             self.assertEqual(rc, 0, msg=f"out={out!r} err={err!r}")
-            self.assertIsNotNone(first_err_ms, msg=f"expected stderr progress, got err={err!r}")
-            assert first_err_ms is not None
-            self.assertLessEqual(first_err_ms, 2000, msg=f"first stderr progress took {first_err_ms}ms (expected <= 2000ms)")
-            self.assertLess(first_err_ms, total_ms - 300, msg=f"progress ({first_err_ms}ms) did not stream before curl finished ({total_ms}ms)")
-            self.assertGreaterEqual(total_ms, 700)
+            self.assertIsNotNone(
+                err_at_release,
+                msg=f"expected Downloading on stderr to release mock curl barrier, got err={err!r}",
+            )
+            assert err_at_release is not None
+            at_release_lower = err_at_release.lower()
+            self.assertIn("downloading", at_release_lower)
+            self.assertNotIn(
+                "verifying checksum",
+                at_release_lower,
+                msg=f"checksum stage emitted before download barrier released: {err_at_release!r}",
+            )
+            self.assertNotIn(
+                "installing",
+                at_release_lower,
+                msg=f"install stage emitted before download barrier released: {err_at_release!r}",
+            )
 
             err_lower = err.lower()
             i_dl = err_lower.find("downloading")
@@ -150,7 +200,7 @@ esac
             tmp = pathlib.Path(td)
             env = self._prepare_mock_env(tmp)
             env["WARD_SKIP_AUDIT"] = "1"
-            rc, out, err, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+            rc, out, err = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
 
             self.assertEqual(rc, 0, msg=f"out={out!r} err={err!r}")
             self.assertIn("ward installed:", out)
@@ -178,7 +228,7 @@ esac
                     path_parts = [p for p in env["PATH"].split(":") if p != str(home / ".local/bin")]
                     env["PATH"] = ":".join(path_parts)
 
-                    rc1, out1, err1, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+                    rc1, out1, err1 = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
                     self.assertEqual(rc1, 0, msg=f"out={out1!r} err={err1!r}")
                     self.assertNotIn("Add to PATH:", out1)
                     self.assertNotIn("Add to PATH:", err1)
@@ -188,7 +238,7 @@ esac
                     lines1 = rc_file.read_text(encoding="utf-8").splitlines()
                     self.assertEqual(lines1.count(export_line), 1, msg=f"unexpected rc content: {lines1!r}")
 
-                    rc2, out2, err2, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+                    rc2, out2, err2 = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
                     self.assertEqual(rc2, 0, msg=f"out={out2!r} err={err2!r}")
                     self.assertNotIn("Add to PATH:", out2)
                     self.assertNotIn("Add to PATH:", err2)
@@ -215,7 +265,7 @@ esac
             path_parts = [p for p in env["PATH"].split(":") if p != str(home / ".local/bin")]
             env["PATH"] = ":".join(path_parts)
 
-            rc, out, err, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+            rc, out, err = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
             self.assertEqual(rc, 0, msg=f"out={out!r} err={err!r}")
             self.assertIn("PATH updated in ~/.zshrc", err)
             self.assertIn("source ~/.zshrc", err)
@@ -231,7 +281,7 @@ esac
             # When ~/.local/bin is already in PATH, skip PATH reload hint but keep next-step lines.
             env_in_path = dict(env)
             env_in_path["PATH"] = f"{home / '.local/bin'}:{env['PATH']}"
-            rc2, out2, err2, _ = _stream_run(["/bin/sh", str(INSTALL_SH)], env_in_path)
+            rc2, out2, err2 = _stream_run(["/bin/sh", str(INSTALL_SH)], env_in_path)
             self.assertEqual(rc2, 0, msg=f"out={out2!r} err={err2!r}")
             self.assertNotIn("PATH updated in", err2)
             self.assertIn("ward audit --since-last", err2)
