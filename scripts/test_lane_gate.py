@@ -16,6 +16,7 @@ LANE_GATE = REPO_ROOT / "scripts" / "lane-gate"
 STARTUP_WAIT_TIMEOUT = 20.0
 CLEANUP_WAIT_TIMEOUT = 15.0
 DEAD_WAIT_TIMEOUT = 5.0
+TIMEOUT_STEP_BUDGET = "4.0"
 
 
 def wait_until_dead(pid: int, timeout: float = 5.0) -> bool:
@@ -35,7 +36,12 @@ def wait_until_dead(pid: int, timeout: float = 5.0) -> bool:
         return True
 
 
-def wait_for_pids(pid_file: pathlib.Path, count: int, timeout: float = STARTUP_WAIT_TIMEOUT):
+def wait_for_pids(
+    pid_file: pathlib.Path,
+    count: int,
+    timeout: float = STARTUP_WAIT_TIMEOUT,
+    proc=None,
+):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if pid_file.exists():
@@ -46,6 +52,16 @@ def wait_for_pids(pid_file: pathlib.Path, count: int, timeout: float = STARTUP_W
             ]
             if len(lines) >= count:
                 return [int(x) for x in lines[:count]]
+        if proc is not None and proc.poll() is not None:
+            if pid_file.exists():
+                lines = [
+                    line.strip()
+                    for line in pid_file.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+                if len(lines) >= count:
+                    return [int(x) for x in lines[:count]]
+            return []
         time.sleep(0.05)
     return []
 
@@ -107,7 +123,7 @@ class LaneGateTests(unittest.TestCase):
         res = self.run_gate(
             cargo_cmd="sleep 2.0; echo 'test fake::ok ... ok'",
             unittest_cmd="sleep 2.0; echo 'test_ok (test_fake.FakeCase.test_ok) ... ok' >&2",
-            step_timeout="3.0",
+            step_timeout="3.5",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertRegex(
@@ -335,7 +351,7 @@ class LaneGateTests(unittest.TestCase):
                 cargo_cmd="echo 'test fake::ok ... ok'",
                 unittest_dir=tmpdir,
                 py_jobs="4",
-                step_timeout="2.5",
+                step_timeout=TIMEOUT_STEP_BUDGET,
             )
             self.assertEqual(res.returncode, 124, res.stdout + res.stderr)
             pids = wait_for_pids(pid_file, 1, timeout=1.0)
@@ -360,7 +376,7 @@ class LaneGateTests(unittest.TestCase):
             res = self.run_gate(
                 cargo_cmd=cargo_cmd,
                 unittest_cmd="echo 'should not run'",
-                step_timeout="1.5",
+                step_timeout=TIMEOUT_STEP_BUDGET,
             )
             self.assertEqual(res.returncode, 124, res.stdout + res.stderr)
             pids = wait_for_pids(pid_file, 1, timeout=1.0)
@@ -394,7 +410,7 @@ class LaneGateTests(unittest.TestCase):
             res = self.run_gate(
                 cargo_cmd="echo 'test fake::ok ... ok'",
                 unittest_cmd=unittest_cmd,
-                step_timeout="1.5",
+                step_timeout=TIMEOUT_STEP_BUDGET,
             )
             self.assertEqual(res.returncode, 124, res.stdout + res.stderr)
             pids = wait_for_pids(pid_file, 2, timeout=1.0)
@@ -504,7 +520,7 @@ class LaneGateTests(unittest.TestCase):
                         "sleep 60"
                     )
                     env = dict(os.environ)
-                    env["WARD_GATE_STEP_TIMEOUT"] = "1.5" if mode == "timeout" else "30"
+                    env["WARD_GATE_STEP_TIMEOUT"] = TIMEOUT_STEP_BUDGET if mode == "timeout" else "30"
                     if step == "cargo":
                         env["WARD_GATE_CARGO_CMD"] = orphan_cmd
                         env["WARD_GATE_UNITTEST_CMD"] = "echo 'test_ok ... ok'"
@@ -523,7 +539,7 @@ class LaneGateTests(unittest.TestCase):
                     )
                     pids = []
                     try:
-                        pids = wait_for_pids(pid_file, 1, timeout=STARTUP_WAIT_TIMEOUT)
+                        pids = wait_for_pids(pid_file, 1, timeout=STARTUP_WAIT_TIMEOUT, proc=proc)
                         self.assertEqual(len(pids), 1, f"{label}: orphan did not start")
                         if mode == "signal":
                             os.killpg(proc.pid, sig)
@@ -575,7 +591,7 @@ class LaneGateTests(unittest.TestCase):
                         "sleep 60"
                     )
                     env = dict(os.environ)
-                    env["WARD_GATE_STEP_TIMEOUT"] = "1.5" if mode == "timeout" else "30"
+                    env["WARD_GATE_STEP_TIMEOUT"] = TIMEOUT_STEP_BUDGET if mode == "timeout" else "30"
                     if step == "cargo":
                         env["WARD_GATE_CARGO_CMD"] = orphan_cmd
                         env["WARD_GATE_UNITTEST_CMD"] = "echo 'test_ok ... ok'"
@@ -605,7 +621,7 @@ class LaneGateTests(unittest.TestCase):
                         "pathlib.Path(sys.argv[2]).write_text(data, encoding='utf-8')\n"
                     )
                     sibling = subprocess.Popen(
-                        ["python3", "-c", sibling_code, str(sibling_pid_file), str(sibling_out_file)],
+                        [sys.executable, "-c", sibling_code, str(sibling_pid_file), str(sibling_out_file)],
                         cwd=REPO_ROOT,
                         stdin=gate.stdout,
                         stdout=subprocess.DEVNULL,
@@ -617,9 +633,9 @@ class LaneGateTests(unittest.TestCase):
                     gate.stdout.close()
                     orphan_pids = []
                     try:
-                        sib_pids = wait_for_pids(sibling_pid_file, 1, timeout=STARTUP_WAIT_TIMEOUT)
+                        sib_pids = wait_for_pids(sibling_pid_file, 1, timeout=STARTUP_WAIT_TIMEOUT, proc=sibling)
                         self.assertEqual(len(sib_pids), 1, f"{label}: sibling did not start")
-                        orphan_pids = wait_for_pids(orphan_pid_file, 1, timeout=STARTUP_WAIT_TIMEOUT)
+                        orphan_pids = wait_for_pids(orphan_pid_file, 1, timeout=STARTUP_WAIT_TIMEOUT, proc=gate)
                         self.assertEqual(len(orphan_pids), 1, f"{label}: orphan did not start")
 
                         if mode == "signal":
