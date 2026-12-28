@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests validating static SEO/GEO guide pages, sitemap registration, cross-links, and llms.txt sync."""
+import datetime
 import html as html_lib
 import json
 import os
@@ -949,6 +950,84 @@ class SeoGuideTests(unittest.TestCase):
                     self.assertIn("Apple Silicon", quick_html, msg=f"{slug}: #quick-install must state Apple Silicon")
                     self.assertIn('href="#install"', quick_html, msg=f"{slug}: #quick-install must link to #install")
                     self.assertRegex(html, r'\bid="install"', msg=f"{slug}: missing id=\"install\" anchor target")
+
+    def test_sitemap_lastmod_and_docs_one_to_one_sync(self) -> None:
+        self.assertTrue(SITEMAP_XML.is_file(), msg=f"missing sitemap: {SITEMAP_XML}")
+        ns = "http" + "://www.sitemaps.org/schemas/sitemap/0.9"
+        root = ET.fromstring(SITEMAP_XML.read_text(encoding="utf-8"))
+        self.assertEqual(root.tag, f"{{{ns}}}urlset", msg=f"unexpected sitemap root: {root.tag}")
+
+        url_nodes = root.findall(f"{{{ns}}}url")
+        self.assertGreater(len(url_nodes), 0, msg="sitemap.xml contains no <url> entries")
+
+        docs_dir = (ROOT / "docs").resolve()
+        raw_locs: list[str] = []
+        for idx, url_node in enumerate(url_nodes, 1):
+            loc_nodes = url_node.findall(f"{{{ns}}}loc")
+            self.assertEqual(len(loc_nodes), 1, msg=f"sitemap <url> #{idx} must have exactly one <loc>")
+            loc = (loc_nodes[0].text or "").strip()
+            self.assertTrue(
+                loc.startswith(PAGES_URL),
+                msg=f"sitemap <url> #{idx} <loc> must start with {PAGES_URL}: {loc!r}",
+            )
+            raw_locs.append(loc)
+
+            lastmod_nodes = url_node.findall(f"{{{ns}}}lastmod")
+            self.assertEqual(
+                len(lastmod_nodes),
+                1,
+                msg=f"sitemap <url> {loc!r} must have exactly one <lastmod>",
+            )
+            lastmod = (lastmod_nodes[0].text or "").strip()
+            self.assertRegex(
+                lastmod,
+                r"^\d{4}-\d{2}-\d{2}$",
+                msg=f"sitemap <url> {loc!r} has invalid <lastmod> format: {lastmod!r}",
+            )
+            try:
+                datetime.date.fromisoformat(lastmod)
+            except ValueError as exc:
+                self.fail(f"sitemap <url> {loc!r} has invalid <lastmod> calendar date {lastmod!r}: {exc}")
+
+            rel = loc[len(PAGES_URL) :]
+            if rel == "":
+                mapped = docs_dir / "index.html"
+            elif rel.endswith("/"):
+                mapped = docs_dir / rel / "index.html"
+            else:
+                mapped = docs_dir / rel
+            resolved = mapped.resolve()
+            self.assertTrue(
+                resolved.is_relative_to(docs_dir) and resolved.is_file(),
+                msg=f"sitemap orphan <loc> {loc!r} has no matching file at {mapped}",
+            )
+
+        sitemap_locs = set(raw_locs)
+        self.assertEqual(
+            len(raw_locs),
+            len(sitemap_locs),
+            msg=f"sitemap.xml contains duplicate <loc> entries: {raw_locs}",
+        )
+
+        expected_locs: set[str] = set()
+        for html_file in docs_dir.rglob("index.html"):
+            rel_dir = html_file.parent.relative_to(docs_dir)
+            if rel_dir == pathlib.Path("."):
+                expected_locs.add(PAGES_URL)
+            else:
+                expected_locs.add(f"{PAGES_URL}{rel_dir.as_posix()}/")
+        for txt_name in ("llms.txt", "llms-full.txt"):
+            if (docs_dir / txt_name).is_file():
+                expected_locs.add(f"{PAGES_URL}{txt_name}")
+
+        missing = sorted(expected_locs - sitemap_locs)
+        orphan = sorted(sitemap_locs - expected_locs)
+        self.assertEqual(
+            sitemap_locs,
+            expected_locs,
+            msg=f"sitemap.xml out of 1:1 sync with docs/ (missing={missing}, orphan={orphan})",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
