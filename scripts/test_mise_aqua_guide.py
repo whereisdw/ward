@@ -576,7 +576,32 @@ class MiseAquaGuideTests(unittest.TestCase):
         store_href = f'href="{store_url}"'
         guide_href = 'href="../raycast-ai-agent-audit/"'
         prereq = "after installing the local ward CLI"
+        symlink_note = (
+            "if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward so Raycast detects it"
+        )
         note_marker = '<p class="note">'
+
+        def find_raycast_prereq_violations(paragraph_html: str) -> list[str]:
+            violations: list[str] = []
+            if store_href not in paragraph_html:
+                return ["missing_store_href"]
+            if guide_href not in paragraph_html:
+                violations.append("missing_guide_href")
+            before_store_html = paragraph_html.split(store_href, 1)[0]
+            before_store_plain = " ".join(
+                html_lib.unescape(re.sub(r"<[^>]+>", "", before_store_html)).split()
+            )
+            if prereq not in before_store_plain:
+                violations.append("missing_or_late_cli_prereq")
+            before_lower = before_store_plain.lower()
+            if not (
+                "mise" in before_lower
+                and "cargo" in before_lower
+                and "symlink" in before_lower
+                and "~/.local/bin/ward" in before_store_plain
+            ):
+                violations.append("missing_or_late_mise_cargo_symlink_prereq")
+            return violations
 
         self.assertIn(cargo_cmd, install_sec, msg="#mise-aqua-install missing cargo install command")
         self.assertIn(store_href, install_sec, msg="#mise-aqua-install missing official Raycast Store link")
@@ -596,21 +621,71 @@ class MiseAquaGuideTests(unittest.TestCase):
         raycast_ps = [p for p in paragraphs if store_href in p]
         self.assertEqual(len(raycast_ps), 1, msg="expected 1 Raycast Store paragraph in #mise-aqua-install")
         raycast_p = raycast_ps[0]
+        raycast_plain = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", "", raycast_p)).split())
+
+        self.assertIn(prereq, raycast_p, msg=f"Raycast Store paragraph must contain {prereq!r}")
+        self.assertIn(guide_href, raycast_p, msg="Raycast Store paragraph must link to ../raycast-ai-agent-audit/")
         self.assertIn(
-            prereq,
-            raycast_p,
-            msg=f"Raycast Store paragraph must contain {prereq!r}",
-        )
-        self.assertIn(
-            guide_href,
-            raycast_p,
-            msg="Raycast Store paragraph must link to ../raycast-ai-agent-audit/",
+            symlink_note,
+            raycast_plain,
+            msg=f"Raycast Store paragraph must contain {symlink_note!r}",
         )
         self.assertLess(
             raycast_p.index(prereq),
             raycast_p.index(store_href),
             msg="Raycast Store paragraph must state 'after installing the local ward CLI' before the Store link",
         )
+        self.assertLess(
+            raycast_p.index("~/.local/bin/ward"),
+            raycast_p.index(store_href),
+            msg="Raycast Store paragraph must state the ~/.local/bin/ward symlink step before the Store link",
+        )
+
+        cases = (
+            (
+                "missing_cli_prereq",
+                f'<p>Install from the <a {store_href}>Raycast Store</a> (see <a {guide_href}>Raycast guide</a>).</p>',
+                ["missing_or_late_cli_prereq", "missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+            (
+                "cli_prereq_after_store_link",
+                f'<p>Install from the <a {store_href}>Raycast Store</a> after installing the local ward CLI (symlink mise or Cargo to ~/.local/bin/ward; <a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_cli_prereq", "missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+            (
+                "missing_symlink_guidance",
+                f'<p>after installing the local ward CLI above, install from the <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+            (
+                "missing_cargo_in_symlink",
+                f'<p>after installing the local ward CLI (if you installed via mise, symlink ward to ~/.local/bin/ward), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+            (
+                "missing_mise_in_symlink",
+                f'<p>after installing the local ward CLI (if you installed via Cargo, symlink ward to ~/.local/bin/ward), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+            (
+                "wrong_symlink_target_path",
+                f'<p>after installing the local ward CLI (if you installed via mise or Cargo, symlink ward to /tmp/ward), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+            (
+                "symlink_guidance_after_store_link",
+                f'<p>after installing the local ward CLI, install from <a {store_href}>Raycast Store</a> (mise or Cargo: symlink to ~/.local/bin/ward; <a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+            (
+                "valid_actual_paragraph",
+                raycast_p,
+                [],
+            ),
+        )
+        for case_name, sample, expected in cases:
+            with self.subTest(raycast_prereq_case=case_name):
+                self.assertEqual(find_raycast_prereq_violations(sample), expected)
 
 
 if __name__ == "__main__":
