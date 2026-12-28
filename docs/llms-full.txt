@@ -50,7 +50,7 @@ cargo install --git https://github.com/whereisdw/ward
 /plugin install ward@ward
 ```
 
-- **Raycast extension (macOS)** — install in one click from the official Raycast Store (`https://raycast.com/dawon_lee/ward-audit`), or run from source (`https://github.com/whereisdw/raycast-ward`) for local development:
+- **Raycast extension (macOS)** — install the ward CLI first (`brew install whereisdw/ward/ward`), then install the extension in one click from the official Raycast Store (`https://raycast.com/dawon_lee/ward-audit`), or run from source (`https://github.com/whereisdw/raycast-ward`) for local development:
 
 ```sh
 gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev

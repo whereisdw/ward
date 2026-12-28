@@ -380,6 +380,35 @@ class LandingPageTests(unittest.TestCase):
             r'<button\b[^>]*\bid="copy-raycast-btn"[^>]*\bdata-copy-target="raycast-cmd"[^>]*>Copy</button>',
         )
 
+    def test_landing_page_raycast_item_states_ward_cli_prerequisite_before_store_link(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        details_match = re.search(
+            r'<details\b[^>]*\bid="other-install-methods"[^>]*>(.*?)</details>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(details_match, msg="missing #other-install-methods <details>")
+        assert details_match is not None
+        details_html = details_match.group(1)
+        raycast_marker = "<strong>Raycast extension</strong>"
+        self.assertIn(raycast_marker, details_html, msg="#other-install-methods missing Raycast extension item")
+        raycast_item = details_html.split(raycast_marker, 1)[1].split("</div>", 1)[0]
+        store_href = f'href="{RAYCAST_STORE_URL}"'
+        self.assertIn("ward CLI", raycast_item, msg="Raycast item in #other-install-methods must mention ward CLI")
+        self.assertIn(BREW_INSTALL, raycast_item, msg="Raycast item in #other-install-methods must include brew install whereisdw/ward/ward")
+        self.assertIn(store_href, raycast_item, msg="Raycast item in #other-install-methods missing Raycast Store link")
+        self.assertLess(
+            raycast_item.index("ward CLI"),
+            raycast_item.index(store_href),
+            msg="Raycast item must state ward CLI prerequisite before the Raycast Store link",
+        )
+        self.assertLess(
+            raycast_item.index(BREW_INSTALL),
+            raycast_item.index(store_href),
+            msg="Raycast item must show brew install whereisdw/ward/ward before the Raycast Store link",
+        )
+
     def test_install_more_line_flex_containers_have_no_bare_direct_text_nodes(self) -> None:
         void_tags = frozenset({
             "area", "base", "br", "col", "embed", "hr", "img", "input",

@@ -90,6 +90,23 @@ class ReadmeReachTests(unittest.TestCase):
             raycast_sec,
         )
 
+    def test_readme_raycast_extension_states_ward_cli_prerequisite_before_store_link(self) -> None:
+        text = README_MD.read_text(encoding="utf-8")
+        raycast_sec = text.split("### Raycast extension", 1)[1].split("## ", 1)[0]
+        self.assertIn("ward CLI", raycast_sec, msg="### Raycast extension must state ward CLI prerequisite")
+        self.assertIn(BREW_INSTALL, raycast_sec, msg="### Raycast extension must include brew install whereisdw/ward/ward")
+        self.assertIn(RAYCAST_STORE_URL, raycast_sec, msg="### Raycast extension missing Raycast Store URL")
+        self.assertLess(
+            raycast_sec.index("ward CLI"),
+            raycast_sec.index(RAYCAST_STORE_URL),
+            msg="### Raycast extension must mention ward CLI before the Raycast Store link",
+        )
+        self.assertLess(
+            raycast_sec.index(BREW_INSTALL),
+            raycast_sec.index(RAYCAST_STORE_URL),
+            msg="### Raycast extension must show brew install whereisdw/ward/ward before the Raycast Store link",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

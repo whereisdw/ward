@@ -247,6 +247,27 @@ class LlmsBrewFirstTests(unittest.TestCase):
                     msg=f"{path.name} ## Links must list Raycast Store before source repo",
                 )
 
+    def test_llms_and_llms_full_raycast_install_states_ward_cli_prerequisite_before_store_link(self) -> None:
+        for path in (LLMS_TXT, LLMS_FULL_TXT):
+            text = path.read_text(encoding="utf-8")
+            install_sec = _extract_section(text, "Install")
+            with self.subTest(doc=path.name):
+                self.assertIn("Raycast extension", install_sec, msg=f"{path.name} ## Install missing Raycast extension")
+                raycast_sec = install_sec[install_sec.index("Raycast extension") :]
+                self.assertIn("ward CLI", raycast_sec, msg=f"{path.name} Raycast install must mention ward CLI")
+                self.assertIn(BREW_CMD, raycast_sec, msg=f"{path.name} Raycast install must include {BREW_CMD}")
+                self.assertIn(RAYCAST_STORE_URL, raycast_sec, msg=f"{path.name} Raycast install missing Store URL")
+                self.assertLess(
+                    raycast_sec.index("ward CLI"),
+                    raycast_sec.index(RAYCAST_STORE_URL),
+                    msg=f"{path.name} Raycast install must mention ward CLI before the Raycast Store link",
+                )
+                self.assertLess(
+                    raycast_sec.index(BREW_CMD),
+                    raycast_sec.index(RAYCAST_STORE_URL),
+                    msg=f"{path.name} Raycast install must show {BREW_CMD} before the Raycast Store link",
+                )
+
     def test_llms_links_l2_validator_table(self) -> None:
         valid_doc = (
             "## Links\n\n"

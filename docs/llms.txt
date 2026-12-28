@@ -58,7 +58,7 @@ Claude Code plugin:
 
 Raycast extension (macOS):
 
-- Official Raycast Store (one-click install): https://raycast.com/dawon_lee/ward-audit
+- Install the ward CLI first (`brew install whereisdw/ward/ward`), then install the extension in one click from the official Raycast Store: https://raycast.com/dawon_lee/ward-audit
 - Source / local development (https://github.com/whereisdw/raycast-ward):
 
 ```sh

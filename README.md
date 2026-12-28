@@ -93,7 +93,7 @@ Then run `/ward:audit` (or `/ward:audit --days 30`), `/ward:daily` (`--since-las
 
 ### Raycast extension
 
-Install with one click from the [Raycast Store](https://raycast.com/dawon_lee/ward-audit).
+Install the ward CLI first (`brew install whereisdw/ward/ward`), then install the extension in one click from the [Raycast Store](https://raycast.com/dawon_lee/ward-audit).
 
 For source or local development ([`whereisdw/raycast-ward`](https://github.com/whereisdw/raycast-ward)):
 
