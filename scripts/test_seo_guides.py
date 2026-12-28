@@ -30,6 +30,7 @@ LLMS_TXT = ROOT / "docs" / "llms.txt"
 LLMS_FULL_TXT = ROOT / "docs" / "llms-full.txt"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
 CLAUDE_GUIDE_URL = f"{PAGES_URL}claude-code-audit/"
@@ -185,12 +186,34 @@ class SeoGuideTests(unittest.TestCase):
             "ward audit --share",
             "ward audit --share --markdown",
             "ward audit --json",
+            RAYCAST_STORE_URL,
             RAYCAST_URL,
             "Apple Silicon",
             "Intel Mac",
             "Linux",
         ):
             self.assertIn(expected, html, msg=f"{DAILY_GUIDE_HTML} missing daily audit detail: {expected!r}")
+
+        m_install = re.search(r'<section\s+id="install-options">(.*?)</section>', html, flags=re.S)
+        self.assertIsNotNone(m_install, msg=f"{DAILY_GUIDE_HTML} missing #install-options section")
+        assert m_install is not None
+        install_html = m_install.group(1)
+        self.assertIn(f'href="{RAYCAST_STORE_URL}"', install_html)
+        self.assertIn(f'href="{RAYCAST_URL}"', install_html)
+        self.assertIn(
+            "gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev",
+            install_html,
+        )
+        self.assertLess(
+            install_html.index(RAYCAST_STORE_URL),
+            install_html.index(RAYCAST_URL),
+            msg=f"{DAILY_GUIDE_HTML} #install must list official Raycast Store URL before GitHub source URL",
+        )
+        self.assertLess(
+            install_html.index(RAYCAST_STORE_URL),
+            install_html.index("gh repo clone whereisdw/raycast-ward"),
+            msg=f"{DAILY_GUIDE_HTML} #install must list official Raycast Store URL before gh repo clone fallback",
+        )
 
     def test_command_network_audit_guide_meta_content_and_rules(self) -> None:
         html = self._assert_guide_meta_and_json_ld(
