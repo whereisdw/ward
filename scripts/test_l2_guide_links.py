@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Offline regression tests for L2 ward -> Lidnight Pro guide links (ward-0262).
+"""Offline regression tests for L2 ward -> Lidnight Pro guide links (ward-0262, ward-0264).
 
 Verifies that:
-- `docs/daily-ai-agent-audit/index.html`, `docs/claude-code-audit/index.html`, and
-  `docs/claude-code-overnight-audit/index.html` include the L2 link
+- All 6 L2 guide pages (`daily-ai-agent-audit`, `claude-code-audit`,
+  `claude-code-overnight-audit`, `codex-audit`, `ai-agent-secret-leak-check`, and
+  `ai-agent-command-network-audit`) include the L2 link
   `https://lidnight.app/en/buy/?from=ward-audit` inside `<article>`.
 - Each guide states factually that `ward` is free (MIT) and `Lidnight Pro` is a
   separate one-time-purchase Mac app for keeping a MacBook awake with the lid
@@ -36,6 +37,9 @@ L2_GUIDE_SLUGS = (
     "daily-ai-agent-audit",
     "claude-code-audit",
     "claude-code-overnight-audit",
+    "codex-audit",
+    "ai-agent-secret-leak-check",
+    "ai-agent-command-network-audit",
 )
 
 
