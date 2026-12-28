@@ -570,9 +570,13 @@ def run_with_first_output(
         if pty_master is not None:
             os.close(pty_master)
         raise
-    if pty_slave is not None:
-        os.close(pty_slave)
     assert proc.stdout is not None
+    os.set_blocking(proc.stdout.fileno(), False)
+    if pty_master is not None:
+        os.set_blocking(pty_master, False)
+    else:
+        assert proc.stderr is not None
+        os.set_blocking(proc.stderr.fileno(), False)
     sel = selectors.DefaultSelector()
     sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
     if pty_master is not None:
@@ -584,6 +588,24 @@ def run_with_first_output(
     err_chunks: list[bytes] = []
     first_output_ms: int | None = None
     deadline = t_start + timeout
+
+    def _drain_fd(fd: int, chunks: list[bytes]) -> bool:
+        nonlocal first_output_ms
+        while True:
+            try:
+                chunk = os.read(fd, 4096)
+            except BlockingIOError:
+                return False
+            except OSError as exc:
+                if exc.errno == errno.EIO:
+                    return True
+                raise
+            if not chunk:
+                return True
+            if first_output_ms is None:
+                first_output_ms = int((time.monotonic() - t_start) * 1000)
+            chunks.append(chunk)
+
     try:
         while sel.get_map():
             remaining = deadline - time.monotonic()
@@ -601,26 +623,26 @@ def run_with_first_output(
                 else:
                     continue
             for key, _ in events:
-                try:
-                    chunk = os.read(key.fd, 4096)
-                except OSError as exc:
-                    if exc.errno == errno.EIO:
-                        chunk = b""
-                    else:
-                        raise
-                if not chunk:
+                target = out_chunks if key.data == "stdout" else err_chunks
+                if _drain_fd(key.fd, target):
                     sel.unregister(key.fileobj)
-                    continue
-                if first_output_ms is None:
-                    first_output_ms = int((time.monotonic() - t_start) * 1000)
-                if key.data == "stdout":
-                    out_chunks.append(chunk)
-                else:
-                    err_chunks.append(chunk)
         rc = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+        _drain_fd(proc.stdout.fileno(), out_chunks)
+        if pty_master is not None:
+            # Keep pty_slave open until after draining pty_master so macOS XNU
+            # does not discard unread PTY output when the child closes the last slave fd.
+            _drain_fd(pty_master, err_chunks)
+            if pty_slave is not None:
+                os.close(pty_slave)
+                pty_slave = None
+            _drain_fd(pty_master, err_chunks)
+        elif proc.stderr is not None:
+            _drain_fd(proc.stderr.fileno(), err_chunks)
     finally:
         sel.close()
         proc.stdout.close()
+        if pty_slave is not None:
+            os.close(pty_slave)
         if pty_master is not None:
             os.close(pty_master)
         elif proc.stderr is not None:

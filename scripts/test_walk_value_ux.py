@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import urllib.parse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -182,6 +183,66 @@ esac
         self.assertIn("62%", err)
         self.assertIn("~15s left", err)
         self.assertGreaterEqual(first_ms, 0)
+
+    def test_run_with_first_output_stderr_pty_retains_output_when_child_exits_before_poll(self) -> None:
+        """Deterministically simulate parent preemption until child exit; PTY stderr must not be lost."""
+        walk = _load_walk()
+        real_popen = subprocess.Popen
+
+        def popen_then_wait(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            proc.wait(timeout=5)
+            return proc
+
+        with mock.patch.object(walk.subprocess, "Popen", side_effect=popen_then_wait):
+            rc, out, err, first_ms = walk.run_with_first_output(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import sys; "
+                        "print('tty=' + str(sys.stderr.isatty())); "
+                        "sys.stderr.write('\\r\\x1b[2KScanning 62/100 session logs (62% · ~15s left · 16.4 GB)…'); "
+                        "sys.stderr.write('\\r\\x1b[2K'); "
+                        "sys.stderr.flush()"
+                    ),
+                ],
+                dict(os.environ),
+                5,
+                stderr_pty=True,
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("tty=True", out)
+        self.assertIn("62%", err)
+        self.assertIn("~15s left", err)
+        self.assertGreaterEqual(first_ms, 0)
+
+    def test_run_with_first_output_stderr_pty_no_loss_on_short_lived_child_repeat(self) -> None:
+        """Repeated short-lived children writing to PTY stderr must never drop buffered output."""
+        walk = _load_walk()
+        cmd = [
+            "/bin/sh",
+            "-c",
+            (
+                "if [ -t 2 ]; then echo tty=True; else echo tty=False; fi; "
+                "printf '\\r\\033[2KScanning 10/100 session logs (10%% · ~20s left · 16.4 GB)...' >&2; "
+                "printf '\\r\\033[2KScanning 62/100 session logs (62%% · ~15s left · 16.4 GB)...' >&2; "
+                "printf '\\r\\033[2K' >&2"
+            ),
+        ]
+        for iteration in range(40):
+            with self.subTest(iteration=iteration):
+                rc, out, err, first_ms = walk.run_with_first_output(
+                    cmd,
+                    dict(os.environ),
+                    5,
+                    stderr_pty=True,
+                )
+                self.assertEqual(rc, 0)
+                self.assertIn("tty=True", out)
+                self.assertIn("62%", err, msg=f"iteration={iteration} dropped PTY stderr: {err!r}")
+                self.assertIn("~15s left", err)
+                self.assertGreaterEqual(first_ms, 0)
 
     def test_extract_wait_progress_lines_keeps_latest_overwritten_line_before_clear(self) -> None:
         walk = _load_walk()
