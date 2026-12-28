@@ -156,6 +156,27 @@ class DailyGuideTests(unittest.TestCase):
         self.assertIn("Audit AI Agents", section)
         self.assertIn("7/30/90-day", section)
 
+    def test_install_section_raycast_sentence_requires_ward_cli_before_store_link(self) -> None:
+        section = _section_html(self.html, "install-options")
+        store_url = "https" + "://raycast.com/dawon_lee/ward-audit"
+        store_href = f'href="{store_url}"'
+        paragraphs = re.findall(r"<p\b[^>]*>.*?</p>", section, flags=re.DOTALL | re.IGNORECASE)
+        raycast_ps = [p for p in paragraphs if "Raycast extension on macOS" in p]
+        self.assertEqual(len(raycast_ps), 1, msg="expected 1 Raycast extension paragraph in #install-options")
+        raycast_p = raycast_ps[0]
+        self.assertIn(
+            "after installing the ward cli",
+            raycast_p.lower(),
+            msg="daily guide Raycast sentence must start with 'after installing the ward CLI'",
+        )
+        self.assertIn("ward CLI", raycast_p, msg="daily guide Raycast sentence missing 'ward CLI'")
+        self.assertIn(store_href, raycast_p, msg="daily guide Raycast sentence missing Raycast Store link")
+        self.assertLess(
+            raycast_p.index("ward CLI"),
+            raycast_p.index(store_href),
+            msg="daily guide Raycast sentence must mention ward CLI before the Raycast Store link",
+        )
+
     def test_truthful_write_claims_alignment(self) -> None:
         for pattern, reason in FORBIDDEN_WRITE_PATTERNS:
             with self.subTest(reason=reason):

@@ -125,6 +125,55 @@ class RaycastGuideTests(unittest.TestCase):
                         msg=f"{label} missing required CTR/keyword token {token!r}: {desc!r}",
                     )
 
+    def test_descriptions_and_install_order_require_ward_cli_first(self) -> None:
+        meta_patterns = {
+            "meta_description": r'<meta\s+name="description"\s+content="([^"]+)"',
+            "og_description": r'<meta\s+property="og:description"\s+content="([^"]+)"',
+            "twitter_description": r'<meta\s+name="twitter:description"\s+content="([^"]+)"',
+        }
+        descriptions: dict[str, str] = {}
+        for label, pattern in meta_patterns.items():
+            m = re.search(pattern, self.html)
+            self.assertIsNotNone(m, msg=f"missing {label}")
+            assert m is not None
+            descriptions[label] = html_lib.unescape(m.group(1))
+
+        ld_blocks = [
+            json.loads(block)
+            for block in re.findall(
+                r'<script\s+type="application/ld\+json">(.*?)</script>',
+                self.html,
+                flags=re.DOTALL,
+            )
+        ]
+        tech_articles = [b for b in ld_blocks if b.get("@type") == "TechArticle"]
+        self.assertEqual(len(tech_articles), 1, msg="expected exactly 1 TechArticle JSON-LD block")
+        descriptions["tech_article_description"] = tech_articles[0].get("description", "")
+
+        self.assertLessEqual(
+            len(descriptions["meta_description"]),
+            160,
+            msg=f"meta description exceeds 160 chars ({len(descriptions['meta_description'])}): {descriptions['meta_description']!r}",
+        )
+        for label, desc in descriptions.items():
+            with self.subTest(field=label):
+                self.assertIn(
+                    "needs the free ward cli",
+                    desc.lower(),
+                    msg=f"{label} must state that the extension needs the free ward CLI: {desc!r}",
+                )
+
+        section = _section_html(self.html, "raycast-install")
+        brew_cmd = "brew install whereisdw/ward/ward"
+        store_href = f'href="{RAYCAST_STORE_URL}"'
+        self.assertIn(brew_cmd, section, msg="#raycast-install missing step-1 brew install whereisdw/ward/ward")
+        self.assertIn(store_href, section, msg="#raycast-install missing step-2 Raycast Store link")
+        self.assertLess(
+            section.index(brew_cmd),
+            section.index(store_href),
+            msg="#raycast-install must place brew install whereisdw/ward/ward before the Raycast Store link",
+        )
+
     def test_cli_install_mise_and_platform_scope(self) -> None:
         section = _section_html(self.html, "cli-install")
         for token in (
