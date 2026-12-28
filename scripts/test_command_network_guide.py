@@ -254,6 +254,25 @@ class CommandNetworkGuideTests(unittest.TestCase):
         self.assertIn("mise use -g aqua:whereisdw/ward", sec)
         self.assertIn("mise 2026.12.18", sec)
 
+    def test_install_section_includes_raycast_store_one_click_install(self) -> None:
+        raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_HTML.read_text(encoding="utf-8"))
+        sec = _extract_section(raw, "install-and-run")
+        raycast_store_url = "https" + "://raycast.com/dawon_lee/ward-audit"
+        for token in (
+            "brew install whereisdw/ward/ward",
+            "install.sh",
+            "mise use -g aqua:whereisdw/ward",
+            "cargo install --git https://github.com/whereisdw/ward",
+            f'href="{raycast_store_url}"',
+            "Raycast Store",
+            "1-click install",
+            "Audit AI Agents",
+            'href="../raycast-ai-agent-audit/"',
+            'href="https://lidnight.app/en/buy/?from=ward-audit"',
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, sec, msg=f"#install-and-run missing {token!r}")
+
     def test_faq_page_json_ld_and_visible_faq_section(self) -> None:
         raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_HTML.read_text(encoding="utf-8"))
         scripts = re.findall(
