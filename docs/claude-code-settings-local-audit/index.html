@@ -455,6 +455,9 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <p class="note">
           <strong>Read-only guarantee &amp; local write disclosure:</strong> <code>ward audit</code> is read-only during a scan — it never modifies <code>.claude/settings.local.json</code>, <code>~/.codex/rules/default.rules</code>, or session logs, makes zero network calls, sends zero telemetry, and prints every matched secret as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when installing globally with <code>mise use <span class="flag">-g</span></code>), one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) only when you run <code>ward audit <span class="flag">--since-last</span></code>.
         </p>
+        <p>
+          <strong>Running Claude Code or Codex overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
+        </p>
       </section>
 
       <section id="faq" aria-labelledby="faq-heading">
