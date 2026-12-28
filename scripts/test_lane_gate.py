@@ -850,6 +850,163 @@ class LaneGateTests(unittest.TestCase):
                     if proc.stderr:
                         proc.stderr.close()
 
+    def test_py_queue_prioritizes_fast_sync_tests_and_preserves_counts(self):
+        """Fast doc/FAQ sync tests run first in priority order; remaining tests stay alphabetical with 0 omissions."""
+        priority_files = [
+            "test_readme_sync.py",
+            "test_faq_schema_match.py",
+            "test_landing_install_focus.py",
+            "test_readme_links.py",
+            "test_readme_reach.py",
+        ]
+        # Verify all priority test files exist in scripts/ so renames do not silently rot the list.
+        for name in priority_files:
+            self.assertTrue(
+                (REPO_ROOT / "scripts" / name).is_file(),
+                f"priority test file missing from scripts/: {name}",
+            )
+
+        cases = [
+            (
+                "all-priority-with-others",
+                [
+                    "test_zzz_last.py",
+                    "test_readme_reach.py",
+                    "test_aaa_first.py",
+                    "test_faq_schema_match.py",
+                    "test_mmm_mid.py",
+                    "test_readme_sync.py",
+                    "test_ggg_mid.py",
+                    "test_readme_links.py",
+                    "test_landing_install_focus.py",
+                ],
+                [
+                    "test_readme_sync.py",
+                    "test_faq_schema_match.py",
+                    "test_landing_install_focus.py",
+                    "test_readme_links.py",
+                    "test_readme_reach.py",
+                    "test_aaa_first.py",
+                    "test_ggg_mid.py",
+                    "test_mmm_mid.py",
+                    "test_zzz_last.py",
+                ],
+            ),
+            (
+                "partial-priority-subset",
+                [
+                    "test_zeta.py",
+                    "test_readme_reach.py",
+                    "test_alpha.py",
+                    "test_faq_schema_match.py",
+                ],
+                [
+                    "test_faq_schema_match.py",
+                    "test_readme_reach.py",
+                    "test_alpha.py",
+                    "test_zeta.py",
+                ],
+            ),
+            (
+                "no-priority-files",
+                [
+                    "test_gamma.py",
+                    "test_alpha.py",
+                    "test_beta.py",
+                ],
+                [
+                    "test_alpha.py",
+                    "test_beta.py",
+                    "test_gamma.py",
+                ],
+            ),
+            (
+                "only-priority-subset",
+                [
+                    "test_readme_links.py",
+                    "test_readme_sync.py",
+                    "test_landing_install_focus.py",
+                ],
+                [
+                    "test_readme_sync.py",
+                    "test_landing_install_focus.py",
+                    "test_readme_links.py",
+                ],
+            ),
+        ]
+
+        for label, filenames, expected_order in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    tmp_path = pathlib.Path(tmpdir)
+                    order_log = tmp_path / "order.log"
+                    for name in filenames:
+                        (tmp_path / name).write_text(
+                            "import pathlib, unittest\n"
+                            "class OrderCase(unittest.TestCase):\n"
+                            "    def test_record(self):\n"
+                            f"        with open({str(order_log)!r}, 'a', encoding='utf-8') as f:\n"
+                            f"            f.write({name!r} + '\\n')\n"
+                            "    def test_second(self):\n"
+                            "        self.assertTrue(True)\n",
+                            encoding="utf-8",
+                        )
+                    res = self.run_gate(
+                        cargo_cmd="echo 'test fake::ok ... ok'",
+                        unittest_dir=tmpdir,
+                        py_jobs="1",
+                        step_timeout="15",
+                    )
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertEqual(res.stderr, "")
+                    actual_order = [
+                        line.strip()
+                        for line in order_log.read_text(encoding="utf-8").splitlines()
+                        if line.strip()
+                    ]
+                    self.assertEqual(actual_order, expected_order)
+                    self.assertEqual(len(actual_order), len(filenames))
+                    self.assertEqual(set(actual_order), set(filenames))
+                    self.assertRegex(
+                        res.stdout,
+                        rf"^PASS lane-gate \(fake cmd\): shell-syntax, python-syntax, cargo-test, "
+                        rf"python-unittest \({len(filenames)} files, {len(filenames) * 2} tests\) \(\d+s\)\n$",
+                    )
+
+    def test_py_queue_fast_sync_failure_fails_fast_before_slow_alphabetical_test(self):
+        """A failing priority doc sync test fails fast before an alphabetically earlier slow test runs."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            slow_ran = tmp_path / "slow.ran"
+            (tmp_path / "test_aaa_slow.py").write_text(
+                "import pathlib, time, unittest\n"
+                "class SlowCase(unittest.TestCase):\n"
+                "    def test_slow(self):\n"
+                f"        pathlib.Path({str(slow_ran)!r}).write_text('ran', encoding='utf-8')\n"
+                "        time.sleep(10)\n",
+                encoding="utf-8",
+            )
+            (tmp_path / "test_readme_sync.py").write_text(
+                "import unittest\n"
+                "class SyncFailCase(unittest.TestCase):\n"
+                "    def test_sync_mismatch(self):\n"
+                "        self.fail('doc mismatch')\n",
+                encoding="utf-8",
+            )
+            t0 = time.monotonic()
+            res = self.run_gate(
+                cargo_cmd="sleep 10",
+                unittest_dir=tmpdir,
+                py_jobs="1",
+                step_timeout="15",
+            )
+            elapsed = time.monotonic() - t0
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertFalse(slow_ran.exists(), "alphabetically earlier slow test should not have run")
+            self.assertLess(elapsed, 5.0, f"expected fail-fast < 5s, took {elapsed:.2f}s")
+            self.assertIn("test_readme_sync.py", res.stdout)
+            self.assertIn("test_sync_mismatch", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

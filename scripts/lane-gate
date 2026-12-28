@@ -588,12 +588,28 @@ try:
     spawn_worker("cargo-test", "cargo-test", cargo_cmd)
 
     # Start python-unittest (either fake cmd or parallel per-file workers)
+    fast_fail_py_tests = (
+        "test_readme_sync.py",
+        "test_faq_schema_match.py",
+        "test_landing_install_focus.py",
+        "test_readme_links.py",
+        "test_readme_reach.py",
+    )
+    fast_fail_py_priority = {name: idx for idx, name in enumerate(fast_fail_py_tests)}
+
+    def _order_py_test_files(paths):
+        default_rank = len(fast_fail_py_tests)
+        return sorted(
+            paths,
+            key=lambda p: (fast_fail_py_priority.get(p.name, default_rank), p),
+        )
+
     py_queue = collections.deque()
     if unittest_cmd_env:
         spawn_worker("python-unittest", "", ["sh", "-c", unittest_cmd_env], env=py_env)
     else:
         test_dir_path = pathlib.Path(unittest_dir)
-        test_files = sorted(test_dir_path.glob("test_*.py"))
+        test_files = _order_py_test_files(test_dir_path.glob("test_*.py"))
         py_files_total = len(test_files)
         if py_files_total == 0:
             fail_and_exit(
