@@ -9,6 +9,7 @@ README_MD = ROOT / "README.md"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
@@ -23,7 +24,12 @@ class ReadmeReachTests(unittest.TestCase):
         self.assertIn(f"({PAGES_URL})", top)
         self.assertIn("(#install-apple-silicon-macos)", top)
         self.assertIn("(#claude-code-plugin)", top)
-        self.assertIn(f"({RAYCAST_URL})", top)
+        self.assertIn(f"({RAYCAST_STORE_URL})", top)
+        self.assertNotIn(
+            f"({RAYCAST_URL})",
+            top,
+            msg="README.md top link should point to the official Raycast Store, not the source repo",
+        )
         self.assertIn(BREW_INSTALL, top)
         self.assertIn(ONE_LINE_INSTALL, top)
         self.assertIn(INSPECT_INSTALL_LINK, top)
@@ -70,7 +76,19 @@ class ReadmeReachTests(unittest.TestCase):
         self.assertIn("## Install (Apple Silicon macOS)", text)
         self.assertIn("### Claude Code plugin", text)
         self.assertIn("/plugin install ward@ward", text)
-        self.assertIn(RAYCAST_URL, text)
+        self.assertIn("### Raycast extension", text)
+        raycast_sec = text.split("### Raycast extension", 1)[1].split("## ", 1)[0]
+        self.assertIn(RAYCAST_STORE_URL, raycast_sec)
+        self.assertIn(RAYCAST_URL, raycast_sec)
+        self.assertLess(
+            raycast_sec.index(RAYCAST_STORE_URL),
+            raycast_sec.index(RAYCAST_URL),
+            msg="### Raycast extension must list the official Raycast Store install before the source repo",
+        )
+        self.assertIn(
+            "gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev",
+            raycast_sec,
+        )
 
 
 if __name__ == "__main__":

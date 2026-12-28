@@ -8,6 +8,7 @@ README_MD = ROOT / "README.md"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
 LIDNIGHT_BUY_URL = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
 
@@ -23,7 +24,13 @@ class ReadmeLinksTests(unittest.TestCase):
         self.assertIn(PAGES_URL, text)
         self.assertIn("/plugin marketplace add whereisdw/ward", text)
         self.assertIn("/plugin install ward@ward", text)
+        self.assertIn(RAYCAST_STORE_URL, text)
         self.assertIn(RAYCAST_URL, text)
+        self.assertLess(
+            text.index(RAYCAST_STORE_URL),
+            text.index(RAYCAST_URL),
+            msg="README.md must list the official Raycast Store URL before the GitHub source repo",
+        )
         self.assertIn(LIDNIGHT_BUY_URL, text)
 
     def test_no_unreleased_ward_pro_claim_and_separate_app_clarity(self) -> None:

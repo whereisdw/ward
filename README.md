@@ -2,7 +2,7 @@
 
 **See what your AI coding agents already did on your Mac.**
 
-[Landing page](https://whereisdw.github.io/ward/) · [Install](#install-apple-silicon-macos) · [Claude Code plugin](#claude-code-plugin) · [Raycast extension](https://github.com/whereisdw/raycast-ward) · [crates.io](https://crates.io/crates/ward-audit)
+[Landing page](https://whereisdw.github.io/ward/) · [Install](#install-apple-silicon-macos) · [Claude Code plugin](#claude-code-plugin) · [Raycast Store](https://raycast.com/dawon_lee/ward-audit) · [crates.io](https://crates.io/crates/ward-audit)
 
 ![ward — read-only local audit for Claude Code and Codex session logs on macOS](docs/og-card.png)
 
@@ -93,7 +93,9 @@ Then run `/ward:audit` (or `/ward:audit --days 30`), `/ward:daily` (`--since-las
 
 ### Raycast extension
 
-Install from [`whereisdw/raycast-ward`](https://github.com/whereisdw/raycast-ward):
+Install with one click from the [Raycast Store](https://raycast.com/dawon_lee/ward-audit).
+
+For source or local development ([`whereisdw/raycast-ward`](https://github.com/whereisdw/raycast-ward)):
 
 ```sh
 gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev
