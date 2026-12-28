@@ -46,10 +46,13 @@ def _normalize_text(text: str) -> str:
 
 
 INSTALL_FAQ_QUESTION = "How do I install ward on Apple Silicon macOS vs. Intel Mac or Linux?"
+INSTALL_FAQ_BREW_FIRST_PAIR = f"{BREW_INSTALL}, {ONE_LINE_INSTALL} (checksum verified, no sudo), "
+INSTALL_FAQ_CURL_FIRST_PAIR = f"{ONE_LINE_INSTALL} (checksum verified, no sudo), {BREW_INSTALL}, "
 INSTALL_FAQ_CORE_TOKENS = (
     "Apple Silicon macOS",
     BREW_INSTALL,
     ONE_LINE_INSTALL,
+    "checksum verified, no sudo",
     MISE_INSTALL,
     MISE_MIN_VERSION,
     "Intel Mac",
@@ -66,8 +69,9 @@ def _validate_faq_sync(
     """Validate FAQ sync across docs/index.html, README.md, and docs/llms.txt.
 
     Non-install FAQs must match verbatim across all three surfaces. The install FAQ
-    must carry all core install tokens on every surface and place Homebrew before curl
-    on docs/index.html and docs/llms.txt (while README.md may differ in order).
+    must carry all core install tokens on every surface, place Homebrew before curl
+    on docs/index.html and docs/llms.txt, and match verbatim between README.md and
+    docs/index.html except for the Homebrew/curl order swap.
     """
     errors: list[str] = []
     for entry in entities:
@@ -98,6 +102,15 @@ def _validate_faq_sync(
                     and ans.index(BREW_INSTALL) >= ans.index(ONE_LINE_INSTALL)
                 ):
                     errors.append(f"{surface} install FAQ must place brew before curl")
+            expected_readme_from_landing = landing_ans.replace(
+                INSTALL_FAQ_BREW_FIRST_PAIR,
+                INSTALL_FAQ_CURL_FIRST_PAIR,
+                1,
+            )
+            if readme_ans not in (landing_ans, expected_readme_from_landing):
+                errors.append(
+                    f"README.md FAQ answer drifted from docs/index.html for {question!r}"
+                )
         else:
             if readme_ans != landing_ans:
                 errors.append(f"README.md FAQ answer drifted from docs/index.html for {question!r}")
@@ -117,13 +130,15 @@ class ReadmeSyncTests(unittest.TestCase):
         )
         brew_first_llms = (
             f"Prebuilt binaries are provided for Apple Silicon macOS only: install via {BREW_INSTALL} "
-            f"(run ward audit next), {ONE_LINE_INSTALL}, or {MISE_INSTALL} ({MISE_MIN_VERSION}). "
-            f"On Intel Mac, Linux, build from source with {CARGO_GIT_INSTALL}."
+            f"(does not run an audit automatically, so run ward audit next), "
+            f"{ONE_LINE_INSTALL} (checksum verified, no sudo, runs your first ward audit automatically), "
+            f"or {MISE_INSTALL} ({MISE_MIN_VERSION}). "
+            f"On Intel Mac, Linux, or any platform with Rust, build from source with {CARGO_GIT_INSTALL}."
         )
         curl_first_readme = (
-            f"Prebuilt binaries are provided for Apple Silicon macOS via {ONE_LINE_INSTALL}, "
-            f"{BREW_INSTALL}, or {MISE_INSTALL} ({MISE_MIN_VERSION}). "
-            f"On Intel Mac, Linux, build from source with {CARGO_GIT_INSTALL}."
+            f"Prebuilt binaries are provided for Apple Silicon macOS via {ONE_LINE_INSTALL} "
+            f"(checksum verified, no sudo), {BREW_INSTALL}, or {MISE_INSTALL} ({MISE_MIN_VERSION}). "
+            f"On Intel Mac, Linux, or any platform with Rust, build from source with {CARGO_GIT_INSTALL}."
         )
 
         def _entities(landing_install: str, landing_other: str = other_a) -> list[dict]:
@@ -134,9 +149,16 @@ class ReadmeSyncTests(unittest.TestCase):
 
         cases = (
             (
-                "valid_brew_first_landing_and_llms_with_unchanged_readme",
+                "valid_brew_first_landing_and_llms_with_curl_first_readme",
                 _entities(brew_first_landing),
                 {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme},
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                None,
+            ),
+            (
+                "valid_when_readme_also_matches_landing_brew_first_verbatim",
+                _entities(brew_first_landing),
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_landing},
                 {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
                 None,
             ),
@@ -153,6 +175,48 @@ class ReadmeSyncTests(unittest.TestCase):
                 {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme},
                 {other_q: other_a, INSTALL_FAQ_QUESTION: f"{curl_first_readme} ward audit"},
                 "docs/llms.txt install FAQ must place brew before curl",
+            ),
+            (
+                "readme_missing_no_sudo_fails",
+                _entities(brew_first_landing),
+                {
+                    other_q: other_a,
+                    INSTALL_FAQ_QUESTION: curl_first_readme.replace(
+                        "(checksum verified, no sudo)", "(checksum verified)"
+                    ),
+                },
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                f"README.md FAQ answer drifted from docs/index.html for {INSTALL_FAQ_QUESTION!r}",
+            ),
+            (
+                "landing_missing_no_sudo_fails",
+                _entities(
+                    brew_first_landing.replace("(checksum verified, no sudo)", "(checksum verified)")
+                ),
+                {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme},
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                f"README.md FAQ answer drifted from docs/index.html for {INSTALL_FAQ_QUESTION!r}",
+            ),
+            (
+                "readme_extra_wording_drift_fails",
+                _entities(brew_first_landing),
+                {
+                    other_q: other_a,
+                    INSTALL_FAQ_QUESTION: curl_first_readme + " Sudo required.",
+                },
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                f"README.md FAQ answer drifted from docs/index.html for {INSTALL_FAQ_QUESTION!r}",
+            ),
+            (
+                "landing_tail_sentence_drift_fails",
+                _entities(
+                    brew_first_landing.replace(
+                        "or any platform with Rust", "or other Rust hosts"
+                    )
+                ),
+                {other_q: other_a, INSTALL_FAQ_QUESTION: curl_first_readme},
+                {other_q: other_a, INSTALL_FAQ_QUESTION: brew_first_llms},
+                f"README.md FAQ answer drifted from docs/index.html for {INSTALL_FAQ_QUESTION!r}",
             ),
             (
                 "readme_missing_mise_token_fails",
