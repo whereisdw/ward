@@ -7,6 +7,7 @@ Exits 0 if all steps succeed; prints the failing line and exits 1 if blocked,
 broken, or gated by login / human verification. Never executes payment.
 """
 import base64
+from collections.abc import Mapping
 import datetime as dt
 import errno
 import html as html_lib
@@ -778,6 +779,33 @@ def scanning_line_limit(audit_elapsed_ms: int, override: str | None = None) -> i
     return audit_elapsed_ms // NON_TTY_PROGRESS_INTERVAL_MS + 2
 
 
+def evaluate_first_output_budgets(
+    install_first_output_ms: int | None,
+    audit_first_output_ms: int | None,
+    *,
+    has_candidate: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """Return a failure detail if install or audit first_output_ms exceeds its budget, else None."""
+    env_map = os.environ if env is None else env
+    max_install_raw = env_map.get("WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS")
+    max_install_ms = int(max_install_raw) if max_install_raw else DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS
+    if install_first_output_ms is not None and max_install_ms > 0 and install_first_output_ms > max_install_ms:
+        return f"install_first_output_ms={install_first_output_ms}ms exceeded budget {max_install_ms}ms"
+
+    max_audit_raw = env_map.get("WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS") or env_map.get("WARD_WALK_MAX_FIRST_OUTPUT_MS")
+    max_audit_ms = int(max_audit_raw) if max_audit_raw else (None if has_candidate else DEFAULT_MAX_AUDIT_FIRST_OUTPUT_MS)
+    if (
+        audit_first_output_ms is not None
+        and max_audit_ms is not None
+        and max_audit_ms > 0
+        and audit_first_output_ms > max_audit_ms
+    ):
+        return f"first_output_ms={audit_first_output_ms}ms exceeded budget {max_audit_ms}ms"
+
+    return None
+
+
 def capture_value_wait_screenshot(
     title: str,
     progress_lines: list[str],
@@ -989,27 +1017,14 @@ def main() -> None:
                 screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{out}"
                 value_touches = 1
 
-        max_install_raw = os.environ.get("WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS")
-        max_install_ms = int(max_install_raw) if max_install_raw else DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS
-        if install_first_output_ms is not None and max_install_ms > 0 and install_first_output_ms > max_install_ms:
-            emit(
-                "value",
-                ms,
-                value_touches,
-                f"install_first_output_ms={install_first_output_ms}ms exceeded budget {max_install_ms}ms",
-                ok=False,
-            )
-
-        max_audit_raw = os.environ.get("WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS") or os.environ.get("WARD_WALK_MAX_FIRST_OUTPUT_MS")
-        max_audit_ms = int(max_audit_raw) if max_audit_raw else (None if candidate else DEFAULT_MAX_AUDIT_FIRST_OUTPUT_MS)
-        if audit_first_output_ms is not None and max_audit_ms is not None and max_audit_ms > 0 and audit_first_output_ms > max_audit_ms:
-            emit(
-                "value",
-                ms,
-                value_touches,
-                f"first_output_ms={audit_first_output_ms}ms exceeded budget {max_audit_ms}ms",
-                ok=False,
-            )
+        budget_error = evaluate_first_output_budgets(
+            install_first_output_ms,
+            audit_first_output_ms,
+            has_candidate=bool(candidate),
+            env=os.environ,
+        )
+        if budget_error is not None:
+            emit("value", ms, value_touches, budget_error, ok=False)
         first_output_ms = audit_first_output_ms if audit_first_output_ms is not None else (install_first_output_ms or 0)
         progress_lines = parse_progress_lines(progress_stderr)
         wait_progress_lines = extract_wait_progress_lines(progress_stderr)
