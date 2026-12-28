@@ -500,18 +500,16 @@ def cleanup_tmp():
     shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+class _GateSignal(BaseException):
+    def __init__(self, signum: int):
+        super().__init__(signum)
+        self.signum = signum
+
+
 def _forward_signal(signum, _frame):
-    global killing
     if killing:
         return
-    killing = True
-    kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.4)
-    cleanup_tmp()
-    sys.exit(128 + signum)
-
-
-for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-    signal.signal(_sig, _forward_signal)
+    raise _GateSignal(signum)
 
 
 def spawn_worker(kind: str, label: str, cmd, env=None) -> Worker:
@@ -532,6 +530,8 @@ def spawn_worker(kind: str, label: str, cmd, env=None) -> Worker:
 
 
 def fail_and_exit(step_name: str, rc: int, log_path, passed_list, detail: str = "", is_timeout: bool = False, extra_msg: str = ""):
+    global killing
+    killing = True
     kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.5)
     for w in active_workers:
         w.close_log()
@@ -564,6 +564,8 @@ def fail_and_exit(step_name: str, rc: int, log_path, passed_list, detail: str = 
 
 
 try:
+    for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(_sig, _forward_signal)
     t0 = time.monotonic()
     cargo_deadline = t0 + timeout_sec
     py_deadline = t0 + timeout_sec
@@ -774,6 +776,11 @@ try:
         print(f"PASS lane-gate (fake cmd): {passed_summary} ({elapsed}s)")
     else:
         print(f"PASS lane-gate: {passed_summary} ({elapsed}s)")
+except _GateSignal as exc:
+    killing = True
+    kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.4)
+    cleanup_tmp()
+    sys.exit(128 + exc.signum)
 finally:
     cleanup_tmp()
 PY
