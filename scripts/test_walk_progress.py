@@ -550,6 +550,7 @@ set -eu
                 install_sleep=0.0,
                 audit_sleep=0.18,
                 with_real_session=True,
+                extra_env={"WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS": "10000"},
             )
             self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
             lines = _extract_step_lines(res.stdout)
@@ -567,7 +568,10 @@ set -eu
                 tmp,
                 cold_start_sleep=cold_start_ms / 1000.0,
                 with_real_session=True,
-                extra_env={"WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS": str(audit_budget_ms)},
+                extra_env={
+                    "WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS": str(audit_budget_ms),
+                    "WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS": "10000",
+                },
             )
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             lines = _extract_step_lines(res.stdout)
