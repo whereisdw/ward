@@ -949,6 +949,91 @@ class LandingPageTests(unittest.TestCase):
         internal = [f for f in out.split() if f.startswith(("docs/links/", "docs/ai/")) or (f.endswith(".md"))]
         self.assertEqual(internal, [], msg="move internal notes to the private ops repo")
 
+    def test_lidnight_pro_l2_note_in_landing_and_llms_files(self) -> None:
+        lidnight_url = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
+        ward_pro_re = re.compile(r"\bward[\s-]+pro\b", re.IGNORECASE)
+
+        raw_html = LANDING_HTML.read_text(encoding="utf-8")
+        self.assertIsNone(
+            ward_pro_re.search(raw_html),
+            msg="forbidden unreleased 'ward Pro' wording present in docs/index.html (ward-0088)",
+        )
+        hero_match = re.search(
+            r'<section\b[^>]*\bid="hero-install"[^>]*>(.*?)</section>',
+            raw_html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(hero_match, msg="missing #hero-install section")
+        assert hero_match is not None
+        self.assertNotIn(
+            "lidnight.app",
+            hero_match.group(1),
+            msg="#hero-install must stay untouched (L2 note belongs below #guides)",
+        )
+
+        guides_match = re.search(
+            r'<section\b[^>]*\bid="guides"[^>]*>.*?</section>',
+            raw_html,
+            flags=re.DOTALL,
+        )
+        footer_match = re.search(r"<footer>", raw_html)
+        self.assertIsNotNone(guides_match, msg="missing #guides section")
+        self.assertIsNotNone(footer_match, msg="missing footer element")
+        assert guides_match is not None and footer_match is not None
+        between_guides_and_footer = raw_html[guides_match.end() : footer_match.start()]
+
+        anchor_re = re.compile(
+            rf'<a\s+href="{re.escape(lidnight_url)}"[^>]*>Lidnight Pro</a>'
+        )
+        matching_paragraphs = [
+            p
+            for p in re.findall(
+                r"<p\b[^>]*>.*?</p>",
+                between_guides_and_footer,
+                flags=re.DOTALL | re.IGNORECASE,
+            )
+            if anchor_re.search(p)
+        ]
+        self.assertEqual(
+            len(matching_paragraphs),
+            1,
+            msg="expected 1 <p> with Lidnight Pro L2 link between #guides and <footer>",
+        )
+        note_html = matching_paragraphs[0]
+        note_plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", note_html)).strip()
+        for token in (
+            "free (MIT)",
+            "separate Mac app",
+            "one-time purchase",
+            "lid closed",
+        ):
+            with self.subTest(file="docs/index.html", l2_token=token):
+                self.assertIn(token.lower(), note_plain.lower())
+        self.assertIn(
+            'ward audit <span class="flag">--since-last</span>',
+            note_html,
+            msg="--since-last inside Lidnight Pro note must use <span class=\"flag\">",
+        )
+
+        for llms_path in (LLMS_TXT, ROOT / "docs" / "llms-full.txt"):
+            self.assertTrue(llms_path.is_file(), msg=f"missing {llms_path}")
+            text = llms_path.read_text(encoding="utf-8")
+            with self.subTest(file=llms_path.name):
+                self.assertIsNone(
+                    ward_pro_re.search(text),
+                    msg=f"forbidden unreleased 'ward Pro' wording present in {llms_path.name} (ward-0088)",
+                )
+                for token in (
+                    lidnight_url,
+                    "Lidnight Pro",
+                    "free (MIT)",
+                    "separate Mac app",
+                    "one-time purchase",
+                    "lid closed",
+                    "ward audit --since-last",
+                ):
+                    self.assertIn(token, text, msg=f"{llms_path.name} missing {token!r}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

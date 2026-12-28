@@ -140,3 +140,4 @@ Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew i
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit
 - Raycast extension: https://github.com/whereisdw/raycast-ward
+- Overnight lid-closed runs (optional companion): `ward` is free (MIT) for read-only local audits; our separate Mac app Lidnight Pro (one-time purchase, https://lidnight.app/en/buy/?from=ward-audit) keeps a MacBook awake with the lid closed during overnight runs, and `ward audit --since-last` checks what happened the next morning.
