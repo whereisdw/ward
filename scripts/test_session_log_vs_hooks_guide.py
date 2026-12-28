@@ -204,6 +204,56 @@ class SessionLogVsHooksGuideTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertEqual(check_claims(snippet), expected)
 
+    def test_lidnight_pro_l2_note_and_ward_pro_guard(self) -> None:
+        raw_html = GUIDE.read_text(encoding="utf-8")
+        self.assertIsNone(
+            re.search(r"\bward[\s-]+pro\b", raw_html, flags=re.IGNORECASE),
+            msg="forbidden unreleased 'ward Pro' wording present (ward-0088)",
+        )
+        article_match = re.search(
+            r"<article\b[^>]*>(.*?)</article>", raw_html, flags=re.DOTALL | re.IGNORECASE
+        )
+        self.assertIsNotNone(article_match, msg="missing <article> element")
+        assert article_match is not None
+        article_html = article_match.group(1)
+
+        faq_match = re.search(
+            r'<section\b[^>]*\bid=["\']faq["\']', article_html, flags=re.IGNORECASE
+        )
+        self.assertIsNotNone(faq_match, msg="missing #faq section inside <article>")
+        assert faq_match is not None
+        before_faq = article_html[: faq_match.start()]
+
+        lidnight_url = "https" + "://lidnight.app/en/buy/?from=ward-audit"
+        anchor_re = re.compile(
+            rf'<a\s+href="{re.escape(lidnight_url)}"[^>]*>Lidnight Pro</a>'
+        )
+        matching_paragraphs = [
+            p
+            for p in re.findall(r"<p\b[^>]*>.*?</p>", before_faq, flags=re.DOTALL | re.IGNORECASE)
+            if anchor_re.search(p)
+        ]
+        self.assertEqual(
+            len(matching_paragraphs),
+            1,
+            msg="expected 1 <p> with Lidnight Pro L2 link inside <article> before #faq",
+        )
+        note_html = matching_paragraphs[0]
+        note_plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", note_html)).strip()
+        for token in (
+            "free (MIT)",
+            "separate Mac app",
+            "one-time purchase",
+            "lid closed",
+        ):
+            with self.subTest(l2_token=token):
+                self.assertIn(token.lower(), note_plain.lower())
+        self.assertIn(
+            'ward audit <span class="flag">--since-last</span>',
+            note_html,
+            msg="--since-last inside Lidnight Pro note must use <span class=\"flag\">",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
