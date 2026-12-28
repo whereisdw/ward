@@ -50,7 +50,7 @@ cargo install --git https://github.com/whereisdw/ward
 /plugin install ward@ward
 ```
 
-- **Raycast extension (macOS)** (`https://github.com/whereisdw/raycast-ward`):
+- **Raycast extension (macOS)** — install in one click from the official Raycast Store (`https://raycast.com/dawon_lee/ward-audit`), or run from source (`https://github.com/whereisdw/raycast-ward`) for local development:
 
 ```sh
 gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev
@@ -139,5 +139,6 @@ Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew i
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit
-- Raycast extension: https://github.com/whereisdw/raycast-ward
+- Raycast Store (official extension): https://raycast.com/dawon_lee/ward-audit
+- Raycast extension source: https://github.com/whereisdw/raycast-ward
 - Overnight lid-closed runs (optional companion): `ward` is free (MIT) for read-only local audits; our separate Mac app Lidnight Pro (one-time purchase, https://lidnight.app/en/buy/?from=ward-audit) keeps a MacBook awake with the lid closed during overnight runs, and `ward audit --since-last` checks what happened the next morning.

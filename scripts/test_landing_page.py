@@ -25,6 +25,7 @@ LLMS_TXT = ROOT / "docs" / "llms.txt"
 WALK = ROOT / "scripts" / "walk"
 SCHEME = "https" + "://"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
 RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
 CRATES_URL = f"{SCHEME}crates.io/crates/ward-audit"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
@@ -321,8 +322,13 @@ class LandingPageTests(unittest.TestCase):
         self.assertEqual(software_help.get("url"), f"{REPO_URL}#readme")
         same_as = data.get("sameAs")
         self.assertIsInstance(same_as, list, msg=f"missing sameAs array: {data}")
-        for expected_entity in (REPO_URL, CRATES_URL, RAYCAST_URL):
+        for expected_entity in (REPO_URL, CRATES_URL, RAYCAST_STORE_URL, RAYCAST_URL):
             self.assertIn(expected_entity, same_as, msg=f"sameAs missing {expected_entity!r}")
+        self.assertLess(
+            same_as.index(RAYCAST_STORE_URL),
+            same_as.index(RAYCAST_URL),
+            msg="sameAs should list the official Raycast Store URL before the source repo",
+        )
         self.assertEqual(data.get("image"), OG_IMAGE_URL)
         self.assertEqual(data.get("license"), f"{REPO_URL}/blob/main/LICENSE")
         features = data.get("featureList")
@@ -341,15 +347,35 @@ class LandingPageTests(unittest.TestCase):
     def test_landing_page_includes_raycast_extension_link(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
         html = LANDING_HTML.read_text(encoding="utf-8")
-        raycast_url = f"{SCHEME}github.com/whereisdw/raycast-ward"
         self.assertIn("Raycast extension", html)
-        self.assertIn(f'href="{raycast_url}"', html)
+        details_match = re.search(
+            r'<details\b[^>]*\bid="other-install-methods"[^>]*>(.*?)</details>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(details_match, msg="missing #other-install-methods <details>")
+        assert details_match is not None
+        details_html = details_match.group(1)
+        store_href = f'href="{RAYCAST_STORE_URL}"'
+        repo_href = f'href="{RAYCAST_URL}"'
+        self.assertIn(store_href, details_html, msg="#other-install-methods missing official Raycast Store link")
+        self.assertIn(repo_href, details_html, msg="#other-install-methods missing whereisdw/raycast-ward source link")
         self.assertIn(
             '<code id="raycast-cmd">gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code>',
-            html,
+            details_html,
+        )
+        self.assertLess(
+            details_html.index(store_href),
+            details_html.index(repo_href),
+            msg="#other-install-methods must list the official Raycast Store link before the source repo",
+        )
+        self.assertLess(
+            details_html.index(store_href),
+            details_html.index('id="raycast-cmd"'),
+            msg="#other-install-methods must list the official Raycast Store link before the dev clone command",
         )
         self.assertRegex(
-            html,
+            details_html,
             r'<button\b[^>]*\bid="copy-raycast-btn"[^>]*\bdata-copy-target="raycast-cmd"[^>]*>Copy</button>',
         )
 
@@ -372,12 +398,13 @@ class LandingPageTests(unittest.TestCase):
             PAGES_URL,
             REPO_URL,
             CRATES_URL,
+            RAYCAST_STORE_URL,
             RAYCAST_URL,
         ):
             self.assertIn(expected, text, msg=f"llms.txt missing {expected!r}")
         self.assertIn("## Links", text, msg="llms.txt missing ## Links section")
         links_section = text.split("## Links", 1)[1]
-        for expected_link in (PAGES_URL, REPO_URL, f"{REPO_URL}/releases/latest", CRATES_URL, RAYCAST_URL):
+        for expected_link in (PAGES_URL, REPO_URL, f"{REPO_URL}/releases/latest", CRATES_URL, RAYCAST_STORE_URL, RAYCAST_URL):
             self.assertIn(expected_link, links_section, msg=f"llms.txt ## Links missing {expected_link!r}")
         for forbidden in ("sk-ant-", "AKIA", "ghp_", "cargo install ward-audit", "whereisdw/homebrew-tap"):
             self.assertNotIn(forbidden, text)

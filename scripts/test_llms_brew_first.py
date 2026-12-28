@@ -19,6 +19,9 @@ SCHEME = "https" + "://"
 SITEMAP_NS = "http" + "://www.sitemaps.org/schemas/sitemap/0.9"
 PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
+RAYCAST_REPO_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
+RAYCAST_DEV_CMD = "gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev"
 LIDNIGHT_URL = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
 BREW_CMD = "brew install whereisdw/ward/ward"
 BREW_TWO_LINE = f"{BREW_CMD}\nward audit"
@@ -215,6 +218,33 @@ class LlmsBrewFirstTests(unittest.TestCase):
                     missing_urls,
                     [],
                     msg=f"{path.name} ## Links missing sitemap guide URLs: {missing_urls}",
+                )
+
+    def test_llms_and_llms_full_install_and_links_prioritize_raycast_store(self) -> None:
+        for path in (LLMS_TXT, LLMS_FULL_TXT):
+            text = path.read_text(encoding="utf-8")
+            install_sec = _extract_section(text, "Install")
+            links_sec = _extract_section(text, "Links")
+            with self.subTest(doc=path.name):
+                self.assertIn(RAYCAST_STORE_URL, install_sec, msg=f"{path.name} ## Install missing Raycast Store URL")
+                self.assertIn(RAYCAST_REPO_URL, install_sec, msg=f"{path.name} ## Install missing Raycast source repo URL")
+                self.assertIn(RAYCAST_DEV_CMD, install_sec, msg=f"{path.name} ## Install missing Raycast local dev command")
+                self.assertLess(
+                    install_sec.index(RAYCAST_STORE_URL),
+                    install_sec.index(RAYCAST_REPO_URL),
+                    msg=f"{path.name} ## Install must list Raycast Store before source repo",
+                )
+                self.assertLess(
+                    install_sec.index(RAYCAST_STORE_URL),
+                    install_sec.index(RAYCAST_DEV_CMD),
+                    msg=f"{path.name} ## Install must list Raycast Store before gh repo clone",
+                )
+                self.assertIn(RAYCAST_STORE_URL, links_sec, msg=f"{path.name} ## Links missing Raycast Store URL")
+                self.assertIn(RAYCAST_REPO_URL, links_sec, msg=f"{path.name} ## Links missing Raycast source repo URL")
+                self.assertLess(
+                    links_sec.index(RAYCAST_STORE_URL),
+                    links_sec.index(RAYCAST_REPO_URL),
+                    msg=f"{path.name} ## Links must list Raycast Store before source repo",
                 )
 
     def test_llms_links_l2_validator_table(self) -> None:
