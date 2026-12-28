@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests validating the static GitHub Pages landing page docs/index.html."""
+from html.parser import HTMLParser
 import importlib.machinery
 import importlib.util
 import json
@@ -378,6 +379,87 @@ class LandingPageTests(unittest.TestCase):
             details_html,
             r'<button\b[^>]*\bid="copy-raycast-btn"[^>]*\bdata-copy-target="raycast-cmd"[^>]*>Copy</button>',
         )
+
+    def test_install_more_line_flex_containers_have_no_bare_direct_text_nodes(self) -> None:
+        void_tags = frozenset({
+            "area", "base", "br", "col", "embed", "hr", "img", "input",
+            "link", "meta", "param", "source", "track", "wbr",
+        })
+
+        def find_bare_flex_text_nodes(doc_html: str) -> list[str]:
+            violations: list[str] = []
+
+            class _FlexLineParser(HTMLParser):
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.stack: list[tuple[str, bool]] = []
+
+                def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                    tag_l = tag.lower()
+                    if tag_l in void_tags:
+                        return
+                    classes = dict(attrs).get("class") or ""
+                    is_flex = "install-more-line" in classes.split()
+                    self.stack.append((tag_l, is_flex))
+
+                def handle_endtag(self, tag: str) -> None:
+                    tag_l = tag.lower()
+                    for idx in range(len(self.stack) - 1, -1, -1):
+                        if self.stack[idx][0] == tag_l:
+                            del self.stack[idx:]
+                            break
+
+                def handle_data(self, data: str) -> None:
+                    if self.stack and self.stack[-1][1] and data.strip():
+                        violations.append(data.strip())
+
+            _FlexLineParser().feed(doc_html)
+            return violations
+
+        # 1) Live docs/index.html must have zero bare direct text children in any .install-more-line
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        self.assertEqual(
+            find_bare_flex_text_nodes(html),
+            [],
+            msg="docs/index.html .install-more-line flex container has bare direct text (splits across gap)",
+        )
+
+        # 2) Table-driven detector verification across 6 synthetic cases (5 failure modes + 1 valid)
+        cases = (
+            (
+                "valid_wrapped_label_and_code",
+                '<span class="install-more-line"><span>Source / local dev (<a href="https://example.com">repo</a>):</span> <code>cmd</code><button>Copy</button></span>',
+                [],
+            ),
+            (
+                "bare_text_around_anchor_parentheses",
+                '<span class="install-more-line">Source / local dev (<a href="https://example.com">repo</a>): <code>cmd</code></span>',
+                ["Source / local dev (", "):"],
+            ),
+            (
+                "bare_prefix_text_before_code",
+                '<span class="install-more-line">Install: <code>cmd</code><button>Copy</button></span>',
+                ["Install:"],
+            ),
+            (
+                "bare_suffix_punctuation_after_anchor",
+                '<span class="install-more-line"><a href="https://example.com">repo</a>: <code>cmd</code></span>',
+                [":"],
+            ),
+            (
+                "bare_dash_separator_between_elements",
+                '<span class="install-more-line"><strong>Label</strong> — <code>cmd</code></span>',
+                ["—"],
+            ),
+            (
+                "bare_trailing_note_after_button",
+                '<span class="install-more-line"><code>cmd</code><button>Copy</button> (macOS only)</span>',
+                ["(macOS only)"],
+            ),
+        )
+        for label, snippet, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(find_bare_flex_text_nodes(snippet), expected)
 
     def test_llms_txt_exists_with_required_content_and_sitemap_entry(self) -> None:
         self.assertTrue(LLMS_TXT.is_file(), msg=f"missing llms.txt: {LLMS_TXT}")
