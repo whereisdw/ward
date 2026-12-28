@@ -850,8 +850,13 @@ class SandboxNetworkMonitor:
         runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
         timeout: float = 15.0,
     ) -> List[str]:
-        if sys.platform != "darwin" or not _is_executable(pathlib.Path(self._log_bin)):
+        if sys.platform != "darwin":
             return []
+        if not _is_executable(pathlib.Path(self._log_bin)):
+            raise RuntimeError(
+                f"macOS 'log' command is not executable at {self._log_bin!r}; "
+                "cannot verify zero-network invariant"
+            )
         predicate = f'process == "kernel" AND eventMessage CONTAINS "{self.session_token}"'
         start_ts = self._batch_start_time or self._start_time
         retry_secs = max(30, int(timeout) + 15)
@@ -887,23 +892,36 @@ class SandboxNetworkMonitor:
             ],
         )
         proc: Optional[subprocess.CompletedProcess] = None
-        for idx, cmd in enumerate(attempts):
+        last_error: Optional[str] = None
+        for cmd in attempts:
             try:
-                proc = runner(
+                candidate = runner(
                     cmd,
                     capture_output=True,
                     text=True,
                     check=False,
                     timeout=timeout,
                 )
-                break
             except subprocess.TimeoutExpired:
-                if idx == len(attempts) - 1:
-                    return []
+                last_error = f"timeout after {timeout}s"
                 continue
-            except (OSError, subprocess.SubprocessError):
-                return []
-        if proc is None or proc.returncode != 0 or not proc.stdout:
+            except (OSError, subprocess.SubprocessError) as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                continue
+            if candidate.returncode == 0:
+                proc = candidate
+                break
+            stderr_snip = (candidate.stderr or "").strip()
+            last_error = (
+                f"rc={candidate.returncode}"
+                + (f" ({stderr_snip})" if stderr_snip else "")
+            )
+        if proc is None:
+            raise RuntimeError(
+                "macOS 'log show' failed to verify zero-network invariant "
+                f"({last_error or 'no output'})"
+            )
+        if not proc.stdout:
             return []
         messages: List[str] = []
         for raw_line in proc.stdout.splitlines():
@@ -1145,10 +1163,14 @@ def run_case(
                 if defer_network_tokens is not None:
                     defer_network_tokens.extend(labeled_tokens)
                 else:
-                    active_monitor.flush(watch_tokens=(json_token, text_token))
-                    diffs.extend(
-                        _collect_network_diffs(active_monitor, labeled_tokens)
-                    )
+                    try:
+                        active_monitor.flush(watch_tokens=(json_token, text_token))
+                    except RuntimeError as exc:
+                        diffs.append(f"zero-network verification failed: {exc}")
+                    else:
+                        diffs.extend(
+                            _collect_network_diffs(active_monitor, labeled_tokens)
+                        )
 
             if before_snap != after_snap:
                 added = sorted(set(after_snap) - set(before_snap))
@@ -1277,9 +1299,17 @@ def run_all(
                 for _, tok in case_tokens
             ]
             if all_tokens:
-                monitor.flush(watch_tokens=all_tokens)
-                for _, diffs, case_tokens in case_results:
-                    diffs.extend(_collect_network_diffs(monitor, case_tokens))
+                try:
+                    monitor.flush(watch_tokens=all_tokens)
+                except RuntimeError as exc:
+                    for _, diffs, case_tokens in case_results:
+                        if case_tokens:
+                            diffs.append(
+                                f"zero-network verification failed: {exc}"
+                            )
+                else:
+                    for _, diffs, case_tokens in case_results:
+                        diffs.extend(_collect_network_diffs(monitor, case_tokens))
     finally:
         if owned_monitor is not None:
             owned_monitor.close()

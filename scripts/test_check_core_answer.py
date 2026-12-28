@@ -354,6 +354,7 @@ class CheckCoreAnswerTest(unittest.TestCase):
         cases = [
             (
                 "uses_batch_start_time_and_no_backtrace_with_15s_timeout",
+                "/usr/bin/log",
                 "2026-12-27 21:00:00",
                 "2026-12-27 21:00:25",
                 [
@@ -366,11 +367,13 @@ class CheckCoreAnswerTest(unittest.TestCase):
                 ],
                 1,
                 1,
+                None,
                 "2026-12-27 21:00:25",
                 False,
             ),
             (
-                "retries_with_last_10s_after_first_timeout_and_recovers",
+                "retries_with_last_window_after_first_timeout_and_recovers",
+                "/usr/bin/log",
                 "2026-12-27 21:00:00",
                 "2026-12-27 21:00:25",
                 [
@@ -384,11 +387,33 @@ class CheckCoreAnswerTest(unittest.TestCase):
                 ],
                 2,
                 1,
+                None,
                 "2026-12-27 21:00:25",
                 True,
             ),
             (
-                "both_attempts_timeout_returns_empty_without_crash",
+                "retries_with_last_window_after_first_nonzero_rc_and_recovers",
+                "/usr/bin/log",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [
+                    subprocess.CompletedProcess(["log"], 1, "", "transient logd err"),
+                    subprocess.CompletedProcess(
+                        ["log"],
+                        0,
+                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
+                        "",
+                    ),
+                ],
+                2,
+                1,
+                None,
+                "2026-12-27 21:00:25",
+                True,
+            ),
+            (
+                "both_attempts_timeout_raises_runtime_error",
+                "/usr/bin/log",
                 "2026-12-27 21:00:00",
                 "2026-12-27 21:00:25",
                 [
@@ -397,11 +422,67 @@ class CheckCoreAnswerTest(unittest.TestCase):
                 ],
                 2,
                 0,
+                "timeout",
                 "2026-12-27 21:00:25",
                 True,
             ),
             (
+                "both_attempts_nonzero_rc_raises_runtime_error",
+                "/usr/bin/log",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [
+                    subprocess.CompletedProcess(["log"], 1, "", "err1"),
+                    subprocess.CompletedProcess(["log"], 2, "", "err2"),
+                ],
+                2,
+                0,
+                "rc=2",
+                "2026-12-27 21:00:25",
+                True,
+            ),
+            (
+                "both_attempts_oserror_raises_runtime_error",
+                "/usr/bin/log",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [
+                    OSError("logd unavailable"),
+                    OSError("logd still unavailable"),
+                ],
+                2,
+                0,
+                "OSError",
+                "2026-12-27 21:00:25",
+                True,
+            ),
+            (
+                "missing_log_binary_raises_runtime_error",
+                "/nonexistent/ward/log",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [],
+                0,
+                0,
+                "not executable",
+                "2026-12-27 21:00:25",
+                False,
+            ),
+            (
+                "empty_stdout_with_zero_rc_returns_empty_list",
+                "/usr/bin/log",
+                "2026-12-27 21:00:00",
+                "2026-12-27 21:00:25",
+                [subprocess.CompletedProcess(["log"], 0, "", "")],
+                1,
+                0,
+                None,
+                "2026-12-27 21:00:25",
+                False,
+            ),
+            (
                 "falls_back_to_session_start_time_when_no_batch_start",
+                "/usr/bin/log",
                 "2026-12-27 21:00:00",
                 None,
                 [
@@ -414,21 +495,13 @@ class CheckCoreAnswerTest(unittest.TestCase):
                 ],
                 1,
                 1,
+                None,
                 "2026-12-27 21:00:00",
-                False,
-            ),
-            (
-                "nonzero_returncode_returns_empty",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [subprocess.CompletedProcess(["log"], 1, "", "err")],
-                1,
-                0,
-                "2026-12-27 21:00:25",
                 False,
             ),
             (
                 "ignores_non_json_filter_header_and_keeps_matching_ndjson",
+                "/usr/bin/log",
                 "2026-12-27 21:00:00",
                 "2026-12-27 21:00:25",
                 [
@@ -442,6 +515,7 @@ class CheckCoreAnswerTest(unittest.TestCase):
                 ],
                 1,
                 2,
+                None,
                 "2026-12-27 21:00:25",
                 False,
             ),
@@ -449,16 +523,19 @@ class CheckCoreAnswerTest(unittest.TestCase):
 
         for (
             label,
+            log_bin,
             session_start,
             batch_start,
             outcomes,
             expected_calls,
             expected_msgs,
+            expected_error_substring,
             expected_start_arg,
             expect_last_retry,
         ) in cases:
             with self.subTest(case=label):
                 mon = self.mod.SandboxNetworkMonitor()
+                mon._log_bin = log_bin
                 mon._start_time = session_start
                 mon._batch_start_time = batch_start
                 recorded: List[Tuple[List[str], float]] = []
@@ -471,9 +548,17 @@ class CheckCoreAnswerTest(unittest.TestCase):
                         raise nxt
                     return nxt
 
-                msgs = mon._query_log_show(("TOK_1",), runner=fake_run)
+                if expected_error_substring is not None:
+                    with self.assertRaises(RuntimeError) as ctx:
+                        mon._query_log_show(("TOK_1",), runner=fake_run)
+                    self.assertIn(expected_error_substring, str(ctx.exception))
+                else:
+                    msgs = mon._query_log_show(("TOK_1",), runner=fake_run)
+                    self.assertEqual(len(msgs), expected_msgs)
+
                 self.assertEqual(len(recorded), expected_calls)
-                self.assertEqual(len(msgs), expected_msgs)
+                if expected_calls == 0:
+                    continue
 
                 first_cmd, first_timeout = recorded[0]
                 self.assertIn("--no-backtrace", first_cmd)
@@ -498,6 +583,69 @@ class CheckCoreAnswerTest(unittest.TestCase):
                     )
                     retry_pred_idx = retry_cmd.index("--predicate")
                     self.assertIn('process == "kernel"', retry_cmd[retry_pred_idx + 1])
+
+    def test_run_all_fails_closed_when_log_show_verification_errors(self):
+        if sys.platform != "darwin":
+            self.skipTest("SandboxNetworkMonitor.flush is darwin-only")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = _make_fake_ward(
+                pathlib.Path(tmp),
+                """
+import json, sys
+if "--json" in sys.argv:
+    print(json.dumps({
+        "version": "0.0.0",
+        "days": 7,
+        "sessions": 1,
+        "actions": {"claude_code": 2, "codex": 0},
+        "counts": {"secret_files": 2, "secrets_in_context": 0, "destructive": 0, "network": 0},
+        "hosts": 0,
+        "rules_findings": 0,
+    }))
+else:
+    print("Read-only. Nothing left this Mac.")
+""",
+            )
+            mon = self.mod.SandboxNetworkMonitor()
+            mon._sync_barrier = lambda _tag, timeout=2.0: None
+            orig_flush = mon.flush
+
+            def fast_flush(*, watch_tokens=()):
+                return orig_flush(
+                    drain_delay=0.01,
+                    settle_delay=0.01,
+                    watch_tokens=watch_tokens,
+                )
+
+            def failing_log_show(_tokens):
+                raise RuntimeError(
+                    "macOS 'log show' failed to verify zero-network invariant (timeout after 15.0s)"
+                )
+
+            mon.flush = fast_flush
+            mon._query_log_show = failing_log_show
+
+            orig_wrap = self.mod.wrap_no_network_cmd
+            self.mod.wrap_no_network_cmd = lambda cmd, message_token=None: list(cmd)
+            try:
+                case1 = self.mod.build_cases()[0]
+                buf = io.StringIO()
+                rc = self.mod.run_all(
+                    fake,
+                    cases=[case1],
+                    stream=buf,
+                    enforce_network_sandbox=True,
+                    network_monitor=mon,
+                )
+            finally:
+                self.mod.wrap_no_network_cmd = orig_wrap
+
+            output = buf.getvalue()
+            self.assertEqual(rc, 1, f"expected fail-closed rc=1, got:\n{output}")
+            self.assertIn("FAIL [case 1/1] claude-secret-files", output)
+            self.assertIn("zero-network verification failed", output)
+            self.assertNotIn("PASS check-core-answer", output)
 
     def test_crash_report_detector_catches_spawned_pid_and_ignores_unrelated(self):
         with tempfile.TemporaryDirectory() as tmp:
