@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
 """Offline tests for flaky-host resilience in scripts/walk (audit timeout & nonzero browser exit)."""
-import importlib.machinery
-import importlib.util
-import math
 import os
 import pathlib
 import re
@@ -12,31 +9,19 @@ import sys
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-WALK_SCRIPT = ROOT / "scripts" / "walk"
-DEFAULT_TEST_TIMEOUT = 60.0
-DEFAULT_WAIT_TIMEOUT = 30.0
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
+from walk_test_helpers import (
+    DEFAULT_TEST_TIMEOUT,
+    DEFAULT_WAIT_TIMEOUT,
+    WALK_SCRIPT,
+    load_walk_module,
+    test_timeout,
+    wait_timeout,
+)
 
-def _parse_positive_timeout(env_name: str, default: float) -> float:
-    raw = os.environ.get(env_name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = float(raw)
-    except ValueError:
-        return default
-    if not math.isfinite(val) or val <= 0:
-        return default
-    return val
-
-
-def _test_timeout() -> float:
-    return _parse_positive_timeout("WARD_WALK_TEST_TIMEOUT", DEFAULT_TEST_TIMEOUT)
-
-
-def _wait_timeout() -> float:
-    return _parse_positive_timeout("WARD_WALK_WAIT_TIMEOUT", DEFAULT_WAIT_TIMEOUT)
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
     b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
@@ -49,20 +34,6 @@ LANDING_HTML = (
     "<pre>brew install whereisdw/ward/ward</pre>"
     "</body></html>"
 )
-
-
-def _load_walk_module():
-    prev = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        loader = importlib.machinery.SourceFileLoader("ward_walk_flaky_host_mod", str(WALK_SCRIPT))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        mod = importlib.util.module_from_spec(spec)
-        loader.exec_module(mod)
-        return mod
-    finally:
-        sys.dont_write_bytecode = prev
 
 
 def _make_exec(path: pathlib.Path, content: str) -> pathlib.Path:
@@ -104,7 +75,7 @@ class WalkFlakyHostTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=_test_timeout(),
+            timeout=test_timeout(),
         )
         return res, shot_dir
 
@@ -125,7 +96,7 @@ cp "{png_src}" "$shot"
         )
 
     def test_audit_timeout_env_parsing_table(self) -> None:
-        mod = _load_walk_module()
+        mod = load_walk_module()
         self.assertEqual(mod.DEFAULT_AUDIT_TIMEOUT, 120.0)
         cases = (
             (None, 120.0),
@@ -179,7 +150,7 @@ cp "{png_src}" "$shot"
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=_test_timeout(),
+                timeout=test_timeout(),
             )
             self.assertNotEqual(res.returncode, 0)
             self.assertNotIn("Traceback", res.stderr)
@@ -250,7 +221,7 @@ echo "ward installed: $HOME/.local/bin/ward"
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=_test_timeout(),
+                        timeout=test_timeout(),
                     )
                     self.assertNotEqual(res.returncode, 0)
                     self.assertNotIn("Traceback", res.stderr)
@@ -364,8 +335,8 @@ exit 2
         self.assertEqual(DEFAULT_TEST_TIMEOUT, 60.0)
         self.assertEqual(DEFAULT_WAIT_TIMEOUT, 30.0)
         env_specs = (
-            ("WARD_WALK_TEST_TIMEOUT", _test_timeout, 60.0),
-            ("WARD_WALK_WAIT_TIMEOUT", _wait_timeout, 30.0),
+            ("WARD_WALK_TEST_TIMEOUT", test_timeout, 60.0),
+            ("WARD_WALK_WAIT_TIMEOUT", wait_timeout, 30.0),
         )
         for env_name, fn, default in env_specs:
             cases = (
@@ -380,7 +351,7 @@ exit 2
                 ("inf", default),
                 ("-inf", default),
                 ("0.5", 0.5),
-                ("45", 45.0),
+                (" 45 ", 45.0),
                 ("90.5", 90.5),
             )
             old = os.environ.get(env_name)

@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests verifying PNG screenshot capture for every visited web screen in scripts/walk."""
-import importlib.machinery
-import importlib.util
 import json
-import math
 import os
 import pathlib
 import re
@@ -14,31 +11,17 @@ import sys
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-WALK_SCRIPT = ROOT / "scripts" / "walk"
-DEFAULT_TEST_TIMEOUT = 60.0
-DEFAULT_WAIT_TIMEOUT = 30.0
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
-
-def _parse_positive_timeout(env_name: str, default: float) -> float:
-    raw = os.environ.get(env_name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = float(raw)
-    except ValueError:
-        return default
-    if not math.isfinite(val) or val <= 0:
-        return default
-    return val
-
-
-def _test_timeout() -> float:
-    return _parse_positive_timeout("WARD_WALK_TEST_TIMEOUT", DEFAULT_TEST_TIMEOUT)
-
-
-def _wait_timeout() -> float:
-    return _parse_positive_timeout("WARD_WALK_WAIT_TIMEOUT", DEFAULT_WAIT_TIMEOUT)
+from walk_test_helpers import (
+    WALK_SCRIPT,
+    grandchild_sleep_seconds,
+    load_walk_module,
+    test_timeout,
+    wait_timeout,
+)
 
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
@@ -135,7 +118,7 @@ class WalkWebScreenshotsTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=_test_timeout(),
+            timeout=test_timeout(),
         )
         return res, shot_dir
 
@@ -286,11 +269,11 @@ for a in sys.argv[1:]:
 
     def test_run_with_first_output_exits_cleanly_table(self) -> None:
         """run_with_first_output must not hang after child exit even if a grandchild holds stdout/PTY open."""
-        loader = importlib.machinery.SourceFileLoader("ward_walk_shots_mod", str(WALK_SCRIPT))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        walk_mod = importlib.util.module_from_spec(spec)
-        loader.exec_module(walk_mod)
+        walk_mod = load_walk_module()
+        wait_budget = wait_timeout()
+        grandchild_sleep = grandchild_sleep_seconds(wait_budget)
+        self.assertGreater(grandchild_sleep, wait_budget)
+        self.assertGreaterEqual(grandchild_sleep, 120.0)
 
         cases = [
             (
@@ -322,7 +305,7 @@ for a in sys.argv[1:]:
                 True,
                 (
                     "import pathlib, subprocess, sys; "
-                    "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)']); "
+                    f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep({grandchild_sleep:g})']); "
                     "pathlib.Path(sys.argv[1]).write_text(str(p.pid), encoding='utf-8'); "
                     "print('parent-done')"
                 ),
@@ -335,7 +318,7 @@ for a in sys.argv[1:]:
                 False,
                 (
                     "import pathlib, subprocess, sys; "
-                    "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)']); "
+                    f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep({grandchild_sleep:g})']); "
                     "pathlib.Path(sys.argv[1]).write_text(str(p.pid), encoding='utf-8'); "
                     "print('pipe-parent-done')"
                 ),
@@ -353,7 +336,7 @@ for a in sys.argv[1:]:
                         rc, out, err, first_ms = walk_mod.run_with_first_output(
                             [sys.executable, "-c", code, str(pid_file)],
                             dict(os.environ),
-                            timeout=_wait_timeout(),
+                            timeout=wait_budget,
                             stderr_pty=stderr_pty,
                         )
                     finally:
@@ -370,43 +353,44 @@ for a in sys.argv[1:]:
                         self.assertIn(expected_err, err)
                     self.assertGreaterEqual(first_ms, 0)
 
-    def test_walk_test_timeout_env_parsing_table(self) -> None:
-        self.assertEqual(DEFAULT_TEST_TIMEOUT, 60.0)
-        self.assertEqual(DEFAULT_WAIT_TIMEOUT, 30.0)
-        env_specs = (
-            ("WARD_WALK_TEST_TIMEOUT", _test_timeout, 60.0),
-            ("WARD_WALK_WAIT_TIMEOUT", _wait_timeout, 30.0),
+    def test_grandchild_sleep_exceeds_wait_timeout_table(self) -> None:
+        """Grandchild sleep must always exceed wait_timeout so an EOF-hang regression times out instead of passing."""
+        env_cases = (
+            (None, 30.0, 120.0),
+            ("", 30.0, 120.0),
+            ("0", 30.0, 120.0),
+            ("-5", 30.0, 120.0),
+            ("bad", 30.0, 120.0),
+            ("0.5", 0.5, 120.0),
+            ("10", 10.0, 120.0),
+            ("30", 30.0, 120.0),
+            ("60", 60.0, 240.0),
+            ("120", 120.0, 480.0),
         )
-        for env_name, fn, default in env_specs:
-            cases = (
-                (None, default),
-                ("", default),
-                ("   ", default),
-                ("not-a-number", default),
-                ("0", default),
-                ("-1", default),
-                ("-10.5", default),
-                ("nan", default),
-                ("inf", default),
-                ("-inf", default),
-                ("0.5", 0.5),
-                ("45", 45.0),
-                ("90.5", 90.5),
-            )
-            old = os.environ.get(env_name)
-            try:
-                for raw, expected in cases:
-                    with self.subTest(env=env_name, raw=raw):
-                        if raw is None:
-                            os.environ.pop(env_name, None)
-                        else:
-                            os.environ[env_name] = raw
-                        self.assertEqual(fn(), expected)
-            finally:
-                if old is None:
-                    os.environ.pop(env_name, None)
-                else:
-                    os.environ[env_name] = old
+        old = os.environ.get("WARD_WALK_WAIT_TIMEOUT")
+        try:
+            for raw, expected_budget, expected_sleep in env_cases:
+                with self.subTest(raw=raw):
+                    if raw is None:
+                        os.environ.pop("WARD_WALK_WAIT_TIMEOUT", None)
+                    else:
+                        os.environ["WARD_WALK_WAIT_TIMEOUT"] = raw
+                    budget = wait_timeout()
+                    sleep_sec = grandchild_sleep_seconds(budget)
+                    self.assertEqual(budget, expected_budget)
+                    self.assertEqual(sleep_sec, expected_sleep)
+                    self.assertGreater(sleep_sec, budget)
+                    self.assertGreaterEqual(sleep_sec, budget * 4.0)
+        finally:
+            if old is None:
+                os.environ.pop("WARD_WALK_WAIT_TIMEOUT", None)
+            else:
+                os.environ["WARD_WALK_WAIT_TIMEOUT"] = old
+
+        for bad_budget in (0.0, -1.0, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(bad_budget=bad_budget):
+                with self.assertRaises(ValueError):
+                    grandchild_sleep_seconds(bad_budget)
 
 
 if __name__ == "__main__":
