@@ -448,6 +448,67 @@ class MiseAquaGuideTests(unittest.TestCase):
                 self.assertIn(token, scope_sec)
 
     def test_lidnight_pro_l2_note_and_ward_pro_guard(self) -> None:
+        def find_compatibility_violations(note_text: str) -> list[str]:
+            lowered = note_text.lower()
+            violations: list[str] = []
+            if not re.search(r"\bapple\s+silicon\s+macbooks?\s+only\b", lowered):
+                violations.append("missing 'Apple Silicon MacBooks only' restriction")
+            if "macos 13+" not in lowered:
+                violations.append("missing 'macOS 13+' requirement")
+            if not re.search(
+                r"\bintel\s+macs?\s+(?:are\s+)?not\s+supported\b|\bno\s+intel\b",
+                lowered,
+            ):
+                violations.append("missing explicit Intel Mac non-support disclosure")
+            if re.search(
+                r"\b(?:on|for)\s+macos\b|\ball\s+macbooks?\b|\bany\s+mac\b|\bintel\s+and\s+apple\s+silicon\b|\bapple\s+silicon\s+and\s+intel\b",
+                lowered,
+            ):
+                violations.append("contains unqualified macOS or Intel-inclusive claim")
+            return violations
+
+        compat_cases = (
+            (
+                "unqualified_on_macos",
+                "Running agents overnight on macOS with the lid closed? Lidnight Pro (one-time purchase) keeps your MacBook awake.",
+                True,
+            ),
+            (
+                "apple_silicon_without_intel_exclusion",
+                "Lidnight Pro (one-time purchase; Apple Silicon MacBooks only, macOS 13+) keeps your MacBook awake.",
+                True,
+            ),
+            (
+                "intel_exclusion_without_apple_silicon",
+                "Lidnight Pro (one-time purchase; macOS 13+, Intel Macs not supported) keeps your MacBook awake.",
+                True,
+            ),
+            (
+                "missing_macos_13_plus",
+                "Lidnight Pro (one-time purchase; Apple Silicon MacBooks only, Intel Macs not supported) keeps your MacBook awake.",
+                True,
+            ),
+            (
+                "claims_intel_and_apple_silicon",
+                "Lidnight Pro (one-time purchase; Apple Silicon and Intel Macs, macOS 13+, Intel Macs not supported) keeps your MacBook awake.",
+                True,
+            ),
+            (
+                "valid_comma_disclosure",
+                "Running agents overnight on an Apple Silicon MacBook with the lid closed? Lidnight Pro (one-time purchase; Apple Silicon MacBooks only, macOS 13+, Intel Macs not supported) keeps your MacBook awake.",
+                False,
+            ),
+            (
+                "valid_parenthetical_disclosure",
+                "Lidnight Pro (one-time purchase; Apple Silicon MacBooks only (macOS 13+; Intel Macs are not supported)) keeps your MacBook awake.",
+                False,
+            ),
+        )
+        for case_name, sample, expect_violation in compat_cases:
+            with self.subTest(compat_case=case_name):
+                hits = find_compatibility_violations(sample)
+                self.assertEqual(bool(hits), expect_violation, msg=f"{case_name}: {hits}")
+
         raw_html = GUIDE.read_text(encoding="utf-8")
         self.assertIsNone(
             re.search(r"\bward[\s-]+pro\b", raw_html, flags=re.IGNORECASE),
@@ -487,6 +548,9 @@ class MiseAquaGuideTests(unittest.TestCase):
             "free (MIT)",
             "separate Mac app",
             "one-time purchase",
+            "Apple Silicon MacBooks only",
+            "macOS 13+",
+            "Intel Macs not supported",
             "lid closed",
         ):
             self.assertIn(
@@ -494,6 +558,11 @@ class MiseAquaGuideTests(unittest.TestCase):
                 note_plain.lower(),
                 f"Lidnight Pro L2 note missing factual separation token {token!r}",
             )
+        self.assertEqual(
+            find_compatibility_violations(note_plain),
+            [],
+            f"Lidnight Pro L2 note failed compatibility disclosure rule: {note_plain!r}",
+        )
         self.assertIn(
             'ward audit <span class="flag">--since-last</span>',
             note_html,
