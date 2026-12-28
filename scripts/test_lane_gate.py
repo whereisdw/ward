@@ -121,9 +121,9 @@ class LaneGateTests(unittest.TestCase):
 
     def test_each_step_gets_its_own_timeout_budget(self):
         res = self.run_gate(
-            cargo_cmd="sleep 2.0; echo 'test fake::ok ... ok'",
-            unittest_cmd="sleep 2.0; echo 'test_ok (test_fake.FakeCase.test_ok) ... ok' >&2",
-            step_timeout="3.5",
+            cargo_cmd="sleep 4.0; echo 'test fake::ok ... ok'",
+            unittest_cmd="sleep 4.0; echo 'test_ok (test_fake.FakeCase.test_ok) ... ok' >&2",
+            step_timeout="7.0",
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertRegex(
