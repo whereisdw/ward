@@ -447,6 +447,59 @@ class MiseAquaGuideTests(unittest.TestCase):
             with self.subTest(scope_token=token):
                 self.assertIn(token, scope_sec)
 
+    def test_lidnight_pro_l2_note_and_ward_pro_guard(self) -> None:
+        raw_html = GUIDE.read_text(encoding="utf-8")
+        self.assertIsNone(
+            re.search(r"\bward[\s-]+pro\b", raw_html, flags=re.IGNORECASE),
+            "Guide must never contain unreleased ward Pro wording",
+        )
+        article_match = re.search(
+            r"<article\b[^>]*>(.*?)</article>", raw_html, flags=re.DOTALL | re.IGNORECASE
+        )
+        self.assertIsNotNone(article_match, "Expected <article> block")
+        assert article_match is not None
+        article_html = article_match.group(1)
+
+        faq_match = re.search(
+            r'<section\b[^>]*\bid="faq"[^>]*>', article_html, flags=re.IGNORECASE
+        )
+        self.assertIsNotNone(faq_match, 'Expected <section id="faq"> inside <article>')
+        assert faq_match is not None
+        before_faq = article_html[: faq_match.start()]
+
+        l2_url = "https://lidnight.app/en/buy/?from=ward-audit"
+        link_re = re.compile(
+            rf'<a\s+href="{re.escape(l2_url)}"[^>]*>Lidnight Pro</a>'
+        )
+        matching_ps = [
+            p_html
+            for p_html in re.findall(r"<p\b[^>]*>(.*?)</p>", before_faq, flags=re.DOTALL)
+            if link_re.search(p_html)
+        ]
+        self.assertEqual(
+            len(matching_ps),
+            1,
+            "Expected exactly one Lidnight Pro L2 <p> note inside <article> before #faq",
+        )
+        note_html = matching_ps[0]
+        note_plain = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", "", note_html)).split())
+        for token in (
+            "free (MIT)",
+            "separate Mac app",
+            "one-time purchase",
+            "lid closed",
+        ):
+            self.assertIn(
+                token.lower(),
+                note_plain.lower(),
+                f"Lidnight Pro L2 note missing factual separation token {token!r}",
+            )
+        self.assertIn(
+            'ward audit <span class="flag">--since-last</span>',
+            note_html,
+            'Lidnight Pro L2 note must wrap --since-last in <span class="flag">',
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
