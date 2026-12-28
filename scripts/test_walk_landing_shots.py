@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
 """Offline tests for landing multi-viewport screenshots (1280x900, 1280x2200, 390x844) in scripts/walk."""
-import base64
-import importlib.machinery
-import importlib.util
 import json
 import os
 import pathlib
@@ -14,8 +11,18 @@ import sys
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-WALK_SCRIPT = ROOT / "scripts" / "walk"
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from walk_test_helpers import (
+    DEFAULT_TEST_TIMEOUT,
+    DEFAULT_WAIT_TIMEOUT,
+    WALK_SCRIPT,
+    load_walk_module,
+    test_timeout,
+    wait_timeout,
+)
 
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
@@ -35,20 +42,6 @@ def _make_exec(path: pathlib.Path, content: str) -> pathlib.Path:
     path.write_text(content, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return path
-
-
-def _load_walk_module():
-    prev = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        loader = importlib.machinery.SourceFileLoader("ward_walk_landing_shots_mod", str(WALK_SCRIPT))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        mod = importlib.util.module_from_spec(spec)
-        loader.exec_module(mod)
-        return mod
-    finally:
-        sys.dont_write_bytecode = prev
 
 
 def _fake_png(width: int, height: int) -> bytes:
@@ -154,7 +147,7 @@ class WalkLandingShotsTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=test_timeout(),
         )
         return res, shot_dir
 
@@ -303,7 +296,7 @@ for a in sys.argv[1:]:
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=test_timeout(),
         )
         return res, shot_dir, cli_log, cdp_log, landing_page.as_uri()
 
@@ -372,7 +365,7 @@ for a in sys.argv[1:]:
                     self.assertIn(expected, res.stdout.lower())
 
     def test_use_cdp_for_viewport_decision_table(self) -> None:
-        mod = _load_walk_module()
+        mod = load_walk_module()
         cases = (
             ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 390, None, True),
             ("/Applications/Chromium.app/Contents/MacOS/Chromium", 390, None, True),
@@ -449,7 +442,7 @@ for a in sys.argv[1:]:
                         env=env,
                         capture_output=True,
                         text=True,
-                        timeout=20,
+                        timeout=test_timeout(),
                     )
                     self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
                     self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
@@ -495,7 +488,7 @@ def run_exchange(p2c_r, p2c_w, c2p_r, c2p_w, payload):
     err = proc.stderr.read() if proc.stderr is not None else b""
     if proc.stderr is not None:
         proc.stderr.close()
-    rc = proc.wait(timeout=10)
+    rc = proc.wait(timeout={wait_timeout()!r})
     assert rc == 0, f"child exited {{rc}}: {{err!r}}"
     assert reply == b"ack:" + payload, f"unexpected reply {{reply!r}} for {{payload!r}}"
 
@@ -545,7 +538,7 @@ print("FD34_OK")
             [sys.executable, "-c", harness],
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=test_timeout(),
         )
         self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
         self.assertIn("FD34_OK", res.stdout)
@@ -594,7 +587,7 @@ out = mod._capture_screenshot_cdp(
     pathlib.Path({str(shot_path)!r}),
     390,
     844,
-    20.0,
+    {wait_timeout()!r},
 )
 print(out)
 """
@@ -602,7 +595,7 @@ print(out)
                 [sys.executable, "-c", harness],
                 capture_output=True,
                 text=True,
-                timeout=20,
+                timeout=test_timeout(),
             )
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             self.assertTrue(shot_path.is_file(), msg=f"missing screenshot: {shot_path}")
@@ -610,6 +603,44 @@ print(out)
             self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
             w, h = struct.unpack(">II", data[16:24])
             self.assertEqual((w, h), (390, 844))
+
+    def test_walk_landing_timeout_env_parsing_table(self) -> None:
+        self.assertEqual(DEFAULT_TEST_TIMEOUT, 60.0)
+        self.assertEqual(DEFAULT_WAIT_TIMEOUT, 30.0)
+        env_specs = (
+            ("WARD_WALK_TEST_TIMEOUT", test_timeout, 60.0),
+            ("WARD_WALK_WAIT_TIMEOUT", wait_timeout, 30.0),
+        )
+        for env_name, fn, default in env_specs:
+            cases = (
+                (None, default),
+                ("", default),
+                ("   ", default),
+                ("not-a-number", default),
+                ("0", default),
+                ("-1", default),
+                ("-10.5", default),
+                ("nan", default),
+                ("inf", default),
+                ("-inf", default),
+                ("0.5", 0.5),
+                (" 45 ", 45.0),
+                ("90.5", 90.5),
+            )
+            old = os.environ.get(env_name)
+            try:
+                for raw, expected in cases:
+                    with self.subTest(env=env_name, raw=raw):
+                        if raw is None:
+                            os.environ.pop(env_name, None)
+                        else:
+                            os.environ[env_name] = raw
+                        self.assertEqual(fn(), expected)
+            finally:
+                if old is None:
+                    os.environ.pop(env_name, None)
+                else:
+                    os.environ[env_name] = old
 
 
 if __name__ == "__main__":
