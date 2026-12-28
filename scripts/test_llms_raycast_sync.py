@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Verify docs/llms.txt and docs/llms-full.txt Raycast Store & mise/Cargo symlink sync."""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import unittest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+LLMS_TXT_PATH = REPO_ROOT / "docs" / "llms.txt"
+LLMS_FULL_PATH = REPO_ROOT / "docs" / "llms-full.txt"
+
+SCHEME = "https://"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
+RAYCAST_GUIDE_URL = f"{SCHEME}whereisdw.github.io/ward/raycast-ai-agent-audit/"
+
+
+def _find_raycast_install_violations(line: str) -> list[str]:
+    violations: list[str] = []
+    if RAYCAST_STORE_URL not in line:
+        return ["missing_store_url"]
+    before_store = line.split(RAYCAST_STORE_URL, 1)[0]
+    before_lower = before_store.lower()
+    if not ("ward cli" in before_lower and "first" in before_lower):
+        violations.append("missing_or_late_cli_prereq")
+    if "one click" not in line.lower():
+        violations.append("missing_one_click_phrase")
+    if not (
+        "mise" in before_lower
+        and "cargo" in before_lower
+        and "symlink" in before_lower
+        and "~/.local/bin/ward" in before_store
+    ):
+        violations.append("missing_or_late_mise_cargo_symlink_prereq")
+    return violations
+
+
+def _find_guide7_violations(line: str) -> list[str]:
+    violations: list[str] = []
+    if RAYCAST_GUIDE_URL not in line:
+        violations.append("missing_guide_url")
+    if "npm run dev" in line.lower():
+        violations.append("stale_npm_run_dev_only")
+    if RAYCAST_STORE_URL not in line:
+        violations.append("missing_store_url")
+        return violations
+    before_store = line.split(RAYCAST_STORE_URL, 1)[0]
+    before_lower = before_store.lower()
+    if not ("local `ward` cli" in before_lower or "local ward cli" in before_lower):
+        violations.append("missing_or_late_local_cli_prereq")
+    if "one click" not in line.lower():
+        violations.append("missing_one_click_phrase")
+    if not (
+        "mise" in before_lower
+        and "cargo" in before_lower
+        and "symlink" in before_lower
+        and "~/.local/bin/ward" in before_store
+    ):
+        violations.append("missing_or_late_mise_cargo_symlink_prereq")
+    return violations
+
+
+class LlmsRaycastSyncTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.llms_txt = LLMS_TXT_PATH.read_text(encoding="utf-8")
+        cls.llms_full = LLMS_FULL_PATH.read_text(encoding="utf-8")
+
+    def _extract_line(self, text: str, prefix: str, label: str) -> str:
+        matches = [line for line in text.splitlines() if line.startswith(prefix)]
+        self.assertEqual(len(matches), 1, msg=f"Expected 1 line starting with {prefix!r} in {label}")
+        return matches[0]
+
+    def test_llms_txt_raycast_install_includes_cli_and_symlink_prereqs(self) -> None:
+        section_match = re.search(
+            r"Raycast extension \(macOS\):(.*?)(?=\n## |\Z)",
+            self.llms_txt,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(section_match, msg="Missing Raycast extension (macOS) block in docs/llms.txt")
+        assert section_match is not None
+        block = section_match.group(1)
+
+        store_lines = [line for line in block.splitlines() if RAYCAST_STORE_URL in line]
+        self.assertEqual(len(store_lines), 1, msg="Expected 1 Raycast Store install line in docs/llms.txt")
+        store_line = store_lines[0]
+        self.assertEqual(
+            _find_raycast_install_violations(store_line),
+            [],
+            msg=f"docs/llms.txt Raycast install line failed sync check: {store_line!r}",
+        )
+
+    def test_llms_full_raycast_install_includes_cli_and_symlink_prereqs(self) -> None:
+        install_line = self._extract_line(
+            self.llms_full,
+            "- **Raycast extension (macOS)**",
+            "docs/llms-full.txt",
+        )
+        self.assertEqual(
+            _find_raycast_install_violations(install_line),
+            [],
+            msg=f"docs/llms-full.txt Raycast install line failed sync check: {install_line!r}",
+        )
+
+    def test_llms_full_guide_7_uses_raycast_store_and_drops_npm_run_dev(self) -> None:
+        guide7_line = self._extract_line(
+            self.llms_full,
+            "7. **Raycast extension AI agent audit guide**",
+            "docs/llms-full.txt",
+        )
+        self.assertEqual(
+            _find_guide7_violations(guide7_line),
+            [],
+            msg=f"docs/llms-full.txt guide 7 failed sync check: {guide7_line!r}",
+        )
+
+    def test_regression_detectors_fail_when_required_phrases_removed(self) -> None:
+        install_cases = (
+            (
+                "missing_symlink_guidance",
+                f"- Install the ward CLI first (`brew install whereisdw/ward/ward`), then install in one click from the official Raycast Store: {RAYCAST_STORE_URL}",
+                ["missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+            (
+                "symlink_after_store_url",
+                f"- Install the ward CLI first, then install in one click from {RAYCAST_STORE_URL} (symlink mise or Cargo to ~/.local/bin/ward).",
+                ["missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+            (
+                "missing_cli_prereq",
+                f"- Symlink mise or Cargo to ~/.local/bin/ward, then install in one click from {RAYCAST_STORE_URL}",
+                ["missing_or_late_cli_prereq"],
+            ),
+            (
+                "missing_store_url",
+                "- Install the ward CLI first (symlink mise or Cargo to ~/.local/bin/ward).",
+                ["missing_store_url"],
+            ),
+        )
+        for name, sample, expected in install_cases:
+            with self.subTest(install_case=name):
+                self.assertEqual(_find_raycast_install_violations(sample), expected)
+
+        guide7_cases = (
+            (
+                "stale_npm_run_dev_only",
+                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Setting up `whereisdw/raycast-ward` (`npm run dev`) on macOS.",
+                ["stale_npm_run_dev_only", "missing_store_url"],
+            ),
+            (
+                "npm_run_dev_left_alongside_store_url",
+                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Install local `ward` CLI first (mise/Cargo symlink `~/.local/bin/ward`), then one click from {RAYCAST_STORE_URL} (`npm run dev`).",
+                ["stale_npm_run_dev_only"],
+            ),
+            (
+                "missing_local_cli_prereq",
+                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Symlink mise or Cargo to `~/.local/bin/ward` and install in one click from {RAYCAST_STORE_URL}.",
+                ["missing_or_late_local_cli_prereq"],
+            ),
+            (
+                "missing_symlink_in_guide7",
+                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Installing the local `ward` CLI first and then installing in one click from {RAYCAST_STORE_URL}.",
+                ["missing_or_late_mise_cargo_symlink_prereq"],
+            ),
+        )
+        for name, sample, expected in guide7_cases:
+            with self.subTest(guide7_case=name):
+                self.assertEqual(_find_guide7_violations(sample), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
