@@ -292,6 +292,57 @@ class HomebrewJsonGuideTest(unittest.TestCase):
             msg="--since-last inside Lidnight Pro note must use <span class=\"flag\">",
         )
 
+    def test_homebrew_install_raycast_store_requires_local_ward_cli_first(self) -> None:
+        sec_match = re.search(
+            r'<section\b[^>]*\bid="homebrew-install"[^>]*>(.*?)</section>',
+            self.html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(sec_match, msg='missing <section id="homebrew-install">')
+        assert sec_match is not None
+        section = sec_match.group(1)
+
+        cargo_cmd = "cargo install --git https://github.com/whereisdw/ward"
+        store_url = "https" + "://raycast.com/dawon_lee/ward-audit"
+        store_href = f'href="{store_url}"'
+        guide_href = 'href="../raycast-ai-agent-audit/"'
+        prereq = "after installing the local ward CLI"
+        note_marker = '<p class="note">'
+
+        self.assertIn(cargo_cmd, section, msg="#homebrew-install missing cargo install command")
+        self.assertIn(store_href, section, msg="#homebrew-install missing official Raycast Store link")
+        self.assertIn(note_marker, section, msg="#homebrew-install missing .note disclosure")
+        self.assertLess(
+            section.index(cargo_cmd),
+            section.index(store_href),
+            msg="Raycast Store link must appear right below cargo install --git in #homebrew-install",
+        )
+        self.assertLess(
+            section.index(store_href),
+            section.index(note_marker),
+            msg="Raycast Store link must appear before the .note disclosure in #homebrew-install",
+        )
+
+        paragraphs = re.findall(r"<p\b[^>]*>.*?</p>", section, flags=re.DOTALL | re.IGNORECASE)
+        raycast_ps = [p for p in paragraphs if store_href in p]
+        self.assertEqual(len(raycast_ps), 1, msg="expected 1 Raycast Store paragraph in #homebrew-install")
+        raycast_p = raycast_ps[0]
+        self.assertIn(
+            prereq,
+            raycast_p,
+            msg=f"Raycast Store paragraph must contain {prereq!r}",
+        )
+        self.assertIn(
+            guide_href,
+            raycast_p,
+            msg="Raycast Store paragraph must link to ../raycast-ai-agent-audit/",
+        )
+        self.assertLess(
+            raycast_p.index(prereq),
+            raycast_p.index(store_href),
+            msg="Raycast Store paragraph must state 'after installing the local ward CLI' before the Store link",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

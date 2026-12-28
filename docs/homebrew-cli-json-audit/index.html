@@ -340,6 +340,7 @@
         <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Intel Mac, Linux, or any platform with Rust</strong> — build from source (prebuilt releases target Apple Silicon only):</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Raycast extension on macOS</strong> — after installing the local ward CLI above, install the official extension in one click from the <a href="https://raycast.com/dawon_lee/ward-audit">Raycast Store</a> (see the <a href="../raycast-ai-agent-audit/">Raycast guide</a> for setup details).</p>
         <p class="note">
           <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. Every matched secret value is printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit <span class="flag">--since-last</span></code>.
         </p>
