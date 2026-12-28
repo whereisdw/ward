@@ -33,6 +33,9 @@ ROOT = SCRIPTS_DIR.parent
 RAYCAST_GUIDE = ROOT / "docs" / "raycast-ai-agent-audit" / "index.html"
 MAIN_RS = ROOT / "src" / "main.rs"
 README_MD = ROOT / "README.md"
+SCHEME = "https" + "://"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
+RAYCAST_REPO_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
 
 
 def _section_html(html: str, section_id: str) -> str:
@@ -55,6 +58,28 @@ class RaycastGuideTests(unittest.TestCase):
         cls.plain = _plain_text(RAYCAST_GUIDE)
         cls.main_rs = MAIN_RS.read_text(encoding="utf-8")
         cls.readme = README_MD.read_text(encoding="utf-8")
+
+    def test_raycast_store_one_click_install_and_source_fallback(self) -> None:
+        section = _section_html(self.html, "raycast-install")
+        store_href = f'href="{RAYCAST_STORE_URL}"'
+        repo_href = f'href="{RAYCAST_REPO_URL}"'
+        clone_cmd = (
+            "gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward "
+            "&amp;&amp; npm install &amp;&amp; npm run dev"
+        )
+        self.assertIn(store_href, section, msg="#raycast-install missing official Raycast Store link")
+        self.assertIn(repo_href, section, msg="#raycast-install missing whereisdw/raycast-ward source link")
+        self.assertIn(clone_cmd, section, msg="#raycast-install missing local dev clone command")
+        self.assertLess(
+            section.index(store_href),
+            section.index(repo_href),
+            msg="#raycast-install must present the official Raycast Store install before the source repo",
+        )
+        self.assertLess(
+            section.index(store_href),
+            section.index(clone_cmd),
+            msg="#raycast-install must present the official Raycast Store install before gh repo clone",
+        )
 
     def test_cli_install_mise_and_platform_scope(self) -> None:
         section = _section_html(self.html, "cli-install")
@@ -296,6 +321,7 @@ class RaycastGuideTests(unittest.TestCase):
 
         combined_ld = " ".join(combined_ld_parts)
         for token in (
+            RAYCAST_STORE_URL,
             "whereisdw/raycast-ward",
             "npm run dev",
             "Audit AI Agents",
@@ -317,6 +343,16 @@ class RaycastGuideTests(unittest.TestCase):
             with self.subTest(faq_token=token):
                 self.assertIn(token, combined_ld)
                 self.assertIn(token, faq_plain)
+        self.assertLess(
+            combined_ld.index(RAYCAST_STORE_URL),
+            combined_ld.index("whereisdw/raycast-ward"),
+            msg="FAQPage JSON-LD must list the official Raycast Store URL before whereisdw/raycast-ward",
+        )
+        self.assertLess(
+            faq_plain.index(RAYCAST_STORE_URL),
+            faq_plain.index("whereisdw/raycast-ward"),
+            msg="Visible #faq must list the official Raycast Store URL before whereisdw/raycast-ward",
+        )
 
         lower_all = (combined_ld + " " + faq_plain).lower()
         for forbidden in (
