@@ -81,6 +81,50 @@ class RaycastGuideTests(unittest.TestCase):
             msg="#raycast-install must present the official Raycast Store install before gh repo clone",
         )
 
+    def test_meta_and_tech_article_descriptions_feature_raycast_store(self) -> None:
+        meta_patterns = {
+            "meta_description": r'<meta\s+name="description"\s+content="([^"]+)"',
+            "og_description": r'<meta\s+property="og:description"\s+content="([^"]+)"',
+            "twitter_description": r'<meta\s+name="twitter:description"\s+content="([^"]+)"',
+        }
+        descriptions: dict[str, str] = {}
+        for label, pattern in meta_patterns.items():
+            m = re.search(pattern, self.html)
+            self.assertIsNotNone(m, msg=f"missing {label} in {RAYCAST_GUIDE.relative_to(ROOT)}")
+            assert m is not None
+            descriptions[label] = html_lib.unescape(m.group(1))
+
+        ld_blocks = [
+            json.loads(block)
+            for block in re.findall(
+                r'<script\s+type="application/ld\+json">(.*?)</script>',
+                self.html,
+                flags=re.DOTALL,
+            )
+        ]
+        tech_articles = [b for b in ld_blocks if b.get("@type") == "TechArticle"]
+        self.assertEqual(len(tech_articles), 1, msg="expected exactly 1 TechArticle JSON-LD block")
+        tech_desc = tech_articles[0].get("description", "")
+        self.assertTrue(tech_desc, msg="TechArticle JSON-LD description must be non-empty")
+        descriptions["tech_article_description"] = tech_desc
+
+        required_tokens = (
+            "Raycast Store",
+            "1-click install",
+            "Claude Code",
+            "Codex",
+            "read-only",
+            "[masked]",
+        )
+        for label, desc in descriptions.items():
+            for token in required_tokens:
+                with self.subTest(field=label, token=token):
+                    self.assertIn(
+                        token.lower(),
+                        desc.lower(),
+                        msg=f"{label} missing required CTR/keyword token {token!r}: {desc!r}",
+                    )
+
     def test_cli_install_mise_and_platform_scope(self) -> None:
         section = _section_html(self.html, "cli-install")
         for token in (
