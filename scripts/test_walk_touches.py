@@ -11,8 +11,12 @@ import tarfile
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-WALK_SCRIPT = ROOT / "scripts" / "walk"
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from walk_test_helpers import ROOT, WALK_SCRIPT, assert_subprocess_uses_test_timeout, test_timeout
+
 INSTALL_SCRIPT = ROOT / "install.sh"
 MAIN_RS = ROOT / "src" / "main.rs"
 README_MD = ROOT / "README.md"
@@ -46,6 +50,24 @@ def _make_exec(path: pathlib.Path, content: str) -> pathlib.Path:
 
 
 class WalkTouchesTests(unittest.TestCase):
+    def _run_install_sh(self, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["sh", str(INSTALL_SCRIPT)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=test_timeout(),
+        )
+
+    def _run_walk(self, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(WALK_SCRIPT)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=test_timeout(),
+        )
+
     def test_install_sh_runs_ward_audit_in_one_touch(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-test-install-") as td:
             tmp = pathlib.Path(td)
@@ -87,13 +109,13 @@ shutil.copyfile(src, out)
             env["HOME"] = str(fake_home)
             env["PATH"] = f"{bin_dir}:{env.get('PATH', '/usr/bin:/bin')}"
 
-            res = subprocess.run(["sh", str(INSTALL_SCRIPT)], env=env, capture_output=True, text=True, timeout=20)
+            res = self._run_install_sh(env)
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             self.assertIn("FAKE_WARD_AUDIT_RAN:audit", res.stdout)
 
             env_skip = dict(env)
             env_skip["WARD_SKIP_AUDIT"] = "1"
-            res_skip = subprocess.run(["sh", str(INSTALL_SCRIPT)], env=env_skip, capture_output=True, text=True, timeout=20)
+            res_skip = self._run_install_sh(env_skip)
             self.assertEqual(res_skip.returncode, 0, msg=f"stdout={res_skip.stdout!r} stderr={res_skip.stderr!r}")
             self.assertNotIn("FAKE_WARD_AUDIT_RAN:audit", res_skip.stdout)
 
@@ -165,13 +187,7 @@ else:
             env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
             env["WARD_BIN"] = str(fake_ward)
 
-            res = subprocess.run(
-                [sys.executable, str(WALK_SCRIPT)],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=20,
-            )
+            res = self._run_walk(env)
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
 
             touches: dict[str, int] = {}
@@ -192,6 +208,11 @@ else:
                 3,
                 msg=f"expected <= 3 touches from landing to pre-checkout, got {total_to_checkout}: {touches}",
             )
+
+    def test_subprocesses_receive_env_timeout_table(self) -> None:
+        env = dict(os.environ)
+        assert_subprocess_uses_test_timeout(self, lambda: self._run_install_sh(env))
+        assert_subprocess_uses_test_timeout(self, lambda: self._run_walk(env))
 
 
 if __name__ == "__main__":

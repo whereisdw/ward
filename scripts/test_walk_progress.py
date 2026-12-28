@@ -7,10 +7,22 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-WALK_SCRIPT = ROOT / "scripts" / "walk"
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from walk_test_helpers import (
+    WALK_SCRIPT,
+    assert_subprocess_uses_test_timeout,
+    load_walk_module,
+    test_timeout,
+    wait_timeout,
+)
 
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
@@ -141,26 +153,21 @@ esac
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=test_timeout(),
         )
         return res, shot_dir
 
-    def test_run_with_first_output_measures_initial_response_under_100ms_before_completion(self) -> None:
-        import importlib.machinery
-        import importlib.util
-        import threading
-        import time
-        import unittest.mock
-
-        loader = importlib.machinery.SourceFileLoader("ward_walk_prog", str(WALK_SCRIPT))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        assert spec is not None
-        mod = importlib.util.module_from_spec(spec)
-        loader.exec_module(mod)
-
+    def _run_first_output_probe(
+        self,
+        mod,
+        *,
+        releaser_delay: float = 0.3,
+        first_read_event: threading.Event | None = None,
+    ) -> tuple[int, str, str, int, int, bool]:
         with tempfile.TemporaryDirectory(prefix="ward-test-first-out-") as td:
             release_file = pathlib.Path(td) / "release"
-            first_read_event = threading.Event()
+            if first_read_event is None:
+                first_read_event = threading.Event()
             seen = bytearray()
             real_read = os.read
 
@@ -173,15 +180,16 @@ esac
                 return data
 
             def _releaser() -> None:
-                if first_read_event.wait(timeout=15.0):
-                    time.sleep(0.3)
+                if first_read_event.wait(timeout=wait_timeout()):
+                    if releaser_delay > 0:
+                        time.sleep(releaser_delay)
                     release_file.write_text("go\n", encoding="utf-8")
 
             releaser = threading.Thread(target=_releaser, daemon=True)
             releaser.start()
             t0 = time.monotonic()
             try:
-                with unittest.mock.patch.object(mod.os, "read", side_effect=_tracking_read):
+                with mock.patch.object(mod.os, "read", side_effect=_tracking_read):
                     rc, out, err, first_ms = mod.run_with_first_output(
                         [
                             "/bin/sh",
@@ -189,23 +197,74 @@ esac
                             f'echo "Scanning 1 session logs..." >&2; while [ ! -f "{release_file}" ]; do sleep 0.02; done; echo done',
                         ],
                         dict(os.environ),
-                        15,
+                        wait_timeout(),
                     )
             finally:
                 release_file.touch(exist_ok=True)
                 first_read_event.set()
-                releaser.join(timeout=5.0)
+                releaser.join(timeout=wait_timeout())
             total_ms = int((time.monotonic() - t0) * 1000)
-            self.assertEqual(rc, 0)
-            self.assertTrue(first_read_event.is_set(), msg="first output was not observed before barrier release")
-            self.assertIn("Scanning 1 session logs...", err)
-            self.assertIn("done", out)
-            self.assertGreaterEqual(first_ms, 0)
-            self.assertLessEqual(
-                first_ms,
-                total_ms - 180,
-                msg=f"expected first_ms ({first_ms}ms) to precede completion ({total_ms}ms) by >= 180ms",
-            )
+            return rc, out, err, first_ms, total_ms, first_read_event.is_set()
+
+    def test_run_with_first_output_measures_initial_response_under_100ms_before_completion(self) -> None:
+        mod = load_walk_module()
+        rc, out, err, first_ms, total_ms, observed = self._run_first_output_probe(mod)
+        self.assertEqual(rc, 0)
+        self.assertTrue(observed, msg="first output was not observed before barrier release")
+        self.assertIn("Scanning 1 session logs...", err)
+        self.assertIn("done", out)
+        self.assertGreaterEqual(first_ms, 0)
+        self.assertLessEqual(
+            first_ms,
+            total_ms - 180,
+            msg=f"expected first_ms ({first_ms}ms) to precede completion ({total_ms}ms) by >= 180ms",
+        )
+
+    def test_walk_subprocess_receives_env_timeout_table(self) -> None:
+        def invoke() -> None:
+            with tempfile.TemporaryDirectory(prefix="ward-test-prog-to-") as td:
+                self._run_walk(pathlib.Path(td))
+
+        assert_subprocess_uses_test_timeout(self, invoke)
+
+    def test_first_output_wait_timeouts_forward_env_override(self) -> None:
+        mod = load_walk_module()
+        real_thread_join = threading.Thread.join
+        old = os.environ.get("WARD_WALK_WAIT_TIMEOUT")
+        try:
+            for raw, expected in ((None, 30.0), ("12.5", 12.5), ("45", 45.0)):
+                with self.subTest(raw=raw):
+                    if raw is None:
+                        os.environ.pop("WARD_WALK_WAIT_TIMEOUT", None)
+                    else:
+                        os.environ["WARD_WALK_WAIT_TIMEOUT"] = raw
+                    ev = threading.Event()
+                    join_waits: list[float | None] = []
+                    rwfo_timeouts: list[float] = []
+
+                    def _spy_thread_join(th_self: threading.Thread, timeout: float | None = None) -> None:
+                        join_waits.append(timeout)
+                        return real_thread_join(th_self, timeout=timeout)
+
+                    def _fake_rwfo(cmd, env, timeout, **kwargs):
+                        rwfo_timeouts.append(timeout)
+                        return (0, "done\n", "Scanning 1 session logs...\n", 1)
+
+                    with (
+                        mock.patch.object(ev, "wait", wraps=ev.wait) as mocked_ev_wait,
+                        mock.patch.object(threading.Thread, "join", _spy_thread_join),
+                        mock.patch.object(mod, "run_with_first_output", side_effect=_fake_rwfo),
+                    ):
+                        self._run_first_output_probe(mod, releaser_delay=0.0, first_read_event=ev)
+
+                    mocked_ev_wait.assert_called_once_with(timeout=expected)
+                    self.assertEqual(rwfo_timeouts, [expected])
+                    self.assertEqual(join_waits, [expected])
+        finally:
+            if old is None:
+                os.environ.pop("WARD_WALK_WAIT_TIMEOUT", None)
+            else:
+                os.environ["WARD_WALK_WAIT_TIMEOUT"] = old
 
     def test_value_records_first_output_ms_progress_and_wait_shot(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-test-prog-ok-") as td:
@@ -519,7 +578,7 @@ set -eu
             env=env,
             capture_output=True,
             text=True,
-            timeout=25,
+            timeout=test_timeout(),
         )
 
     def test_network_install_first_output_158ms_passes_default_2000ms_budget(self) -> None:
@@ -591,6 +650,13 @@ set -eu
             self.assertGreaterEqual(len(invocations), 2, msg=f"expected --version then audit: {invocations!r}")
             self.assertEqual(invocations[0], "warm=0 args=--version", msg=f"invocations={invocations!r}")
             self.assertEqual(invocations[1], "warm=1 args=audit", msg=f"invocations={invocations!r}")
+
+    def test_install_walk_subprocess_receives_env_timeout_table(self) -> None:
+        def invoke() -> None:
+            with tempfile.TemporaryDirectory(prefix="ward-test-inst-to-") as td:
+                self._run_install_walk(pathlib.Path(td))
+
+        assert_subprocess_uses_test_timeout(self, invoke)
 
 
 if __name__ == "__main__":
