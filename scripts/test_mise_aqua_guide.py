@@ -569,6 +569,49 @@ class MiseAquaGuideTests(unittest.TestCase):
             'Lidnight Pro L2 note must wrap --since-last in <span class="flag">',
         )
 
+    def test_mise_aqua_install_raycast_store_requires_local_ward_cli_first(self) -> None:
+        install_sec = _section_html(self.html, "mise-aqua-install")
+        cargo_cmd = f"cargo install --git {REPO_URL}"
+        store_url = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
+        store_href = f'href="{store_url}"'
+        guide_href = 'href="../raycast-ai-agent-audit/"'
+        prereq = "after installing the local ward CLI"
+        note_marker = '<p class="note">'
+
+        self.assertIn(cargo_cmd, install_sec, msg="#mise-aqua-install missing cargo install command")
+        self.assertIn(store_href, install_sec, msg="#mise-aqua-install missing official Raycast Store link")
+        self.assertIn(note_marker, install_sec, msg="#mise-aqua-install missing .note disclosure")
+        self.assertLess(
+            install_sec.index(cargo_cmd),
+            install_sec.index(store_href),
+            msg="Raycast Store link must appear right below cargo install --git in #mise-aqua-install",
+        )
+        self.assertLess(
+            install_sec.index(store_href),
+            install_sec.index(note_marker),
+            msg="Raycast Store link must appear before the .note disclosure in #mise-aqua-install",
+        )
+
+        paragraphs = re.findall(r"<p\b[^>]*>.*?</p>", install_sec, flags=re.DOTALL | re.IGNORECASE)
+        raycast_ps = [p for p in paragraphs if store_href in p]
+        self.assertEqual(len(raycast_ps), 1, msg="expected 1 Raycast Store paragraph in #mise-aqua-install")
+        raycast_p = raycast_ps[0]
+        self.assertIn(
+            prereq,
+            raycast_p,
+            msg=f"Raycast Store paragraph must contain {prereq!r}",
+        )
+        self.assertIn(
+            guide_href,
+            raycast_p,
+            msg="Raycast Store paragraph must link to ../raycast-ai-agent-audit/",
+        )
+        self.assertLess(
+            raycast_p.index(prereq),
+            raycast_p.index(store_href),
+            msg="Raycast Store paragraph must state 'after installing the local ward CLI' before the Store link",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
