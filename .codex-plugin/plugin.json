@@ -1,0 +1,40 @@
+{
+  "name": "ward-audit",
+  "version": "0.1.70",
+  "description": "Read-only local audit of OpenAI Codex and Claude Code session logs: secret-file touches, [masked] leaked keys, destructive commands, and outbound network calls with zero network requests and zero telemetry.",
+  "author": {
+    "name": "Dawon Labs",
+    "url": "https://github.com/whereisdw/ward"
+  },
+  "homepage": "https://whereisdw.github.io/ward/",
+  "repository": "https://github.com/whereisdw/ward",
+  "license": "MIT",
+  "keywords": [
+    "codex",
+    "claude-code",
+    "ai-agents",
+    "security",
+    "audit",
+    "secrets",
+    "read-only",
+    "cli",
+    "rust"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "ward-audit",
+    "shortDescription": "Read-only local audit of Codex and Claude Code session logs with [masked] secret detection.",
+    "longDescription": "Audit recorded local Codex (~/.codex/sessions) and Claude Code (~/.claude/projects) JSONL session logs using the read-only ward CLI. Counts secret-file touches, [masked] live-looking keys, destructive commands, and outbound network calls with no writes during audit, zero network requests, and zero telemetry.",
+    "developerName": "Dawon Labs",
+    "category": "Security",
+    "capabilities": [
+      "Read"
+    ],
+    "websiteURL": "https://whereisdw.github.io/ward/",
+    "privacyPolicyURL": "https://github.com/whereisdw/ward/blob/main/SECURITY.md",
+    "termsOfServiceURL": "https://github.com/whereisdw/ward/blob/main/LICENSE",
+    "defaultPrompt": [
+      "Run a read-only ward audit on my local Codex and Claude Code session logs from the last 30 days and summarize secret-file hits, [masked] keys, destructive commands, and network calls."
+    ]
+  }
+}
