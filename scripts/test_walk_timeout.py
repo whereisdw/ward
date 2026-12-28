@@ -11,8 +11,18 @@ import sys
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-WALK_SCRIPT = ROOT / "scripts" / "walk"
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from walk_test_helpers import (
+    TEST_TIMEOUT_ENV_CASES,
+    WALK_SCRIPT,
+    assert_subprocess_uses_test_timeout,
+    test_timeout,
+)
+
+MIN_LANDING_TIMEOUT = 45.0
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
     b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
@@ -71,7 +81,7 @@ class WalkScreenshotTimeoutTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=max(MIN_LANDING_TIMEOUT, test_timeout()),
         )
         return res, shot_dir
 
@@ -228,6 +238,17 @@ exec sleep 10
                 calls_log.read_text(encoding="utf-8").splitlines(),
                 ["vtb=True", "vtb=False"],
             )
+
+    def test_landing_subprocess_receives_env_timeout_table(self) -> None:
+        def invoke() -> None:
+            with tempfile.TemporaryDirectory(prefix="ward-test-timeout-env-") as td:
+                self._run_landing(pathlib.Path(td), "exit 0")
+
+        cases = tuple(
+            (raw, max(MIN_LANDING_TIMEOUT, expected))
+            for raw, expected in TEST_TIMEOUT_ENV_CASES
+        )
+        assert_subprocess_uses_test_timeout(self, invoke, cases=cases)
 
 
 if __name__ == "__main__":

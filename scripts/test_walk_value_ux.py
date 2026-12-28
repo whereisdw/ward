@@ -14,8 +14,17 @@ import unittest
 from unittest import mock
 import urllib.parse
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-WALK_SCRIPT = ROOT / "scripts" / "walk"
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from walk_test_helpers import (
+    DEFAULT_WAIT_TIMEOUT,
+    WALK_SCRIPT,
+    assert_subprocess_uses_test_timeout,
+    test_timeout,
+    wait_timeout,
+)
 
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
@@ -156,7 +165,7 @@ esac
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=test_timeout(),
         )
 
     def test_run_with_first_output_stderr_pty_gives_child_tty(self) -> None:
@@ -184,6 +193,9 @@ esac
         self.assertIn("~15s left", err)
         self.assertGreaterEqual(first_ms, 0)
 
+    def _wait_for_child(self, proc: subprocess.Popen[bytes]) -> int:
+        return proc.wait(timeout=wait_timeout())
+
     def test_run_with_first_output_stderr_pty_retains_output_when_child_exits_before_poll(self) -> None:
         """Deterministically simulate parent preemption until child exit; PTY stderr must not be lost."""
         walk = _load_walk()
@@ -191,7 +203,7 @@ esac
 
         def popen_then_wait(*args, **kwargs):
             proc = real_popen(*args, **kwargs)
-            proc.wait(timeout=5)
+            self._wait_for_child(proc)
             return proc
 
         with mock.patch.object(walk.subprocess, "Popen", side_effect=popen_then_wait):
@@ -346,6 +358,39 @@ esac
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             lines = _extract_step_lines(res.stdout)
             self.assertTrue(lines["value"].startswith("OK\tvalue\t"), msg=lines["value"])
+
+    def test_walk_subprocess_and_wait_receive_env_timeout_table(self) -> None:
+        def invoke_walk() -> None:
+            with tempfile.TemporaryDirectory(prefix="ward-test-value-ux-to-") as td:
+                self._run_walk(pathlib.Path(td), audit_body="    echo ok\n")
+
+        assert_subprocess_uses_test_timeout(self, invoke_walk)
+
+        wait_cases = (
+            (None, DEFAULT_WAIT_TIMEOUT),
+            ("", DEFAULT_WAIT_TIMEOUT),
+            ("0", DEFAULT_WAIT_TIMEOUT),
+            ("-2", DEFAULT_WAIT_TIMEOUT),
+            ("12.5", 12.5),
+            (" 45 ", 45.0),
+        )
+        old_wait = os.environ.get("WARD_WALK_WAIT_TIMEOUT")
+        try:
+            for raw, expected in wait_cases:
+                with self.subTest(wait_raw=raw):
+                    if raw is None:
+                        os.environ.pop("WARD_WALK_WAIT_TIMEOUT", None)
+                    else:
+                        os.environ["WARD_WALK_WAIT_TIMEOUT"] = raw
+                    fake_proc = mock.Mock()
+                    fake_proc.wait.return_value = 0
+                    self._wait_for_child(fake_proc)
+                    fake_proc.wait.assert_called_once_with(timeout=expected)
+        finally:
+            if old_wait is None:
+                os.environ.pop("WARD_WALK_WAIT_TIMEOUT", None)
+            else:
+                os.environ["WARD_WALK_WAIT_TIMEOUT"] = old_wait
 
 
 if __name__ == "__main__":
