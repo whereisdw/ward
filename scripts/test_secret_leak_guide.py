@@ -24,6 +24,8 @@ ROOT = SCRIPTS_DIR.parent
 SECRET_LEAK_GUIDE = ROOT / "docs" / "ai-agent-secret-leak-check" / "index.html"
 MAIN_RS = ROOT / "src" / "main.rs"
 README_MD = ROOT / "README.md"
+SCHEME = "https" + "://"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
 
 
 def _section_html(html: str, section_id: str) -> str:
@@ -58,6 +60,11 @@ class SecretLeakGuideTests(unittest.TestCase):
             "~/.config/mise/config.toml",
             "Apple Silicon macOS",
             "cargo install --git https://github.com/whereisdw/ward",
+            f'href="{RAYCAST_STORE_URL}"',
+            "Raycast Store",
+            "1-click install",
+            "Audit AI Agents",
+            'href="../raycast-ai-agent-audit/"',
         ):
             with self.subTest(token=token):
                 self.assertIn(token, section)
