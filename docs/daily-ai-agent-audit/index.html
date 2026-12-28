@@ -357,6 +357,9 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <p class="note">
           <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit <span class="flag">--since-last</span></code>.
         </p>
+        <p>
+          <strong>Running agents overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
+        </p>
       </section>
 
       <section id="what-daily-checks-cover">
