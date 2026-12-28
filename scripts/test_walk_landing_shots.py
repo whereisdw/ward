@@ -10,14 +10,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from walk_test_helpers import (
-    DEFAULT_TEST_TIMEOUT,
-    DEFAULT_WAIT_TIMEOUT,
     WALK_SCRIPT,
     load_walk_module,
     test_timeout,
@@ -604,43 +603,75 @@ print(out)
             w, h = struct.unpack(">II", data[16:24])
             self.assertEqual((w, h), (390, 844))
 
-    def test_walk_landing_timeout_env_parsing_table(self) -> None:
-        self.assertEqual(DEFAULT_TEST_TIMEOUT, 60.0)
-        self.assertEqual(DEFAULT_WAIT_TIMEOUT, 30.0)
-        env_specs = (
-            ("WARD_WALK_TEST_TIMEOUT", test_timeout, 60.0),
-            ("WARD_WALK_WAIT_TIMEOUT", wait_timeout, 30.0),
+    def test_landing_subprocess_receives_env_timeout_table(self) -> None:
+        """Verify landing helpers forward WARD_WALK_TEST_TIMEOUT and WARD_WALK_WAIT_TIMEOUT into subprocess calls."""
+        test_cases = (
+            (None, 60.0),
+            ("", 60.0),
+            ("   ", 60.0),
+            ("0", 60.0),
+            ("-1", 60.0),
+            ("-10.5", 60.0),
+            ("not-a-number", 60.0),
+            ("nan", 60.0),
+            ("inf", 60.0),
+            ("-inf", 60.0),
+            ("0.5", 0.5),
+            (" 45 ", 45.0),
+            ("90.5", 90.5),
         )
-        for env_name, fn, default in env_specs:
-            cases = (
-                (None, default),
-                ("", default),
-                ("   ", default),
-                ("not-a-number", default),
-                ("0", default),
-                ("-1", default),
-                ("-10.5", default),
-                ("nan", default),
-                ("inf", default),
-                ("-inf", default),
-                ("0.5", 0.5),
-                (" 45 ", 45.0),
-                ("90.5", 90.5),
+        old_test = os.environ.get("WARD_WALK_TEST_TIMEOUT")
+        old_wait = os.environ.get("WARD_WALK_WAIT_TIMEOUT")
+        try:
+            with tempfile.TemporaryDirectory(prefix="ward-test-landing-to-") as td:
+                tmp = pathlib.Path(td)
+                for raw, expected in test_cases:
+                    if raw is None:
+                        os.environ.pop("WARD_WALK_TEST_TIMEOUT", None)
+                    else:
+                        os.environ["WARD_WALK_TEST_TIMEOUT"] = raw
+                    for runner_name, invoke in (
+                        ("_run_landing", lambda: self._run_landing(tmp, "pass")),
+                        ("_run_landing_with_chrome_mock", lambda: self._run_landing_with_chrome_mock(tmp, mode="ok")),
+                    ):
+                        with self.subTest(runner=runner_name, raw=raw):
+                            fake_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+                            with mock.patch.object(subprocess, "run", return_value=fake_proc) as mocked_run:
+                                invoke()
+                            self.assertEqual(mocked_run.call_count, 1)
+                            self.assertEqual(mocked_run.call_args.kwargs.get("timeout"), expected)
+
+            os.environ.pop("WARD_WALK_TEST_TIMEOUT", None)
+            wait_cases = (
+                (None, 30.0),
+                ("", 30.0),
+                ("0", 30.0),
+                ("-5", 30.0),
+                ("not-a-number", 30.0),
+                ("45", 45.0),
             )
-            old = os.environ.get(env_name)
-            try:
-                for raw, expected in cases:
-                    with self.subTest(env=env_name, raw=raw):
-                        if raw is None:
-                            os.environ.pop(env_name, None)
-                        else:
-                            os.environ[env_name] = raw
-                        self.assertEqual(fn(), expected)
-            finally:
-                if old is None:
-                    os.environ.pop(env_name, None)
-                else:
-                    os.environ[env_name] = old
+            for raw, expected_wait in wait_cases:
+                with self.subTest(harness="fd34_wait", raw=raw):
+                    if raw is None:
+                        os.environ.pop("WARD_WALK_WAIT_TIMEOUT", None)
+                    else:
+                        os.environ["WARD_WALK_WAIT_TIMEOUT"] = raw
+                    fake_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="FD34_OK\n", stderr="")
+                    with mock.patch.object(subprocess, "run", return_value=fake_proc) as mocked_run:
+                        self.test_spawn_cdp_process_fd34_pipe_communication_when_parent_fds_3_4_closed()
+                    self.assertEqual(mocked_run.call_count, 1)
+                    self.assertEqual(mocked_run.call_args.kwargs.get("timeout"), 60.0)
+                    harness_src = mocked_run.call_args.args[0][2]
+                    self.assertIn(f"proc.wait(timeout={expected_wait!r})", harness_src)
+        finally:
+            if old_test is None:
+                os.environ.pop("WARD_WALK_TEST_TIMEOUT", None)
+            else:
+                os.environ["WARD_WALK_TEST_TIMEOUT"] = old_test
+            if old_wait is None:
+                os.environ.pop("WARD_WALK_WAIT_TIMEOUT", None)
+            else:
+                os.environ["WARD_WALK_WAIT_TIMEOUT"] = old_wait
 
 
 if __name__ == "__main__":
