@@ -9,8 +9,11 @@ import sys
 import tempfile
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-WALK_SCRIPT = ROOT / "scripts" / "walk"
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from walk_test_helpers import WALK_SCRIPT, assert_subprocess_uses_test_timeout, test_timeout
 
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
@@ -86,7 +89,7 @@ for a in sys.argv[1:]:
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=test_timeout(),
         )
 
     def test_return_verifies_since_last_two_pass_delta_and_checkpoint(self) -> None:
@@ -204,6 +207,13 @@ else:
             lines = _extract_step_lines(res.stdout)
             self.assertIn("return", lines, msg=f"stdout={res.stdout!r}")
             self.assertTrue(lines["return"].startswith("FAIL\treturn\t"))
+
+    def test_return_subprocess_receives_env_timeout_table(self) -> None:
+        def invoke() -> None:
+            with tempfile.TemporaryDirectory(prefix="ward-test-ret-to-") as td:
+                self._run_walk(pathlib.Path(td), "pass")
+
+        assert_subprocess_uses_test_timeout(self, invoke)
 
 
 if __name__ == "__main__":

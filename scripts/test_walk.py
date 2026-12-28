@@ -14,8 +14,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-WALK_SCRIPT = ROOT / "scripts" / "walk"
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from walk_test_helpers import ROOT, WALK_SCRIPT, assert_subprocess_uses_test_timeout, test_timeout
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
     b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
@@ -67,7 +70,7 @@ class WalkLandingScreenshotTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=test_timeout(),
         )
 
     def test_landing_captures_valid_png_and_logs_shot_path(self) -> None:
@@ -264,6 +267,12 @@ for a in sys.argv[1:]:
         self.assertEqual(shot_ms, 500, msg=f"shot_ms should equal capture duration: {out!r}")
         self.assertIn("shot=/tmp/fake-landing.png", out)
 
+    def test_landing_subprocess_receives_env_timeout_table(self) -> None:
+        assert_subprocess_uses_test_timeout(
+            self,
+            lambda: self._run_landing("file:///tmp/landing.html", {}),
+        )
+
 
 BUY_HTML = (
     "<!doctype html><html><head><title>Lidnight Buy</title></head><body>"
@@ -361,7 +370,7 @@ else:
             env=env,
             capture_output=True,
             text=True,
-            timeout=20,
+            timeout=test_timeout(),
         )
         return res, shot_dir, audit_log
 
@@ -491,9 +500,9 @@ for a in sys.argv[1:]:
             self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"))
             self.assertIn("value browser crashed", lines["value"])
 
-    def test_value_real_session_screen_excludes_fake_sample(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="ward-test-val-no-fake-") as td:
-            tmp = pathlib.Path(td)
+    def _run_real_session_install_walk(
+        self, tmp: pathlib.Path
+    ) -> tuple[subprocess.CompletedProcess[str], pathlib.Path, pathlib.Path]:
             landing_page = tmp / "landing.html"
             landing_page.write_text(LANDING_HTML, encoding="utf-8")
             buy_dir = tmp / "buy"
@@ -616,8 +625,13 @@ fi
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=25,
+                timeout=test_timeout(),
             )
+            return res, skip_log, captured_html
+
+    def test_value_real_session_screen_excludes_fake_sample(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-val-no-fake-") as td:
+            res, skip_log, captured_html = self._run_real_session_install_walk(pathlib.Path(td))
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             lines = _extract_step_lines(res.stdout)
             self.assertRegex(lines["value"], r"^OK\tvalue\t\d+ms\ttouches=1\t")
@@ -628,6 +642,25 @@ fi
             self.assertNotIn("cat .env &amp;&amp; rm -rf build", html_body)
             self.assertNotIn("cat .env && rm -rf build", html_body)
             self.assertNotIn("1 sessions · 1 agent actions", html_body)
+
+    def test_value_subprocess_receives_env_timeout_table(self) -> None:
+        def invoke_walk() -> None:
+            with tempfile.TemporaryDirectory(prefix="ward-test-val-to-") as td:
+                tmp = pathlib.Path(td)
+                empty_home = tmp / "empty-home"
+                empty_home.mkdir()
+                self._run_walk(tmp, empty_home, "pass")
+
+        def invoke_install_walk() -> None:
+            with tempfile.TemporaryDirectory(prefix="ward-test-val-inst-to-") as td:
+                self._run_real_session_install_walk(pathlib.Path(td))
+
+        for label, invoke in (
+            ("_run_walk", invoke_walk),
+            ("_run_real_session_install_walk", invoke_install_walk),
+        ):
+            with self.subTest(runner=label):
+                assert_subprocess_uses_test_timeout(self, invoke)
 
 
 if __name__ == "__main__":
