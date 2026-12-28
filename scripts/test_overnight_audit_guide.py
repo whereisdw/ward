@@ -36,6 +36,7 @@ GUIDE_URL = f"{PAGES_URL}claude-code-overnight-audit/"
 OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
 REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
 LIDNIGHT_URL = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
 
 EXISTING_GUIDE_SLUGS = (
     "claude-code-audit",
@@ -413,6 +414,11 @@ class OvernightAuditGuideTests(unittest.TestCase):
             "mise 2026.12.18+",
             "aqua-registry v4.611.0",
             f"cargo install --git {REPO_URL}",
+            f'href="{RAYCAST_STORE_URL}"',
+            "Raycast Store",
+            "1-click install",
+            "Audit AI Agents",
+            'href="../raycast-ai-agent-audit/"',
             "Apple Silicon macOS",
             "Intel Mac",
             "Linux",
