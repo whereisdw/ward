@@ -28,6 +28,8 @@ ONE_LINE_INSTALL = "curl -fsSL https://github.com/whereisdw/ward/releases/latest
 BREW_INSTALL = "brew install whereisdw/ward/ward"
 MISE_INSTALL = "mise use -g aqua:whereisdw/ward"
 CARGO_GIT_INSTALL = "cargo install --git https://github.com/whereisdw/ward"
+SCHEME = "https" + "://"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
 
 
 def _section_html(html: str, section_id: str) -> str:
@@ -55,6 +57,11 @@ class CodexAuditGuideTests(unittest.TestCase):
             BREW_INSTALL,
             MISE_INSTALL,
             CARGO_GIT_INSTALL,
+            f'href="{RAYCAST_STORE_URL}"',
+            "Raycast Store",
+            "1-click install",
+            "Audit AI Agents",
+            'href="../raycast-ai-agent-audit/"',
             "mise 2026.12.18",
             "aqua-registry v4.611.0",
             "Apple Silicon macOS",
