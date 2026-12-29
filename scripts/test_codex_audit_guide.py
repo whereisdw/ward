@@ -56,6 +56,7 @@ def validate_codex_guide_skill_safety(para_plain: str, *, cargo_version: str) ->
         f"{tag}-pinned",
         "release archive",
         f"cargo install --tag {tag} --locked",
+        "the scan stays local",
     ):
         if required not in lower:
             raise AssertionError(f"Codex plugin paragraph missing safety guarantee: {required!r}")
@@ -64,6 +65,22 @@ def validate_codex_guide_skill_safety(para_plain: str, *, cargo_version: str) ->
             raise AssertionError(f"Codex plugin paragraph must not reference {forbidden!r}")
     if re.search(r"\ball\s+install\s+paths\b[^.;:\n]*\bpinned\b", para_plain, re.IGNORECASE):
         raise AssertionError("Codex plugin paragraph must not claim all install paths are pinned")
+    if lower.index("does not auto-install") > lower.index("the scan stays local"):
+        raise AssertionError(
+            "Codex plugin safety sentence must appear before 'The scan stays local' so the trailing colon introduces the skill copy box"
+        )
+    if not re.search(
+        rf"cargo\s+install\s+--tag\s+{re.escape(tag)}\s+--locked\s+build\.\s+The\s+scan\s+stays\s+local",
+        para_plain,
+    ):
+        raise AssertionError(
+            "Codex plugin safety sentence must end with a period before 'The scan stays local'"
+        )
+    last_sentence = re.split(r"\.\s+", para_plain.strip())[-1]
+    if re.search(r"(?:cargo\s+install\b|release\s+archive|formula|build)\b[^:\n]*:\s*$", last_sentence, re.IGNORECASE):
+        raise AssertionError(
+            "Codex plugin paragraph must not end with a colon after an install/build method before the git clone skill-copy box"
+        )
 
 
 class CodexAuditGuideTests(unittest.TestCase):
@@ -339,11 +356,16 @@ class CodexAuditGuideTests(unittest.TestCase):
     def test_codex_guide_skill_safety_validator_table(self) -> None:
         ver = _read_cargo_version()
         tag = f"v{ver}"
-        valid = (
+        safety_sentence = (
             "If ward is missing, the skill does not auto-install it — it requires explicit user confirmation first "
             "and avoids mutable latest curl | sh pipes in favor of Homebrew (SHA-256 verified formula), "
             f"a {tag}-pinned SHA-256 verified release archive, or a pinned cargo install --tag {tag} --locked build."
         )
+        scan_sentence = (
+            "The scan stays local with zero network calls, zero telemetry, and [masked] secret output; "
+            "for strictly offline output, run ward audit directly in your terminal:"
+        )
+        valid = f"{safety_sentence} {scan_sentence}"
         cases: tuple[tuple[str, str, bool], ...] = (
             ("valid_9f9d350_safety", valid, True),
             ("missing_no_auto_install", valid.replace("does not auto-install", "installs"), False),
@@ -354,6 +376,36 @@ class CodexAuditGuideTests(unittest.TestCase):
             ("missing_locked_cargo_tag", valid.replace(f"cargo install --tag {tag} --locked", "cargo install"), False),
             ("forbidden_releases_latest_url", valid + " releases/latest/download/install.sh", False),
             ("false_all_paths_pinned", f"All install paths are pinned to {tag}. " + valid, False),
+            (
+                "safety_sentence_after_scan_ending_with_colon",
+                f"{scan_sentence[:-1]}. {safety_sentence[:-1]}:",
+                False,
+            ),
+            (
+                "safety_sentence_after_scan_ending_with_period",
+                f"{scan_sentence[:-1]}. {safety_sentence}",
+                False,
+            ),
+            (
+                "safety_sentence_colon_before_scan",
+                f"{safety_sentence[:-1]}: {scan_sentence}",
+                False,
+            ),
+            (
+                "paragraph_ends_with_cargo_install_colon",
+                f"{valid[:-1]}. Run cargo install --tag {tag} --locked:",
+                False,
+            ),
+            (
+                "paragraph_ends_with_release_archive_colon",
+                f"{valid[:-1]}. Or use the release archive:",
+                False,
+            ),
+            (
+                "paragraph_ends_with_formula_colon",
+                f"{valid[:-1]}. Or use the SHA-256 verified formula:",
+                False,
+            ),
         )
         for label, sample, should_pass in cases:
             with self.subTest(case=label):
