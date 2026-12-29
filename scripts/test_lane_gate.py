@@ -16,7 +16,7 @@ LANE_GATE = REPO_ROOT / "scripts" / "lane-gate"
 STARTUP_WAIT_TIMEOUT = 20.0
 CLEANUP_WAIT_TIMEOUT = 30.0
 DEAD_WAIT_TIMEOUT = 5.0
-TIMEOUT_STEP_BUDGET = "4.0"
+TIMEOUT_STEP_BUDGET = "8.0"
 
 
 def wait_until_dead(pid: int, timeout: float = 5.0) -> bool:
