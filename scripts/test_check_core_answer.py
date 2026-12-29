@@ -10,7 +10,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from typing import Iterable, List, Optional, Set, Tuple
@@ -225,368 +224,9 @@ class CheckCoreAnswerTest(unittest.TestCase):
         else:
             self.assertIn("unshare", wrapped[0])
 
-    def test_monitor_flush_wakes_immediately_and_absorbs_logd_delay(self):
+    def test_run_all_fails_closed_when_netguard_verification_errors(self):
         if sys.platform != "darwin":
-            self.skipTest("SandboxNetworkMonitor.flush is darwin-only")
-
-        # 1) Immediate wakeup when a watched token arrives asynchronously.
-        mon_fast = self.mod.SandboxNetworkMonitor()
-        barriers_fast: List[str] = []
-        mon_fast._sync_barrier = lambda tag, timeout=2.0: barriers_fast.append(tag)
-        tok_fast = mon_fast.next_token("fast")
-
-        def deliver_fast():
-            time.sleep(0.05)
-            with mon_fast._cond:
-                mon_fast._events.append(f"Sandbox: Python deny(1) network-outbound\n{tok_fast}")
-                mon_fast._cond.notify_all()
-
-        t_fast = threading.Thread(target=deliver_fast, daemon=True)
-        t_fast.start()
-        t0 = time.monotonic()
-        mon_fast.flush(watch_tokens=(tok_fast,))
-        elapsed_fast = time.monotonic() - t0
-        t_fast.join(timeout=1.0)
-        self.assertLess(elapsed_fast, 0.5)
-        self.assertEqual(len(mon_fast.violations_for(tok_fast)), 1)
-        self.assertEqual(barriers_fast, ["flush"])
-
-        # 2) Absorbs delayed logd delivery (>0.20s old window) under default flush settings.
-        mon_slow = self.mod.SandboxNetworkMonitor()
-        barriers_slow: List[str] = []
-        mon_slow._sync_barrier = lambda tag, timeout=2.0: barriers_slow.append(tag)
-        tok_slow = mon_slow.next_token("slow")
-
-        def deliver_slow():
-            time.sleep(0.35)
-            with mon_slow._cond:
-                mon_slow._events.append(f"Sandbox: Python deny(1) network-outbound\n{tok_slow}")
-                mon_slow._cond.notify_all()
-
-        t_slow = threading.Thread(target=deliver_slow, daemon=True)
-        t_slow.start()
-        mon_slow.flush(watch_tokens=(tok_slow,))
-        t_slow.join(timeout=1.0)
-        self.assertEqual(len(mon_slow.violations_for(tok_slow)), 1)
-        self.assertEqual(barriers_slow, ["flush"])
-
-    def test_monitor_flush_recovers_dropped_stream_events_via_log_show_table(self):
-        if sys.platform != "darwin":
-            self.skipTest("SandboxNetworkMonitor.flush is darwin-only")
-
-        cases = [
-            (
-                "stream_drops_tcp_external_recovered_by_log_show",
-                [],
-                ["Sandbox: Python deny(1) network-outbound 1.1.1.1:80\n{tok}"],
-                1,
-                1,
-            ),
-            (
-                "stream_delivers_immediately_skips_log_show",
-                ["Sandbox: Python deny(1) network-outbound 127.0.0.1:80\n{tok}"],
-                ["Sandbox: Python deny(1) network-outbound 127.0.0.1:80\n{tok}"],
-                1,
-                0,
-            ),
-            (
-                "stream_empty_and_log_show_empty_stays_zero",
-                [],
-                [],
-                0,
-                2,
-            ),
-            (
-                "log_show_deduplicates_duplicate_denial_lines",
-                [],
-                [
-                    "Sandbox: Python deny(1) network-outbound 1.1.1.1:80\n{tok}",
-                    "Sandbox: Python deny(1) network-outbound 1.1.1.1:80\n{tok}",
-                ],
-                1,
-                1,
-            ),
-            (
-                "log_show_returns_unrelated_token_ignored",
-                [],
-                ["Sandbox: Python deny(1) network-outbound 1.1.1.1:80\nOTHER_TOK"],
-                0,
-                2,
-            ),
-            (
-                "log_show_recovers_second_token_when_first_missed",
-                [],
-                ["Sandbox: Python deny(1) network-outbound 1.1.1.1:80\n{tok2}"],
-                1,
-                1,
-            ),
-        ]
-
-        for label, stream_templates, show_templates, expected_hits, expected_show_calls in cases:
-            with self.subTest(case=label):
-                mon = self.mod.SandboxNetworkMonitor()
-                mon._sync_barrier = lambda _tag, timeout=2.0: None
-                tok = mon.next_token("t1")
-                tok2 = mon.next_token("t2")
-                for tmpl in stream_templates:
-                    mon._events.append(tmpl.format(tok=tok, tok2=tok2))
-
-                show_calls: List[Tuple[str, ...]] = []
-
-                def fake_query_log_show(tokens, *, _show_templates=show_templates, _tok=tok, _tok2=tok2):
-                    show_calls.append(tuple(tokens))
-                    return [t.format(tok=_tok, tok2=_tok2) for t in _show_templates]
-
-                mon._query_log_show = fake_query_log_show
-                mon.flush(
-                    drain_delay=0.01,
-                    settle_delay=0.01,
-                    watch_tokens=(tok, tok2),
-                )
-                total_hits = len(mon.violations_for(tok)) + len(mon.violations_for(tok2))
-                self.assertEqual(total_hits, expected_hits)
-                self.assertEqual(len(show_calls), expected_show_calls)
-
-    def test_query_log_show_uses_narrow_batch_window_no_backtrace_and_retries_timeout_table(self):
-        if sys.platform != "darwin":
-            self.skipTest("SandboxNetworkMonitor._query_log_show is darwin-only")
-
-        cases = [
-            (
-                "uses_batch_start_time_and_no_backtrace_with_15s_timeout",
-                "/usr/bin/log",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [
-                    subprocess.CompletedProcess(
-                        ["log"],
-                        0,
-                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
-                        "",
-                    )
-                ],
-                1,
-                1,
-                None,
-                "2026-12-27 21:00:25",
-                False,
-            ),
-            (
-                "retries_with_last_window_after_first_timeout_and_recovers",
-                "/usr/bin/log",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [
-                    subprocess.TimeoutExpired(cmd=["log"], timeout=15),
-                    subprocess.CompletedProcess(
-                        ["log"],
-                        0,
-                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
-                        "",
-                    ),
-                ],
-                2,
-                1,
-                None,
-                "2026-12-27 21:00:25",
-                True,
-            ),
-            (
-                "retries_with_last_window_after_first_nonzero_rc_and_recovers",
-                "/usr/bin/log",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [
-                    subprocess.CompletedProcess(["log"], 1, "", "transient logd err"),
-                    subprocess.CompletedProcess(
-                        ["log"],
-                        0,
-                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
-                        "",
-                    ),
-                ],
-                2,
-                1,
-                None,
-                "2026-12-27 21:00:25",
-                True,
-            ),
-            (
-                "both_attempts_timeout_raises_runtime_error",
-                "/usr/bin/log",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [
-                    subprocess.TimeoutExpired(cmd=["log"], timeout=15),
-                    subprocess.TimeoutExpired(cmd=["log"], timeout=15),
-                ],
-                2,
-                0,
-                "timeout",
-                "2026-12-27 21:00:25",
-                True,
-            ),
-            (
-                "both_attempts_nonzero_rc_raises_runtime_error",
-                "/usr/bin/log",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [
-                    subprocess.CompletedProcess(["log"], 1, "", "err1"),
-                    subprocess.CompletedProcess(["log"], 2, "", "err2"),
-                ],
-                2,
-                0,
-                "rc=2",
-                "2026-12-27 21:00:25",
-                True,
-            ),
-            (
-                "both_attempts_oserror_raises_runtime_error",
-                "/usr/bin/log",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [
-                    OSError("logd unavailable"),
-                    OSError("logd still unavailable"),
-                ],
-                2,
-                0,
-                "OSError",
-                "2026-12-27 21:00:25",
-                True,
-            ),
-            (
-                "missing_log_binary_raises_runtime_error",
-                "/nonexistent/ward/log",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [],
-                0,
-                0,
-                "not executable",
-                "2026-12-27 21:00:25",
-                False,
-            ),
-            (
-                "empty_stdout_with_zero_rc_returns_empty_list",
-                "/usr/bin/log",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [subprocess.CompletedProcess(["log"], 0, "", "")],
-                1,
-                0,
-                None,
-                "2026-12-27 21:00:25",
-                False,
-            ),
-            (
-                "falls_back_to_session_start_time_when_no_batch_start",
-                "/usr/bin/log",
-                "2026-12-27 21:00:00",
-                None,
-                [
-                    subprocess.CompletedProcess(
-                        ["log"],
-                        0,
-                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
-                        "",
-                    )
-                ],
-                1,
-                1,
-                None,
-                "2026-12-27 21:00:00",
-                False,
-            ),
-            (
-                "ignores_non_json_filter_header_and_keeps_matching_ndjson",
-                "/usr/bin/log",
-                "2026-12-27 21:00:00",
-                "2026-12-27 21:00:25",
-                [
-                    subprocess.CompletedProcess(
-                        ["log"],
-                        0,
-                        'Filtering the log data using "composedMessage CONTAINS ..."\n'
-                        '{"eventMessage":"Sandbox: Python deny(1) network-outbound\\nTOK_1"}\n',
-                        "",
-                    )
-                ],
-                1,
-                2,
-                None,
-                "2026-12-27 21:00:25",
-                False,
-            ),
-        ]
-
-        for (
-            label,
-            log_bin,
-            session_start,
-            batch_start,
-            outcomes,
-            expected_calls,
-            expected_msgs,
-            expected_error_substring,
-            expected_start_arg,
-            expect_last_retry,
-        ) in cases:
-            with self.subTest(case=label):
-                mon = self.mod.SandboxNetworkMonitor()
-                mon._log_bin = log_bin
-                mon._start_time = session_start
-                mon._batch_start_time = batch_start
-                recorded: List[Tuple[List[str], float]] = []
-                outcome_iter = iter(outcomes)
-
-                def fake_run(cmd, **kwargs):
-                    recorded.append((list(cmd), kwargs.get("timeout", 0)))
-                    nxt = next(outcome_iter)
-                    if isinstance(nxt, BaseException):
-                        raise nxt
-                    return nxt
-
-                if expected_error_substring is not None:
-                    with self.assertRaises(RuntimeError) as ctx:
-                        mon._query_log_show(("TOK_1",), runner=fake_run)
-                    self.assertIn(expected_error_substring, str(ctx.exception))
-                else:
-                    msgs = mon._query_log_show(("TOK_1",), runner=fake_run)
-                    self.assertEqual(len(msgs), expected_msgs)
-
-                self.assertEqual(len(recorded), expected_calls)
-                if expected_calls == 0:
-                    continue
-
-                first_cmd, first_timeout = recorded[0]
-                self.assertIn("--no-backtrace", first_cmd)
-                self.assertGreaterEqual(first_timeout, 15)
-                start_idx = first_cmd.index("--start")
-                self.assertEqual(first_cmd[start_idx + 1], expected_start_arg)
-                pred_idx = first_cmd.index("--predicate")
-                self.assertIn('process == "kernel"', first_cmd[pred_idx + 1])
-
-                if expect_last_retry:
-                    retry_cmd, retry_timeout = recorded[1]
-                    self.assertIn("--last", retry_cmd)
-                    self.assertIn("--no-backtrace", retry_cmd)
-                    self.assertGreaterEqual(retry_timeout, 15)
-                    last_idx = retry_cmd.index("--last")
-                    last_arg = retry_cmd[last_idx + 1]
-                    self.assertTrue(last_arg.endswith("s"), f"unexpected --last arg: {last_arg!r}")
-                    self.assertGreater(
-                        int(last_arg[:-1]),
-                        first_timeout,
-                        f"--last window {last_arg!r} must exceed first attempt timeout {first_timeout}s",
-                    )
-                    retry_pred_idx = retry_cmd.index("--predicate")
-                    self.assertIn('process == "kernel"', retry_cmd[retry_pred_idx + 1])
-
-    def test_run_all_fails_closed_when_log_show_verification_errors(self):
-        if sys.platform != "darwin":
-            self.skipTest("SandboxNetworkMonitor.flush is darwin-only")
+            self.skipTest("NetGuardMonitor is darwin-only")
 
         with tempfile.TemporaryDirectory() as tmp:
             fake = _make_fake_ward(
@@ -607,40 +247,23 @@ else:
     print("Read-only. Nothing left this Mac.")
 """,
             )
-            mon = self.mod.SandboxNetworkMonitor()
-            mon._sync_barrier = lambda _tag, timeout=2.0: None
-            orig_flush = mon.flush
-
-            def fast_flush(*, watch_tokens=()):
-                return orig_flush(
-                    drain_delay=0.01,
-                    settle_delay=0.01,
-                    watch_tokens=watch_tokens,
+            mon = self.mod.NetGuardMonitor()
+            mon.prepare_env = lambda env, _tok: dict(env)
+            mon.prepare_cmd = lambda cmd, _env: list(cmd)
+            mon.flush = lambda *, watch_tokens=(): (_ for _ in ()).throw(
+                RuntimeError(
+                    "netguard interposer was not armed (log file missing)"
                 )
-
-            def failing_log_show(_tokens):
-                raise RuntimeError(
-                    "macOS 'log show' failed to verify zero-network invariant (timeout after 15.0s)"
-                )
-
-            mon.flush = fast_flush
-            mon._query_log_show = failing_log_show
-
-            orig_wrap = self.mod.wrap_no_network_cmd
-            self.mod.wrap_no_network_cmd = lambda cmd, message_token=None: list(cmd)
-            try:
-                case1 = self.mod.build_cases()[0]
-                buf = io.StringIO()
-                rc = self.mod.run_all(
-                    fake,
-                    cases=[case1],
-                    stream=buf,
-                    enforce_network_sandbox=True,
-                    network_monitor=mon,
-                )
-            finally:
-                self.mod.wrap_no_network_cmd = orig_wrap
-
+            )
+            case1 = self.mod.build_cases()[0]
+            buf = io.StringIO()
+            rc = self.mod.run_all(
+                fake,
+                cases=[case1],
+                stream=buf,
+                enforce_network_sandbox=True,
+                network_monitor=mon,
+            )
             output = buf.getvalue()
             self.assertEqual(rc, 1, f"expected fail-closed rc=1, got:\n{output}")
             self.assertIn("FAIL [case 1/1] claude-secret-files", output)
@@ -901,6 +524,13 @@ else:
                 None,
             ),
             (
+                "armed_with_denied_child_spawn_fails",
+                "ARMED pid=101 sandbox_init=ok\n"
+                "DENIED pid=101 posix_spawn(/usr/bin/curl)\n",
+                ["pid=101 posix_spawn(/usr/bin/curl)"],
+                None,
+            ),
+            (
                 "missing_log_file_fails_closed",
                 None,
                 [],
@@ -940,10 +570,12 @@ else:
         if not self.sandbox_ok:
             self.skipTest("nested sandbox-exec unavailable inside outer sandbox")
 
-        # Table of 9 distinct network operations across TCP/UDP/IPv4/IPv6/DNS.
-        # Each fake ward swallows socket exceptions and prints valid JSON/text;
+        # Table of 14 distinct network / child-spawn operations across
+        # TCP/UDP/IPv4/IPv6/DNS and SIP-protected helper binaries.
+        # Each fake ward swallows exceptions and prints valid JSON/text;
         # only the synchronous NetGuard interposer + OS sandbox (without SIGKILL)
         # forces FAIL.
+        local_target = "http" + "://127.0.0.1:80"
         attempts = [
             (
                 "tcp_external_connect",
@@ -981,6 +613,26 @@ else:
                 "dns_getaddrinfo",
                 'socket.getaddrinfo("example.com", 80)',
             ),
+            (
+                "child_system_curl",
+                f'subprocess.run(["/usr/bin/curl", "-s", {local_target!r}], capture_output=True, check=False)',
+            ),
+            (
+                "child_spawnp_curl",
+                f'subprocess.run(["curl", "-s", {local_target!r}], capture_output=True, check=False)',
+            ),
+            (
+                "child_shell_system",
+                f'os.system("/usr/bin/curl -s {local_target} >/dev/null 2>&1")',
+            ),
+            (
+                "child_popen_nc",
+                'os.popen("/usr/bin/nc -z 127.0.0.1 80").read()',
+            ),
+            (
+                "child_execve_curl",
+                f'os.execve("/usr/bin/curl", ["curl", {local_target!r}], {{}})',
+            ),
         ]
         case1 = self.mod.build_cases()[0]
         before_reports = _snapshot_crash_reports()
@@ -991,7 +643,7 @@ else:
                     fake = _make_fake_ward(
                         pathlib.Path(tmp),
                         f"""
-import json, socket, sys
+import json, os, socket, subprocess, sys
 try:
     {snippet}
 except Exception:

@@ -20,8 +20,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 import uuid
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -29,9 +27,10 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Seatbelt profile that denies all network I/O (outbound TCP/UDP, inbound
 # listen/accept, bind, or DNS) without sending SIGKILL (which would trigger
-# macOS crash reports and "quit unexpectedly" dialogs). Network attempts are
-# detected via macOS unified logging of Seatbelt denial messages even when the
-# target binary catches and ignores socket errors.
+# macOS crash reports and "quit unexpectedly" dialogs). On macOS,
+# NetGuardMonitor injects an in-process dylib that calls sandbox_init() with
+# this profile and synchronously logs any network syscall or child-process
+# spawn attempt (DYLD_INTERPOSE) even when the binary catches socket errors.
 NO_NETWORK_SANDBOX_PROFILE = "(version 1) (allow default) (deny network*)"
 _SAFE_TOKEN_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
@@ -657,388 +656,11 @@ def wrap_no_network_cmd(
     )
 
 
-class SandboxNetworkMonitor:
-    """Monitor macOS Seatbelt network denial logs without SIGKILL crashes."""
-
-    def __init__(self) -> None:
-        self.session_token = f"WARD_NET_{os.getpid()}_{uuid.uuid4().hex[:12]}"
-        self._seq = 0
-        self._events: List[str] = []
-        self._cond = threading.Condition()
-        self._proc: Optional[subprocess.Popen] = None
-        self._reader: Optional[threading.Thread] = None
-        self._log_bin = "/usr/bin/log"
-        self._start_time = (dt.datetime.now() - dt.timedelta(seconds=2)).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
-        self._batch_start_time: Optional[str] = None
-
-    def __enter__(self) -> "SandboxNetworkMonitor":
-        self.start()
-        return self
-
-    def __exit__(self, _exc_type, _exc, _tb) -> None:
-        self.close()
-
-    def start(self) -> None:
-        if sys.platform != "darwin":
-            return
-        log_bin = "/usr/bin/log"
-        if not _is_executable(pathlib.Path(log_bin)):
-            found = shutil.which("log")
-            if not found:
-                raise RuntimeError(
-                    "macOS 'log' command not found; cannot verify zero-network invariant"
-                )
-            log_bin = found
-        self._log_bin = log_bin
-        self._start_time = (dt.datetime.now() - dt.timedelta(seconds=2)).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
-
-        predicate = f'process == "kernel" AND eventMessage CONTAINS "{self.session_token}"'
-        for _spawn_attempt in range(3):
-            self._proc = subprocess.Popen(
-                [log_bin, "stream", "--style", "ndjson", "--predicate", predicate],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
-            )
-            self._reader = threading.Thread(target=self._read_loop, daemon=True)
-            self._reader.start()
-            time.sleep(0.1)
-
-            stream_ready = False
-            for attempt in range(30):
-                btok = self._fire_barrier(f"init_{_spawn_attempt}_{attempt}")
-                if self._wait_for_token(btok, timeout=0.15):
-                    stream_ready = True
-                    break
-            if stream_ready:
-                # Warm up network-outbound Seatbelt log delivery before returning;
-                # a freshly spawned macOS `log stream` can occasionally receive
-                # file-read-metadata barriers while dropping network* denials.
-                # Respawning a fresh `log stream` clears the wedged stream.
-                for attempt in range(2):
-                    ntok = self._fire_network_warmup(f"net_{_spawn_attempt}_{attempt}")
-                    if self._wait_for_token(ntok, timeout=0.4):
-                        return
-            self.close()
-        raise RuntimeError(
-            "macOS sandbox log stream did not become ready within timeout"
-        )
-
-    def _read_loop(self) -> None:
-        proc = self._proc
-        if proc is None or proc.stdout is None:
-            return
-        for raw_line in proc.stdout:
-            line = raw_line.strip()
-            if not line:
-                continue
-            msg = line
-            if line.startswith("{"):
-                try:
-                    parsed = json.loads(line)
-                    if isinstance(parsed, dict) and isinstance(
-                        parsed.get("eventMessage"), str
-                    ):
-                        msg = parsed["eventMessage"]
-                except json.JSONDecodeError:
-                    pass
-            with self._cond:
-                self._events.append(msg)
-                self._cond.notify_all()
-
-    def _fire_barrier(self, tag: str) -> str:
-        safe_tag = _SAFE_TOKEN_RE.sub("_", tag)
-        btok = f"{self.session_token}_BARRIER_{safe_tag}"
-        profile = (
-            "(version 1) (allow default) "
-            f'(deny file-read-metadata (literal "/dev/null") (with message "{btok}"))'
-        )
-        sandbox_exec = _resolve_sandbox_exec()
-        subprocess.run(
-            [sandbox_exec, "-p", profile, "/usr/bin/stat", "/dev/null"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=5,
-        )
-        return btok
-
-    def _fire_network_warmup(self, tag: str) -> str:
-        safe_tag = _SAFE_TOKEN_RE.sub("_", tag)
-        ntok = f"{self.session_token}_WARMUP_{safe_tag}"
-        profile = build_no_network_sandbox_profile(ntok)
-        sandbox_exec = _resolve_sandbox_exec()
-        subprocess.run(
-            [
-                sandbox_exec,
-                "-p",
-                profile,
-                sys.executable,
-                "-c",
-                "import socket\ntry:\n socket.create_connection(('127.0.0.1', 80), timeout=0.2)\nexcept Exception:\n pass\n",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=5,
-        )
-        return ntok
-
-    def _wait_for_token(self, token: str, timeout: float) -> bool:
-        deadline = time.monotonic() + timeout
-        with self._cond:
-            while True:
-                if any(token in ev for ev in self._events):
-                    return True
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self._cond.wait(timeout=min(0.05, remaining))
-
-    def next_token(self, label: str) -> str:
-        if self._batch_start_time is None:
-            self._batch_start_time = (
-                dt.datetime.now() - dt.timedelta(seconds=2)
-            ).strftime("%Y-%m-%d %H:%M:%S")
-        self._seq += 1
-        safe_label = _SAFE_TOKEN_RE.sub("_", label)
-        return f"{self.session_token}_{self._seq}_{safe_label}"
-
-    def _has_any_token(self, tokens: Sequence[str]) -> bool:
-        if not tokens:
-            return False
-        with self._cond:
-            return any(tok in ev for ev in self._events for tok in tokens)
-
-    def _wait_for_any_token(
-        self, tokens: Sequence[str], timeout: float
-    ) -> bool:
-        if not tokens:
-            return False
-        deadline = time.monotonic() + max(0.0, timeout)
-        with self._cond:
-            while True:
-                if any(tok in ev for ev in self._events for tok in tokens):
-                    return True
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self._cond.wait(timeout=min(0.05, remaining))
-
-    def _sync_barrier(self, tag_prefix: str, timeout: float) -> None:
-        self._seq += 1
-        btok = self._fire_barrier(f"{tag_prefix}_{self._seq}")
-        if self._wait_for_token(btok, timeout=timeout):
-            return
-        # Retry once in case logd experienced a transient flush delay.
-        self._seq += 1
-        retry_tok = self._fire_barrier(f"{tag_prefix}_retry_{self._seq}")
-        if not self._wait_for_token(retry_tok, timeout=1.0):
-            raise RuntimeError(
-                "macOS sandbox log stream did not receive barrier event"
-            )
-
-    def _query_log_show(
-        self,
-        _tokens: Sequence[str],
-        *,
-        runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-        timeout: float = 15.0,
-    ) -> List[str]:
-        if sys.platform != "darwin":
-            return []
-        if not _is_executable(pathlib.Path(self._log_bin)):
-            raise RuntimeError(
-                f"macOS 'log' command is not executable at {self._log_bin!r}; "
-                "cannot verify zero-network invariant"
-            )
-        predicate = f'process == "kernel" AND eventMessage CONTAINS "{self.session_token}"'
-        start_ts = self._batch_start_time or self._start_time
-        retry_secs = max(30, int(timeout) + 15)
-        try:
-            parsed_start = dt.datetime.strptime(start_ts, "%Y-%m-%d %H:%M:%S")
-            elapsed = int((dt.datetime.now() - parsed_start).total_seconds())
-            if elapsed > 0:
-                retry_secs = max(retry_secs, elapsed + int(timeout) + 10)
-        except ValueError:
-            pass
-        attempts = (
-            [
-                self._log_bin,
-                "show",
-                "--no-backtrace",
-                "--start",
-                start_ts,
-                "--style",
-                "ndjson",
-                "--predicate",
-                predicate,
-            ],
-            [
-                self._log_bin,
-                "show",
-                "--no-backtrace",
-                "--last",
-                f"{retry_secs}s",
-                "--style",
-                "ndjson",
-                "--predicate",
-                predicate,
-            ],
-        )
-        proc: Optional[subprocess.CompletedProcess] = None
-        last_error: Optional[str] = None
-        for cmd in attempts:
-            try:
-                candidate = runner(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    timeout=timeout,
-                )
-            except subprocess.TimeoutExpired:
-                last_error = f"timeout after {timeout}s"
-                continue
-            except (OSError, subprocess.SubprocessError) as exc:
-                last_error = f"{type(exc).__name__}: {exc}"
-                continue
-            if candidate.returncode == 0:
-                proc = candidate
-                break
-            stderr_snip = (candidate.stderr or "").strip()
-            last_error = (
-                f"rc={candidate.returncode}"
-                + (f" ({stderr_snip})" if stderr_snip else "")
-            )
-        if proc is None:
-            raise RuntimeError(
-                "macOS 'log show' failed to verify zero-network invariant "
-                f"({last_error or 'no output'})"
-            )
-        if not proc.stdout:
-            return []
-        messages: List[str] = []
-        for raw_line in proc.stdout.splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            msg = line
-            if line.startswith("{"):
-                try:
-                    parsed = json.loads(line)
-                    if isinstance(parsed, dict) and isinstance(
-                        parsed.get("eventMessage"), str
-                    ):
-                        msg = parsed["eventMessage"]
-                except json.JSONDecodeError:
-                    pass
-            messages.append(msg)
-        return messages
-
-    def _ingest_log_show(self, tokens: Sequence[str]) -> bool:
-        if not tokens:
-            return False
-        messages = self._query_log_show(tokens)
-        if not messages:
-            return False
-        with self._cond:
-            existing = set(self._events)
-            for msg in messages:
-                if any(tok in msg for tok in tokens) and msg not in existing:
-                    self._events.append(msg)
-                    existing.add(msg)
-            found = any(tok in ev for ev in self._events for tok in tokens)
-            if found:
-                self._cond.notify_all()
-            return found
-
-    def flush(
-        self,
-        timeout: float = 2.0,
-        *,
-        drain_delay: float = 1.5,
-        settle_delay: float = 0.3,
-        watch_tokens: Sequence[str] = (),
-    ) -> None:
-        """Ensure all Sandbox log events emitted before this call are received.
-
-        macOS logd batches unified log delivery per-PID and can lag by several
-        hundred milliseconds under load (or drop a live-streamed line), so a
-        barrier event from /usr/bin/stat fired immediately after a child exits
-        can arrive ahead of that child's Seatbelt denial. Wake immediately when
-        any watched token arrives via `log stream`, and fall back to `log show`
-        against the unified log store if the stream delivered nothing.
-        """
-        if sys.platform != "darwin":
-            return
-        try:
-            if watch_tokens:
-                if self._wait_for_any_token(watch_tokens, timeout=drain_delay):
-                    self._sync_barrier("flush", timeout=timeout)
-                    return
-            elif drain_delay > 0:
-                time.sleep(drain_delay)
-            self._sync_barrier("flush", timeout=timeout)
-            if watch_tokens and (
-                self._has_any_token(watch_tokens)
-                or self._ingest_log_show(watch_tokens)
-            ):
-                return
-            if settle_delay > 0:
-                if watch_tokens:
-                    if self._wait_for_any_token(watch_tokens, timeout=settle_delay):
-                        return
-                else:
-                    time.sleep(settle_delay)
-                self._sync_barrier("flush_confirm", timeout=timeout)
-                if watch_tokens and not self._has_any_token(watch_tokens):
-                    self._ingest_log_show(watch_tokens)
-        finally:
-            self._batch_start_time = None
-
-    def violations_for(self, token: str) -> List[str]:
-        """Return formatted Seatbelt denial lines matching the given token."""
-        with self._cond:
-            matches = [ev for ev in self._events if token in ev]
-        formatted: List[str] = []
-        for ev in matches:
-            lines = [
-                ln.strip()
-                for ln in ev.splitlines()
-                if ln.strip() and token not in ln
-            ]
-            formatted.append(" | ".join(lines) if lines else ev.strip())
-        return formatted
-
-    def close(self) -> None:
-        proc = self._proc
-        self._proc = None
-        if proc is not None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=2)
-            if proc.stdout is not None:
-                proc.stdout.close()
-            if proc.stderr is not None:
-                proc.stderr.close()
-        if self._reader is not None:
-            self._reader.join(timeout=1)
-            self._reader = None
-
-
 _NETGUARD_C_SOURCE = r"""
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1322,7 +944,115 @@ static int my_getnameinfo(
     return EAI_FAIL;
 }
 DYLD_INTERPOSE(my_getnameinfo, getnameinfo)
+
+static int my_posix_spawn(
+    pid_t *pid,
+    const char *path,
+    const posix_spawn_file_actions_t *file_actions,
+    const posix_spawnattr_t *attrp,
+    char *const argv[],
+    char *const envp[]
+) {
+    (void)pid;
+    (void)file_actions;
+    (void)attrp;
+    (void)argv;
+    (void)envp;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "posix_spawn(%s)", path ? path : "");
+    log_line("DENIED", msg);
+    return EPERM;
+}
+DYLD_INTERPOSE(my_posix_spawn, posix_spawn)
+
+static int my_posix_spawnp(
+    pid_t *pid,
+    const char *file,
+    const posix_spawn_file_actions_t *file_actions,
+    const posix_spawnattr_t *attrp,
+    char *const argv[],
+    char *const envp[]
+) {
+    (void)pid;
+    (void)file_actions;
+    (void)attrp;
+    (void)argv;
+    (void)envp;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "posix_spawnp(%s)", file ? file : "");
+    log_line("DENIED", msg);
+    return EPERM;
+}
+DYLD_INTERPOSE(my_posix_spawnp, posix_spawnp)
+
+static int my_execve(
+    const char *path, char *const argv[], char *const envp[]
+) {
+    (void)argv;
+    (void)envp;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "execve(%s)", path ? path : "");
+    log_line("DENIED", msg);
+    errno = EPERM;
+    return -1;
+}
+DYLD_INTERPOSE(my_execve, execve)
+
+static int my_execv(const char *path, char *const argv[]) {
+    (void)argv;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "execv(%s)", path ? path : "");
+    log_line("DENIED", msg);
+    errno = EPERM;
+    return -1;
+}
+DYLD_INTERPOSE(my_execv, execv)
+
+static int my_execvp(const char *file, char *const argv[]) {
+    (void)argv;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "execvp(%s)", file ? file : "");
+    log_line("DENIED", msg);
+    errno = EPERM;
+    return -1;
+}
+DYLD_INTERPOSE(my_execvp, execvp)
+
+static int my_execvP(
+    const char *file, const char *search_path, char *const argv[]
+) {
+    (void)search_path;
+    (void)argv;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "execvP(%s)", file ? file : "");
+    log_line("DENIED", msg);
+    errno = EPERM;
+    return -1;
+}
+DYLD_INTERPOSE(my_execvP, execvP)
 """
+
+
+def _resolve_direct_python(exe: str) -> str:
+    """Resolve macOS framework Python stub launchers to the real Python binary.
+
+    Framework Python `bin/python3.x` is a stub that re-execs
+    `Resources/Python.app/Contents/MacOS/Python` via `execv`. Running the real
+    binary directly avoids that bootstrap `execv` so NetGuard can
+    unconditionally deny all `posix_spawn*`/`exec*` calls inside audited code.
+    """
+    real = pathlib.Path(os.path.realpath(exe))
+    candidate = (
+        real.parent.parent
+        / "Resources"
+        / "Python.app"
+        / "Contents"
+        / "MacOS"
+        / "Python"
+    )
+    if _is_executable(candidate):
+        return str(candidate)
+    return exe
 
 
 class NetGuardMonitor:
@@ -1334,8 +1064,11 @@ class NetGuardMonitor:
       1. Calls macOS `sandbox_init("(version 1) (allow default) (deny network*)")`
          in its constructor so the kernel blocks all network I/O for the process
          and every child process without SIGKILL crash reports.
-      2. Interposes socket and DNS calls synchronously and appends ARMED /
-         DENIED / SANDBOX_ERR records to a dedicated per-invocation log file.
+      2. Interposes socket, DNS, and child-process spawn (`posix_spawn*`,
+         `exec*`) calls synchronously and appends ARMED / DENIED / SANDBOX_ERR
+         records to a dedicated per-invocation log file, preventing bypass via
+         SIP-protected helper binaries (e.g. `/usr/bin/curl`) where macOS
+         strips `DYLD_INSERT_LIBRARIES`.
       3. Fails closed if the interposer was not armed or if `sandbox_init`
          reported an error.
     """
@@ -1401,7 +1134,7 @@ class NetGuardMonitor:
         probe_tok = self.next_token("self_check")
         probe_env = self.prepare_env(dict(os.environ), probe_tok)
         probe_proc = subprocess.run(
-            [sys.executable, "-c", "pass"],
+            [_resolve_direct_python(sys.executable), "-c", "pass"],
             env=probe_env,
             capture_output=True,
             text=True,
@@ -1433,7 +1166,7 @@ class NetGuardMonitor:
     def prepare_cmd(
         self, cmd: Sequence[str], env: Dict[str, str]
     ) -> List[str]:
-        """Bypass SIP-protected `/usr/bin/env` shebangs so DYLD_INSERT_LIBRARIES survives."""
+        """Bypass SIP-protected `/usr/bin/env` and framework Python stubs so DYLD_INSERT_LIBRARIES and no-exec survive."""
         if not cmd:
             return []
         target = pathlib.Path(cmd[0])
@@ -1441,17 +1174,23 @@ class NetGuardMonitor:
             with target.open("rb") as fh:
                 head = fh.readline(256)
         except OSError:
-            return list(cmd)
-        if not head.startswith(b"#!"):
-            return list(cmd)
-        parts = head[2:].decode("utf-8", errors="replace").strip().split()
-        if len(parts) >= 2 and parts[0] == "/usr/bin/env":
-            interp_name = parts[1]
-            resolved = shutil.which(interp_name, path=env.get("PATH"))
-            if not resolved and interp_name in ("python", "python3"):
-                resolved = sys.executable
-            if resolved:
-                return [resolved, *parts[2:], *cmd]
+            head = b""
+        if head.startswith(b"#!"):
+            parts = head[2:].decode("utf-8", errors="replace").strip().split()
+            if len(parts) >= 2 and parts[0] == "/usr/bin/env":
+                interp_name = parts[1]
+                resolved = shutil.which(interp_name, path=env.get("PATH"))
+                if not resolved and interp_name in ("python", "python3"):
+                    resolved = sys.executable
+                if resolved:
+                    return [_resolve_direct_python(resolved), *parts[2:], *cmd]
+            elif parts:
+                direct = _resolve_direct_python(parts[0])
+                if direct != parts[0]:
+                    return [direct, *parts[1:], *cmd]
+        direct_cmd0 = _resolve_direct_python(cmd[0])
+        if direct_cmd0 != cmd[0]:
+            return [direct_cmd0, *cmd[1:]]
         return list(cmd)
 
     def prepare_env(self, base_env: Dict[str, str], token: str) -> Dict[str, str]:
