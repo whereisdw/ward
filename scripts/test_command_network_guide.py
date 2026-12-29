@@ -490,8 +490,20 @@ class CommandNetworkGuideTests(unittest.TestCase):
                 violations.append("false-copyable-curl")
             if "re-check" not in lower:
                 violations.append("missing-recheck")
-            if not re.search(r"\bmise\b[^.)]*\bcargo\b[^.)]*symlink[^.)]*~/\.local/bin/ward", lower):
-                violations.append("missing-mise-cargo-symlink")
+            if not re.search(r"\bmise\b[^;.)]*symlink[^;.)]*~/\.local/bin/ward", lower):
+                violations.append("missing-mise-symlink")
+            if re.search(r"\bmise\s+or\s+cargo\b|\bcargo\b[^;.)]*\bsymlink\b", lower):
+                violations.append("false-cargo-symlink")
+            if "~/.cargo/bin/ward" not in lower:
+                violations.append("missing-cargo-auto-detect-path")
+            elif not re.search(
+                r"~/\.cargo/bin/ward[^;.)]*(?:detected automatically|auto-detected)",
+                lower,
+            ) or re.search(
+                r"~/\.cargo/bin/ward[^;.)]*\b(?:not|never|aren't|isn't)\s+(?:detected automatically|auto-detected)",
+                lower,
+            ):
+                violations.append("missing-cargo-auto-detect")
             return violations
 
         raw = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", GUIDE_HTML.read_text(encoding="utf-8"))
@@ -511,8 +523,9 @@ class CommandNetworkGuideTests(unittest.TestCase):
 
         valid_sample = (
             "Raycast extension (macOS, 1-click install) — after installing the local ward CLI "
-            "(if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward so Raycast "
-            "detects it), install the official extension in one click from the Raycast Store to run "
+            "(if you installed via mise, first symlink ward to ~/.local/bin/ward so Raycast "
+            "detects it; Homebrew, curl, and Cargo at ~/.cargo/bin/ward are detected automatically), "
+            "install the official extension in one click from the Raycast Store to run "
             '7/30/90-day local audits from Raycast via the "Audit AI Agents" command (see the Raycast '
             "guide; keep ward audit --since-last in your terminal for daily delta checks). If the ward "
             "CLI is missing on first run, the extension opens a guided setup view instead of a raw "
@@ -521,6 +534,11 @@ class CommandNetworkGuideTests(unittest.TestCase):
         )
         cases = (
             ("valid", valid_sample, []),
+            (
+                "valid_auto_detected_synonym",
+                valid_sample.replace("are detected automatically", "are auto-detected"),
+                [],
+            ),
             (
                 "missing_guided_setup_view",
                 valid_sample.replace("guided setup view", "setup screen"),
@@ -561,12 +579,49 @@ class CommandNetworkGuideTests(unittest.TestCase):
                 ["missing-recheck"],
             ),
             (
-                "missing_mise_cargo_symlink",
+                "missing_mise_symlink",
                 valid_sample.replace(
-                    " (if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward so Raycast detects it)",
+                    "if you installed via mise, first symlink ward to ~/.local/bin/ward so Raycast detects it; ",
                     "",
                 ),
-                ["missing-mise-cargo-symlink"],
+                ["missing-mise-symlink"],
+            ),
+            (
+                "false_cargo_symlink",
+                valid_sample.replace(
+                    "if you installed via mise, first symlink",
+                    "if you installed via mise or Cargo, first symlink",
+                ),
+                ["false-cargo-symlink"],
+            ),
+            (
+                "missing_cargo_auto_detect_path",
+                valid_sample.replace(" at ~/.cargo/bin/ward", ""),
+                ["missing-cargo-auto-detect-path"],
+            ),
+            (
+                "missing_cargo_auto_detect_work_wording",
+                valid_sample.replace(" are detected automatically", " work"),
+                ["missing-cargo-auto-detect"],
+            ),
+            (
+                "missing_cargo_auto_detect_omitted",
+                valid_sample.replace(" are detected automatically", ""),
+                ["missing-cargo-auto-detect"],
+            ),
+            (
+                "missing_cargo_auto_detect_other_clause",
+                valid_sample.replace(
+                    " are detected automatically),", "); detected automatically),"
+                ),
+                ["missing-cargo-auto-detect"],
+            ),
+            (
+                "missing_cargo_auto_detect_negated",
+                valid_sample.replace(
+                    "are detected automatically", "are not detected automatically"
+                ),
+                ["missing-cargo-auto-detect"],
             ),
         )
         for label, sample, expected in cases:
