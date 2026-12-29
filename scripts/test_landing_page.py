@@ -408,16 +408,32 @@ class LandingPageTests(unittest.TestCase):
             raycast_item.index(store_href),
             msg="Raycast item must show brew install whereisdw/ward/ward before the Raycast Store link",
         )
-        for token in ("mise", "Cargo", "symlink", "~/.local/bin/ward"):
+        for token in ("mise", "Cargo", "symlink", "~/.local/bin/ward", "~/.cargo/bin/ward"):
             self.assertIn(
                 token,
                 raycast_item,
-                msg=f"Raycast item in #other-install-methods must mention {token!r} for mise/Cargo users",
+                msg=f"Raycast item in #other-install-methods must mention {token!r}",
             )
         self.assertLess(
             raycast_item.index("~/.local/bin/ward"),
             raycast_item.index(store_href),
             msg="Raycast item must state ~/.local/bin/ward symlink guidance before the Raycast Store link",
+        )
+        self.assertLess(
+            raycast_item.index("~/.cargo/bin/ward"),
+            raycast_item.index(store_href),
+            msg="Raycast item must state Cargo ~/.cargo/bin/ward auto-detection before the Raycast Store link",
+        )
+        before_store_plain = " ".join(re.sub(r"<[^>]+>", "", raycast_item.split(store_href, 1)[0]).split())
+        self.assertRegex(
+            before_store_plain.lower(),
+            r"~/\.cargo/bin/ward[^;.)]*(?:detected automatically|auto-detected)",
+            msg=f"Raycast item must state Cargo at ~/.cargo/bin/ward is detected automatically: {before_store_plain!r}",
+        )
+        self.assertNotRegex(
+            before_store_plain.lower(),
+            r"\bmise\s+or\s+cargo\b|\bcargo\s+or\s+mise\b|\bcargo\b[^;.)]*\bsymlink\b",
+            msg=f"Raycast item must limit ~/.local/bin/ward symlink guidance to mise only: {before_store_plain!r}",
         )
         self.assertNotIn(
             "Raycast is macOS-only",
@@ -1240,6 +1256,14 @@ class LandingPageTests(unittest.TestCase):
                 violations.append("false-copyable-curl")
             if "re-check" not in lower:
                 violations.append("missing-recheck")
+            if not re.search(r"\bmise\b[^;.)]*symlink[^;.)]*~/\.local/bin/ward", lower):
+                violations.append("missing-mise-symlink")
+            if re.search(r"\bmise\s+or\s+cargo\b|\bcargo\s+or\s+mise\b|\bcargo\b[^;.)]*\bsymlink\b", lower):
+                violations.append("false-cargo-symlink")
+            if "~/.cargo/bin/ward" not in lower:
+                violations.append("missing-cargo-auto-detect-path")
+            elif not re.search(r"~/\.cargo/bin/ward[^;.)]*(?:detected automatically|auto-detected)", lower):
+                violations.append("missing-cargo-auto-detect")
             return violations
 
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
@@ -1263,8 +1287,9 @@ class LandingPageTests(unittest.TestCase):
         )
 
         valid_sample = (
-            "Install the ward CLI first (brew install whereisdw/ward/ward; if you installed via mise or Cargo, "
-            "symlink ward to ~/.local/bin/ward first so Raycast detects it), then install the extension in one click "
+            "Install the ward CLI first (brew install whereisdw/ward/ward; if you installed via mise, "
+            "symlink ward to ~/.local/bin/ward first so Raycast detects it; Homebrew, curl, and Cargo at "
+            "~/.cargo/bin/ward are detected automatically), then install the extension in one click "
             "from the Raycast Store — run read-only audits right from the ward Raycast extension on macOS. "
             "If the ward CLI is missing on first run, the extension opens a guided setup view instead of a raw "
             "ENOENT error, with copyable Homebrew (Apple Silicon) and Cargo (Intel Mac) install commands and a "
@@ -1310,6 +1335,32 @@ class LandingPageTests(unittest.TestCase):
                 "missing_recheck",
                 valid_sample.replace("re-check", "retry"),
                 ["missing-recheck"],
+            ),
+            (
+                "missing_mise_symlink",
+                valid_sample.replace(
+                    "if you installed via mise, symlink ward to ~/.local/bin/ward first so Raycast detects it; ",
+                    "",
+                ),
+                ["missing-mise-symlink"],
+            ),
+            (
+                "false_cargo_symlink",
+                valid_sample.replace(
+                    "if you installed via mise, symlink",
+                    "if you installed via mise or Cargo, symlink",
+                ),
+                ["false-cargo-symlink"],
+            ),
+            (
+                "missing_cargo_auto_detect_path",
+                valid_sample.replace(" at ~/.cargo/bin/ward", ""),
+                ["missing-cargo-auto-detect-path"],
+            ),
+            (
+                "missing_cargo_auto_detect",
+                valid_sample.replace(" are detected automatically", " work"),
+                ["missing-cargo-auto-detect"],
             ),
         )
         for label, sample, expected in cases:
