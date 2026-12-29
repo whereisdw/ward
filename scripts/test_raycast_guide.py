@@ -744,12 +744,14 @@ class RaycastGuideTests(unittest.TestCase):
                     violations.append(f"{name}-missing-guided-setup-view")
                 if "enoent" not in lower:
                     violations.append(f"{name}-missing-enoent")
-                if not (
-                    "copyable" in lower
-                    and "homebrew" in lower
-                    and "curl" in lower
+                if not re.search(
+                    r"copyable\s+homebrew\b[^.]*\bcargo\b", lower
                 ):
-                    violations.append(f"{name}-missing-copyable-brew-curl")
+                    violations.append(f"{name}-missing-copyable-brew-cargo")
+                if re.search(
+                    r"(?:guided setup view|copyable)[^.]*\bcurl\b", lower
+                ):
+                    violations.append(f"{name}-false-copyable-curl")
                 if "re-check" not in lower:
                     violations.append(f"{name}-missing-recheck")
             if faq_ld_answer not in faq_plain:
@@ -794,67 +796,113 @@ class RaycastGuideTests(unittest.TestCase):
             msg="Live Raycast guide missing consistent first-run guided setup view guidance",
         )
 
-        # 2) Table-driven verification that removing any guided setup view detail fails
+        # 2) Table-driven verification that removing any guided setup view detail
+        #    or claiming a nonexistent copyable curl command fails across all surfaces
+        faq_prefix = (
+            "Install via /opt/homebrew/bin/ward, the curl installer, or cargo install --git. "
+        )
         valid_sentence = (
             "If the ward CLI is missing when you first run it, the extension opens a "
             "guided setup view instead of a raw ENOENT error, with copyable Homebrew "
-            "and curl install commands and a re-check action once installed."
+            "(Apple Silicon) and Cargo (Intel Mac) install commands and a re-check "
+            "action once installed."
         )
+        valid_faq = faq_prefix + valid_sentence
         cases = [
             (
                 "valid_all_surfaces_pass",
                 valid_sentence,
-                valid_sentence,
-                valid_sentence,
+                valid_faq,
+                valid_faq,
                 None,
             ),
             (
                 "install_missing_guided_setup_view",
                 valid_sentence.replace("guided setup view", "screen"),
-                valid_sentence,
-                valid_sentence,
+                valid_faq,
+                valid_faq,
                 "install-missing-guided-setup-view",
             ),
             (
                 "install_missing_enoent",
                 valid_sentence.replace("ENOENT", "spawn"),
-                valid_sentence,
-                valid_sentence,
+                valid_faq,
+                valid_faq,
                 "install-missing-enoent",
             ),
             (
-                "install_missing_copyable_brew_curl",
-                valid_sentence.replace("copyable Homebrew and curl", "install"),
+                "install_missing_copyable_brew_cargo",
+                valid_sentence.replace(
+                    "copyable Homebrew (Apple Silicon) and Cargo (Intel Mac)",
+                    "install",
+                ),
+                valid_faq,
+                valid_faq,
+                "install-missing-copyable-brew-cargo",
+            ),
+            (
+                "install_false_copyable_curl",
+                valid_sentence.replace(
+                    "Homebrew (Apple Silicon) and Cargo (Intel Mac)",
+                    "Homebrew and curl",
+                ),
+                valid_faq,
+                valid_faq,
+                "install-false-copyable-curl",
+            ),
+            (
+                "faq_ld_false_copyable_curl",
                 valid_sentence,
+                valid_faq.replace(
+                    "Homebrew (Apple Silicon) and Cargo (Intel Mac)",
+                    "Homebrew and curl",
+                ),
+                valid_faq,
+                "faq-ld-false-copyable-curl",
+            ),
+            (
+                "faq_false_copyable_curl_alongside_cargo",
                 valid_sentence,
-                "install-missing-copyable-brew-curl",
+                valid_faq,
+                valid_faq.replace(
+                    "Cargo (Intel Mac)",
+                    "Cargo (Intel Mac), and curl",
+                ),
+                "faq-false-copyable-curl",
+            ),
+            (
+                "faq_ld_missing_cargo_in_setup_sentence_despite_prefix_cargo",
+                valid_sentence,
+                valid_faq.replace(" and Cargo (Intel Mac)", ""),
+                valid_faq,
+                "faq-ld-missing-copyable-brew-cargo",
             ),
             (
                 "install_missing_recheck",
                 valid_sentence.replace("re-check", "retry"),
-                valid_sentence,
-                valid_sentence,
+                valid_faq,
+                valid_faq,
                 "install-missing-recheck",
             ),
             (
                 "faq_ld_missing_guided_setup_view",
                 valid_sentence,
-                valid_sentence.replace("guided setup view", "prompt"),
-                valid_sentence,
+                valid_faq.replace("guided setup view", "prompt"),
+                valid_faq,
                 "faq-ld-missing-guided-setup-view",
             ),
             (
                 "faq_missing_recheck",
                 valid_sentence,
-                valid_sentence,
-                valid_sentence.replace("re-check", "reload"),
+                valid_faq,
+                valid_faq.replace("re-check", "reload"),
                 "faq-missing-recheck",
             ),
             (
                 "faq_ld_visible_mismatch",
                 valid_sentence,
-                valid_sentence + " Extra.",
-                valid_sentence,
+                valid_faq + " Extra.",
+                valid_faq,
                 "faq-ld-not-in-visible-faq",
             ),
         ]
