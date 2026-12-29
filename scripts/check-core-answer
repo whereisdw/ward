@@ -1035,6 +1035,501 @@ class SandboxNetworkMonitor:
             self._reader = None
 
 
+_NETGUARD_C_SOURCE = r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+extern int sandbox_init(const char *profile, uint64_t flags, char **errorbuf);
+extern void sandbox_free_error(char *errorbuf);
+
+#define DYLD_INTERPOSE(_replacement, _replacee) \
+    __attribute__((used)) static struct { \
+        const void *replacement; \
+        const void *replacee; \
+    } _interpose_##_replacee __attribute__((section("__DATA,__interpose"))) = { \
+        (const void *)(unsigned long)&_replacement, \
+        (const void *)(unsigned long)&_replacee \
+    };
+
+static void log_line(const char *tag, const char *detail) {
+    const char *path = getenv("WARD_NETGUARD_LOG");
+    if (!path || !*path) {
+        return;
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return;
+    }
+    char buf[512];
+    int n = snprintf(
+        buf,
+        sizeof(buf),
+        "%s pid=%d %s\n",
+        tag,
+        (int)getpid(),
+        detail ? detail : ""
+    );
+    if (n > 0) {
+        size_t len = (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1;
+        ssize_t ignored = write(fd, buf, len);
+        (void)ignored;
+    }
+    close(fd);
+}
+
+static int is_blocked_sockaddr(
+    const struct sockaddr *addr, char *desc, size_t desc_len
+) {
+    if (!addr) {
+        return 0;
+    }
+    if (addr->sa_family == AF_INET) {
+        snprintf(desc, desc_len, "AF_INET");
+        return 1;
+    }
+    if (addr->sa_family == AF_INET6) {
+        snprintf(desc, desc_len, "AF_INET6");
+        return 1;
+    }
+    if (addr->sa_family == AF_UNIX) {
+        const struct sockaddr_un *un = (const struct sockaddr_un *)addr;
+        if (strstr(un->sun_path, "mDNSResponder") != NULL) {
+            snprintf(desc, desc_len, "AF_UNIX:%s", un->sun_path);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+__attribute__((constructor))
+static void ward_netguard_init(void) {
+    const char *already = getenv("WARD_NETGUARD_SANDBOXED");
+    if (already && strcmp(already, "1") == 0) {
+        log_line("ARMED", "sandbox_init=inherited");
+        return;
+    }
+    const char *profile = getenv("WARD_NETGUARD_PROFILE");
+    if (profile && *profile) {
+        char *errbuf = NULL;
+        int rc = sandbox_init(profile, 0, &errbuf);
+        if (rc != 0) {
+            log_line("SANDBOX_ERR", errbuf ? errbuf : "unknown");
+            if (errbuf) {
+                sandbox_free_error(errbuf);
+            }
+        } else {
+            setenv("WARD_NETGUARD_SANDBOXED", "1", 1);
+            log_line("ARMED", "sandbox_init=ok");
+        }
+    } else {
+        log_line("ARMED", "sandbox_init=none");
+    }
+}
+
+static int my_connect(
+    int sockfd, const struct sockaddr *addr, socklen_t addrlen
+) {
+    char desc[128] = {0};
+    if (is_blocked_sockaddr(addr, desc, sizeof(desc))) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "connect(%s)", desc);
+        log_line("DENIED", msg);
+        errno = EPERM;
+        return -1;
+    }
+    return connect(sockfd, addr, addrlen);
+}
+DYLD_INTERPOSE(my_connect, connect)
+
+static int my_connectx(
+    int sockfd,
+    const sa_endpoints_t *endpoints,
+    sae_associd_t associd,
+    unsigned int flags,
+    const struct iovec *iov,
+    unsigned int iovcnt,
+    size_t *len,
+    sae_connid_t *connid
+) {
+    char desc[128] = {0};
+    if (endpoints && endpoints->sae_dstaddr &&
+        is_blocked_sockaddr(endpoints->sae_dstaddr, desc, sizeof(desc))) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "connectx(%s)", desc);
+        log_line("DENIED", msg);
+        errno = EPERM;
+        return -1;
+    }
+    return connectx(sockfd, endpoints, associd, flags, iov, iovcnt, len, connid);
+}
+DYLD_INTERPOSE(my_connectx, connectx)
+
+static int my_bind(
+    int sockfd, const struct sockaddr *addr, socklen_t addrlen
+) {
+    char desc[128] = {0};
+    if (is_blocked_sockaddr(addr, desc, sizeof(desc))) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "bind(%s)", desc);
+        log_line("DENIED", msg);
+        errno = EPERM;
+        return -1;
+    }
+    return bind(sockfd, addr, addrlen);
+}
+DYLD_INTERPOSE(my_bind, bind)
+
+static int my_listen(int sockfd, int backlog) {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof(ss);
+    char desc[128] = {0};
+    if (getsockname(sockfd, (struct sockaddr *)&ss, &slen) == 0 &&
+        is_blocked_sockaddr((struct sockaddr *)&ss, desc, sizeof(desc))) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "listen(%s)", desc);
+        log_line("DENIED", msg);
+        errno = EPERM;
+        return -1;
+    }
+    return listen(sockfd, backlog);
+}
+DYLD_INTERPOSE(my_listen, listen)
+
+static int my_accept(
+    int sockfd, struct sockaddr *addr, socklen_t *addrlen
+) {
+    struct sockaddr_storage ss;
+    socklen_t slen = sizeof(ss);
+    char desc[128] = {0};
+    if (getsockname(sockfd, (struct sockaddr *)&ss, &slen) == 0 &&
+        is_blocked_sockaddr((struct sockaddr *)&ss, desc, sizeof(desc))) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "accept(%s)", desc);
+        log_line("DENIED", msg);
+        errno = EPERM;
+        return -1;
+    }
+    return accept(sockfd, addr, addrlen);
+}
+DYLD_INTERPOSE(my_accept, accept)
+
+static ssize_t my_sendto(
+    int sockfd,
+    const void *buf,
+    size_t len,
+    int flags,
+    const struct sockaddr *dest_addr,
+    socklen_t addrlen
+) {
+    char desc[128] = {0};
+    if (is_blocked_sockaddr(dest_addr, desc, sizeof(desc))) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "sendto(%s)", desc);
+        log_line("DENIED", msg);
+        errno = EPERM;
+        return -1;
+    }
+    return sendto(sockfd, buf, len, flags, dest_addr, addrlen);
+}
+DYLD_INTERPOSE(my_sendto, sendto)
+
+static ssize_t my_sendmsg(
+    int sockfd, const struct msghdr *msg_hdr, int flags
+) {
+    char desc[128] = {0};
+    if (msg_hdr && msg_hdr->msg_name &&
+        is_blocked_sockaddr(
+            (const struct sockaddr *)msg_hdr->msg_name, desc, sizeof(desc)
+        )) {
+        char msg[192];
+        snprintf(msg, sizeof(msg), "sendmsg(%s)", desc);
+        log_line("DENIED", msg);
+        errno = EPERM;
+        return -1;
+    }
+    return sendmsg(sockfd, msg_hdr, flags);
+}
+DYLD_INTERPOSE(my_sendmsg, sendmsg)
+
+static int my_getaddrinfo(
+    const char *node,
+    const char *service,
+    const struct addrinfo *hints,
+    struct addrinfo **res
+) {
+    (void)hints;
+    (void)res;
+    char msg[256];
+    snprintf(
+        msg,
+        sizeof(msg),
+        "getaddrinfo(%s:%s)",
+        node ? node : "",
+        service ? service : ""
+    );
+    log_line("DENIED", msg);
+    return EAI_FAIL;
+}
+DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
+
+static struct hostent *my_gethostbyname(const char *name) {
+    char msg[256];
+    snprintf(msg, sizeof(msg), "gethostbyname(%s)", name ? name : "");
+    log_line("DENIED", msg);
+    h_errno = NO_RECOVERY;
+    return NULL;
+}
+DYLD_INTERPOSE(my_gethostbyname, gethostbyname)
+
+static struct hostent *my_gethostbyname2(const char *name, int af) {
+    (void)af;
+    char msg[256];
+    snprintf(msg, sizeof(msg), "gethostbyname2(%s)", name ? name : "");
+    log_line("DENIED", msg);
+    h_errno = NO_RECOVERY;
+    return NULL;
+}
+DYLD_INTERPOSE(my_gethostbyname2, gethostbyname2)
+
+static int my_getnameinfo(
+    const struct sockaddr *sa,
+    socklen_t salen,
+    char *host,
+    socklen_t hostlen,
+    char *serv,
+    socklen_t servlen,
+    int flags
+) {
+    (void)salen;
+    (void)host;
+    (void)hostlen;
+    (void)serv;
+    (void)servlen;
+    (void)flags;
+    char desc[128] = {0};
+    is_blocked_sockaddr(sa, desc, sizeof(desc));
+    char msg[192];
+    snprintf(msg, sizeof(msg), "getnameinfo(%s)", desc[0] ? desc : "sockaddr");
+    log_line("DENIED", msg);
+    return EAI_FAIL;
+}
+DYLD_INTERPOSE(my_getnameinfo, getnameinfo)
+"""
+
+
+class NetGuardMonitor:
+    """Synchronous macOS zero-network monitor using DYLD_INTERPOSE + sandbox_init.
+
+    Instead of relying on macOS unified logging (`log stream` / `log show`),
+    where Sandbox.kext can silently drop AF_INET denial records under load or
+    rate-limiting, this monitor injects a tiny in-process dylib that:
+      1. Calls macOS `sandbox_init("(version 1) (allow default) (deny network*)")`
+         in its constructor so the kernel blocks all network I/O for the process
+         and every child process without SIGKILL crash reports.
+      2. Interposes socket and DNS calls synchronously and appends ARMED /
+         DENIED / SANDBOX_ERR records to a dedicated per-invocation log file.
+      3. Fails closed if the interposer was not armed or if `sandbox_init`
+         reported an error.
+    """
+
+    def __init__(self) -> None:
+        self.session_token = f"WARD_NG_{os.getpid()}_{uuid.uuid4().hex[:12]}"
+        self._seq = 0
+        self._tmpdir: Optional[tempfile.TemporaryDirectory] = None
+        self._dylib_path: Optional[pathlib.Path] = None
+        self._token_logs: Dict[str, pathlib.Path] = {}
+        self._violations: Dict[str, List[str]] = {}
+
+    def __enter__(self) -> "NetGuardMonitor":
+        self.start()
+        return self
+
+    def __exit__(self, _exc_type, _exc, _tb) -> None:
+        self.close()
+
+    def start(self) -> None:
+        if sys.platform != "darwin":
+            return
+        cc_bin = shutil.which("cc") or "/usr/bin/cc"
+        if not _is_executable(pathlib.Path(cc_bin)):
+            raise RuntimeError(
+                "C compiler 'cc' not found; cannot build macOS zero-network guard"
+            )
+        tmpdir = tempfile.TemporaryDirectory(prefix="ward-netguard-")
+        self._tmpdir = tmpdir
+        root = pathlib.Path(tmpdir.name)
+        c_path = root / "netguard.c"
+        dylib_path = root / "libward_netguard.dylib"
+        c_path.write_text(_NETGUARD_C_SOURCE, encoding="utf-8")
+        proc = subprocess.run(
+            [
+                cc_bin,
+                "-dynamiclib",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wno-deprecated-declarations",
+                "-o",
+                str(dylib_path),
+                str(c_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if proc.returncode != 0 or not dylib_path.is_file():
+            self.close()
+            raise RuntimeError(
+                f"failed to compile netguard dylib (rc={proc.returncode}): "
+                f"{proc.stderr.strip()}"
+            )
+        self._dylib_path = dylib_path
+
+        # Verify both DYLD_INSERT_LIBRARIES and sandbox_init succeed in this
+        # environment (fails cleanly inside an outer sandbox where nested
+        # sandbox_init is disallowed).
+        probe_tok = self.next_token("self_check")
+        probe_env = self.prepare_env(dict(os.environ), probe_tok)
+        probe_proc = subprocess.run(
+            [sys.executable, "-c", "pass"],
+            env=probe_env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        if probe_proc.returncode != 0:
+            self.close()
+            raise RuntimeError(
+                f"netguard self-check failed (rc={probe_proc.returncode}): "
+                f"{probe_proc.stderr.strip()}"
+            )
+        try:
+            self.flush(watch_tokens=(probe_tok,))
+        except RuntimeError:
+            self.close()
+            raise
+
+    def next_token(self, label: str) -> str:
+        self._seq += 1
+        safe_label = _SAFE_TOKEN_RE.sub("_", label)
+        tok = f"{self.session_token}_{self._seq}_{safe_label}"
+        if self._tmpdir is not None:
+            self._token_logs[tok] = (
+                pathlib.Path(self._tmpdir.name) / f"{tok}.log"
+            )
+        return tok
+
+    def prepare_cmd(
+        self, cmd: Sequence[str], env: Dict[str, str]
+    ) -> List[str]:
+        """Bypass SIP-protected `/usr/bin/env` shebangs so DYLD_INSERT_LIBRARIES survives."""
+        if not cmd:
+            return []
+        target = pathlib.Path(cmd[0])
+        try:
+            with target.open("rb") as fh:
+                head = fh.readline(256)
+        except OSError:
+            return list(cmd)
+        if not head.startswith(b"#!"):
+            return list(cmd)
+        parts = head[2:].decode("utf-8", errors="replace").strip().split()
+        if len(parts) >= 2 and parts[0] == "/usr/bin/env":
+            interp_name = parts[1]
+            resolved = shutil.which(interp_name, path=env.get("PATH"))
+            if not resolved and interp_name in ("python", "python3"):
+                resolved = sys.executable
+            if resolved:
+                return [resolved, *parts[2:], *cmd]
+        return list(cmd)
+
+    def prepare_env(self, base_env: Dict[str, str], token: str) -> Dict[str, str]:
+        if self._dylib_path is None:
+            raise RuntimeError("NetGuardMonitor is not started")
+        log_path = self._token_logs.get(token)
+        if log_path is None:
+            raise RuntimeError(f"unknown netguard token: {token!r}")
+        env = dict(base_env)
+        existing_dyld = env.get("DYLD_INSERT_LIBRARIES", "").strip()
+        if existing_dyld:
+            env["DYLD_INSERT_LIBRARIES"] = f"{self._dylib_path}:{existing_dyld}"
+        else:
+            env["DYLD_INSERT_LIBRARIES"] = str(self._dylib_path)
+        env["WARD_NETGUARD_LOG"] = str(log_path)
+        env["WARD_NETGUARD_PROFILE"] = NO_NETWORK_SANDBOX_PROFILE
+        env.pop("WARD_NETGUARD_SANDBOXED", None)
+        return env
+
+    def _parse_log_file(self, log_path: pathlib.Path) -> List[str]:
+        if not log_path.is_file():
+            raise RuntimeError(
+                "netguard interposer was not armed (log file missing; "
+                "binary may be SIP-protected or DYLD_INSERT_LIBRARIES stripped)"
+            )
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+        armed = False
+        denied: List[str] = []
+        sandbox_errors: List[str] = []
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("ARMED "):
+                armed = True
+            elif line.startswith("SANDBOX_ERR "):
+                sandbox_errors.append(line[len("SANDBOX_ERR ") :].strip())
+            elif line.startswith("DENIED "):
+                denied.append(line[len("DENIED ") :].strip())
+        if sandbox_errors:
+            raise RuntimeError(
+                f"netguard sandbox_init failed ({'; '.join(sandbox_errors)})"
+            )
+        if not armed:
+            raise RuntimeError(
+                "netguard interposer was not armed (missing ARMED marker)"
+            )
+        return denied
+
+    def flush(
+        self,
+        timeout: float = 2.0,
+        *,
+        drain_delay: float = 0.0,
+        settle_delay: float = 0.0,
+        watch_tokens: Sequence[str] = (),
+    ) -> None:
+        _ = (timeout, drain_delay, settle_delay)
+        if sys.platform != "darwin":
+            return
+        for tok in watch_tokens:
+            log_path = self._token_logs.get(tok)
+            if log_path is None:
+                raise RuntimeError(f"unknown netguard token: {tok!r}")
+            self._violations[tok] = self._parse_log_file(log_path)
+
+    def violations_for(self, token: str) -> List[str]:
+        return list(self._violations.get(token, ()))
+
+    def close(self) -> None:
+        self._dylib_path = None
+        self._token_logs.clear()
+        self._violations.clear()
+        if self._tmpdir is not None:
+            self._tmpdir.cleanup()
+            self._tmpdir = None
+
+
 def _run_subprocess(
     cmd: Sequence[str],
     *,
@@ -1092,7 +1587,7 @@ def _format_rc_failure(label: str, proc: subprocess.CompletedProcess) -> str:
 
 
 def _collect_network_diffs(
-    monitor: SandboxNetworkMonitor,
+    monitor: object,
     labeled_tokens: Sequence[Tuple[str, str]],
 ) -> List[str]:
     diffs: List[str] = []
@@ -1108,16 +1603,16 @@ def run_case(
     secrets: Dict[str, str],
     *,
     enforce_network_sandbox: bool = True,
-    network_monitor: Optional[SandboxNetworkMonitor] = None,
+    network_monitor: Optional[object] = None,
     spawned_pids: Optional[List[int]] = None,
     defer_network_tokens: Optional[List[Tuple[str, str]]] = None,
 ) -> List[str]:
     """Run one core-answer case and return a list of failure diff messages."""
     diffs: List[str] = []
-    local_monitor: Optional[SandboxNetworkMonitor] = None
+    local_monitor: Optional[object] = None
     active_monitor = network_monitor
     if enforce_network_sandbox and sys.platform == "darwin" and active_monitor is None:
-        local_monitor = SandboxNetworkMonitor()
+        local_monitor = NetGuardMonitor()
         local_monitor.start()
         active_monitor = local_monitor
 
@@ -1127,6 +1622,8 @@ def run_case(
             case.setup(home, secrets)
             before_snap = snapshot_tree(home)
             env = _audit_env(home)
+            json_env = env
+            text_env = env
 
             json_cmd: List[str] = [str(ward_bin), "audit", "--json"]
             text_cmd: List[str] = [str(ward_bin), "audit"]
@@ -1136,20 +1633,26 @@ def run_case(
                 if active_monitor is not None:
                     json_token = active_monitor.next_token(f"c{case.index}_json")
                     text_token = active_monitor.next_token(f"c{case.index}_text")
-                json_cmd = wrap_no_network_cmd(json_cmd, message_token=json_token)
-                text_cmd = wrap_no_network_cmd(text_cmd, message_token=text_token)
+                if isinstance(active_monitor, NetGuardMonitor):
+                    json_env = active_monitor.prepare_env(env, json_token)
+                    text_env = active_monitor.prepare_env(env, text_token)
+                    json_cmd = active_monitor.prepare_cmd(json_cmd, json_env)
+                    text_cmd = active_monitor.prepare_cmd(text_cmd, text_env)
+                else:
+                    json_cmd = wrap_no_network_cmd(json_cmd, message_token=json_token)
+                    text_cmd = wrap_no_network_cmd(text_cmd, message_token=text_token)
 
             json_proc = _run_subprocess(
                 json_cmd,
                 cwd=str(home),
-                env=env,
+                env=json_env,
                 timeout=30,
                 spawned_pids=spawned_pids,
             )
             text_proc = _run_subprocess(
                 text_cmd,
                 cwd=str(home),
-                env=env,
+                env=text_env,
                 timeout=30,
                 spawned_pids=spawned_pids,
             )
@@ -1260,7 +1763,7 @@ def run_all(
     stream=None,
     *,
     enforce_network_sandbox: bool = True,
-    network_monitor: Optional[SandboxNetworkMonitor] = None,
+    network_monitor: Optional[object] = None,
     spawned_pids: Optional[List[int]] = None,
 ) -> int:
     """Execute all cases, report per-case diffs on failure, and return exit code."""
@@ -1270,10 +1773,10 @@ def run_all(
     passed = 0
     failed = 0
 
-    owned_monitor: Optional[SandboxNetworkMonitor] = None
+    owned_monitor: Optional[object] = None
     monitor = network_monitor
     if enforce_network_sandbox and sys.platform == "darwin" and monitor is None:
-        owned_monitor = SandboxNetworkMonitor()
+        owned_monitor = NetGuardMonitor()
         owned_monitor.start()
         monitor = owned_monitor
 

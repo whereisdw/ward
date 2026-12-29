@@ -87,7 +87,7 @@ def _find_new_crashes_for_pids(
 
 
 def _start_network_sandbox_monitor(mod):
-    """Return (sandbox_ok, monitor) when OS network sandbox and log monitor work."""
+    """Return (sandbox_ok, monitor) when OS network sandbox and monitor work."""
     try:
         cmd = mod.wrap_no_network_cmd(["/usr/bin/true"])
     except RuntimeError:
@@ -96,7 +96,7 @@ def _start_network_sandbox_monitor(mod):
     if proc.returncode != 0:
         return False, None
     if sys.platform == "darwin":
-        monitor = mod.SandboxNetworkMonitor()
+        monitor = mod.NetGuardMonitor()
         try:
             monitor.start()
         except RuntimeError:
@@ -869,29 +869,113 @@ else:
             self.assertIn("read-only violation", output)
             self.assertIn("last-audit.json", output)
 
+    def test_netguard_monitor_fail_closed_and_parsing_table(self):
+        if sys.platform != "darwin":
+            self.skipTest("NetGuardMonitor is darwin-only")
+
+        cases = [
+            (
+                "armed_clean_passes",
+                "ARMED pid=101 sandbox_init=ok\n",
+                [],
+                None,
+            ),
+            (
+                "armed_inherited_clean_passes",
+                "ARMED pid=101 sandbox_init=ok\nARMED pid=102 sandbox_init=inherited\n",
+                [],
+                None,
+            ),
+            (
+                "armed_with_denied_bind_fails",
+                "ARMED pid=101 sandbox_init=ok\nDENIED pid=101 bind(AF_INET)\n",
+                ["pid=101 bind(AF_INET)"],
+                None,
+            ),
+            (
+                "armed_with_multiple_denied_ops_reports_all",
+                "ARMED pid=101 sandbox_init=ok\n"
+                "DENIED pid=101 connect(AF_INET)\n"
+                "DENIED pid=101 sendto(AF_INET6)\n",
+                ["pid=101 connect(AF_INET)", "pid=101 sendto(AF_INET6)"],
+                None,
+            ),
+            (
+                "missing_log_file_fails_closed",
+                None,
+                [],
+                "log file missing",
+            ),
+            (
+                "unarmed_log_file_fails_closed",
+                "DENIED pid=101 connect(AF_INET)\n",
+                [],
+                "missing ARMED marker",
+            ),
+            (
+                "sandbox_init_error_fails_closed",
+                "SANDBOX_ERR pid=101 already sandboxed\n",
+                [],
+                "sandbox_init failed",
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for label, content, expected_violations, expected_err in cases:
+                with self.subTest(case=label):
+                    mon = self.mod.NetGuardMonitor()
+                    log_path = pathlib.Path(tmp) / f"{label}.log"
+                    if content is not None:
+                        log_path.write_text(content, encoding="utf-8")
+                    tok = mon.next_token(label)
+                    mon._token_logs[tok] = log_path
+                    if expected_err is not None:
+                        with self.assertRaises(RuntimeError) as ctx:
+                            mon.flush(watch_tokens=(tok,))
+                        self.assertIn(expected_err, str(ctx.exception))
+                    else:
+                        mon.flush(watch_tokens=(tok,))
+                        self.assertEqual(mon.violations_for(tok), expected_violations)
+
     def test_blocks_all_network_attempts_even_when_errors_caught(self):
         if not self.sandbox_ok:
             self.skipTest("nested sandbox-exec unavailable inside outer sandbox")
 
-        # Table of 5 distinct network operations. Each fake ward swallows socket
-        # exceptions and prints valid JSON/text; only the OS network sandbox
-        # denial + unified-log monitor (without SIGKILL) forces FAIL.
+        # Table of 9 distinct network operations across TCP/UDP/IPv4/IPv6/DNS.
+        # Each fake ward swallows socket exceptions and prints valid JSON/text;
+        # only the synchronous NetGuard interposer + OS sandbox (without SIGKILL)
+        # forces FAIL.
         attempts = [
             (
                 "tcp_external_connect",
                 'socket.create_connection(("1.1.1.1", 80), timeout=0.5)',
             ),
             (
+                "tcp_raw_connect",
+                's = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.settimeout(0.5); s.connect(("1.1.1.1", 80))',
+            ),
+            (
                 "tcp_loopback_connect",
                 'socket.create_connection(("127.0.0.1", 80), timeout=0.5)',
+            ),
+            (
+                "tcp_ipv6_connect",
+                's = socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(0.5); s.connect(("::1", 80))',
             ),
             (
                 "udp_dgram_send",
                 's = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b"ping", ("127.0.0.1", 9))',
             ),
             (
+                "udp_connect_send",
+                's = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("127.0.0.1", 9)); s.send(b"ping")',
+            ),
+            (
                 "tcp_bind_listen",
                 's = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.bind(("127.0.0.1", 0))',
+            ),
+            (
+                "tcp_ipv6_bind",
+                's = socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.bind(("::1", 0))',
             ),
             (
                 "dns_getaddrinfo",
