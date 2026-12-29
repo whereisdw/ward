@@ -48,6 +48,7 @@ def validate_codex_guide_skill_safety(para_plain: str, *, cargo_version: str) ->
     """Verify Codex plugin paragraph reflects 9f9d350 skill install safety guarantees."""
     lower = para_plain.lower()
     tag = f"v{cargo_version}"
+    pinned_cargo = f"{CARGO_GIT_INSTALL} --tag {tag} --locked"
     for required in (
         "does not auto-install",
         "explicit user confirmation",
@@ -55,7 +56,7 @@ def validate_codex_guide_skill_safety(para_plain: str, *, cargo_version: str) ->
         "sha-256",
         f"{tag}-pinned",
         "release archive",
-        f"cargo install --tag {tag} --locked",
+        pinned_cargo.lower(),
         "the scan stays local",
     ):
         if required not in lower:
@@ -70,14 +71,14 @@ def validate_codex_guide_skill_safety(para_plain: str, *, cargo_version: str) ->
             "Codex plugin safety sentence must appear before 'The scan stays local' so the trailing colon introduces the skill copy box"
         )
     if not re.search(
-        rf"cargo\s+install\s+--tag\s+{re.escape(tag)}\s+--locked\s+build\.\s+The\s+scan\s+stays\s+local",
+        rf"{re.escape(pinned_cargo)}\s+build\.\s+The\s+scan\s+stays\s+local",
         para_plain,
     ):
         raise AssertionError(
             "Codex plugin safety sentence must end with a period before 'The scan stays local'"
         )
     last_sentence = re.split(r"\.\s+", para_plain.strip())[-1]
-    if re.search(r"(?:cargo\s+install\b|release\s+archive|formula|build)\b[^:\n]*:\s*$", last_sentence, re.IGNORECASE):
+    if re.search(r"(?:cargo\s+install\b|release\s+archive|formula|build)\b[^\n]*:\s*$", last_sentence, re.IGNORECASE):
         raise AssertionError(
             "Codex plugin paragraph must not end with a colon after an install/build method before the git clone skill-copy box"
         )
@@ -356,10 +357,11 @@ class CodexAuditGuideTests(unittest.TestCase):
     def test_codex_guide_skill_safety_validator_table(self) -> None:
         ver = _read_cargo_version()
         tag = f"v{ver}"
+        pinned_cargo = f"{CARGO_GIT_INSTALL} --tag {tag} --locked"
         safety_sentence = (
             "If ward is missing, the skill does not auto-install it — it requires explicit user confirmation first "
             "and avoids mutable latest curl | sh pipes in favor of Homebrew (SHA-256 verified formula), "
-            f"a {tag}-pinned SHA-256 verified release archive, or a pinned cargo install --tag {tag} --locked build."
+            f"a {tag}-pinned SHA-256 verified release archive, or a pinned {pinned_cargo} build."
         )
         scan_sentence = (
             "The scan stays local with zero network calls, zero telemetry, and [masked] secret output; "
@@ -373,7 +375,15 @@ class CodexAuditGuideTests(unittest.TestCase):
             ("missing_mutable_latest_avoidance", valid.replace("avoids mutable latest curl | sh", "uses curl"), False),
             ("stale_version_pin", valid.replace(tag, "v0.0.1"), False),
             ("missing_sha256", valid.replace("SHA-256", "checksum"), False),
-            ("missing_locked_cargo_tag", valid.replace(f"cargo install --tag {tag} --locked", "cargo install"), False),
+            ("missing_git_flag_and_url", valid.replace(pinned_cargo, f"cargo install --tag {tag} --locked"), False),
+            ("missing_git_url_only", valid.replace(pinned_cargo, f"cargo install --git --tag {tag} --locked"), False),
+            (
+                "wrong_git_repo_url",
+                valid.replace(pinned_cargo, pinned_cargo.replace("whereisdw", "other")),
+                False,
+            ),
+            ("missing_tag_flag", valid.replace(pinned_cargo, f"{CARGO_GIT_INSTALL} --locked"), False),
+            ("missing_locked_flag", valid.replace(pinned_cargo, f"{CARGO_GIT_INSTALL} --tag {tag}"), False),
             ("forbidden_releases_latest_url", valid + " releases/latest/download/install.sh", False),
             ("false_all_paths_pinned", f"All install paths are pinned to {tag}. " + valid, False),
             (
@@ -393,7 +403,7 @@ class CodexAuditGuideTests(unittest.TestCase):
             ),
             (
                 "paragraph_ends_with_cargo_install_colon",
-                f"{valid[:-1]}. Run cargo install --tag {tag} --locked:",
+                f"{valid[:-1]}. Run {pinned_cargo}:",
                 False,
             ),
             (
