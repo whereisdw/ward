@@ -575,8 +575,12 @@ class OvernightAuditGuideTests(unittest.TestCase):
                 violations.append("false-copyable-curl")
             if "re-check" not in lower:
                 violations.append("missing-recheck")
-            if not re.search(r"\bmise\b[^.)]*\bcargo\b[^.)]*symlink[^.)]*~/\.local/bin/ward", lower):
-                violations.append("missing-mise-cargo-symlink")
+            if not re.search(r"\bmise\b[^.)]*symlink[^.)]*~/\.local/bin/ward", lower):
+                violations.append("missing-mise-symlink")
+            if re.search(r"\bmise\s+or\s+cargo\b[^.)]*symlink|\bcargo\b[^.)]*symlink[^.)]*~/\.local/bin/ward", lower):
+                violations.append("false-cargo-symlink")
+            if "~/.cargo/bin/ward" not in lower:
+                violations.append("missing-cargo-auto-detect-path")
             return violations
 
         section = _section_html(self.html, "install-and-privacy")
@@ -594,8 +598,9 @@ class OvernightAuditGuideTests(unittest.TestCase):
 
         valid_sample = (
             "Raycast extension (macOS, 1-click install) — after installing the local ward CLI "
-            "(if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward so Raycast "
-            "detects it), install the official extension in one click from the Raycast Store to run "
+            "(if you installed via mise, first symlink ward to ~/.local/bin/ward so Raycast "
+            "detects it; Homebrew, curl, and Cargo at ~/.cargo/bin/ward are detected automatically), "
+            "install the official extension in one click from the Raycast Store to run "
             '7/30/90-day local audits from Raycast via the "Audit AI Agents" command (see the Raycast '
             "guide; keep ward audit --since-last in your terminal for overnight delta checks). If the "
             "ward CLI is missing on first run, the extension opens a guided setup view instead of a "
@@ -644,12 +649,20 @@ class OvernightAuditGuideTests(unittest.TestCase):
                 ["missing-recheck"],
             ),
             (
-                "missing_mise_cargo_symlink",
+                "missing_mise_symlink",
                 valid_sample.replace(
-                    " (if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward so Raycast detects it)",
+                    " (if you installed via mise, first symlink ward to ~/.local/bin/ward so Raycast detects it; Homebrew, curl, and Cargo at ~/.cargo/bin/ward are detected automatically)",
                     "",
                 ),
-                ["missing-mise-cargo-symlink"],
+                ["missing-mise-symlink", "missing-cargo-auto-detect-path"],
+            ),
+            (
+                "false_cargo_symlink",
+                valid_sample.replace(
+                    "if you installed via mise, first symlink ward to ~/.local/bin/ward",
+                    "if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward",
+                ),
+                ["false-cargo-symlink"],
             ),
         )
         for label, sample, expected in cases:
