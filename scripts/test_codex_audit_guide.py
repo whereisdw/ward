@@ -17,6 +17,7 @@ SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+from test_codex_plugin_manifest import _read_cargo_version
 from test_default_window_docs import _find_line_violations
 from test_truthful_write_claims import FORBIDDEN_WRITE_PATTERNS, _plain_text
 
@@ -41,6 +42,28 @@ def _section_html(html: str, section_id: str) -> str:
     if m is None:
         raise AssertionError(f"missing <section id={section_id!r}> in {CODEX_GUIDE.relative_to(ROOT)}")
     return m.group(1)
+
+
+def validate_codex_guide_skill_safety(para_plain: str, *, cargo_version: str) -> None:
+    """Verify Codex plugin paragraph reflects 9f9d350 skill install safety guarantees."""
+    lower = para_plain.lower()
+    tag = f"v{cargo_version}"
+    for required in (
+        "does not auto-install",
+        "explicit user confirmation",
+        "avoids mutable latest curl | sh",
+        "sha-256",
+        f"{tag}-pinned",
+        "release archive",
+        f"cargo install --tag {tag} --locked",
+    ):
+        if required not in lower:
+            raise AssertionError(f"Codex plugin paragraph missing safety guarantee: {required!r}")
+    for forbidden in ("releases/latest", "install.sh"):
+        if forbidden in lower:
+            raise AssertionError(f"Codex plugin paragraph must not reference {forbidden!r}")
+    if re.search(r"\ball\s+install\s+paths\b[^.;:\n]*\bpinned\b", para_plain, re.IGNORECASE):
+        raise AssertionError("Codex plugin paragraph must not claim all install paths are pinned")
 
 
 class CodexAuditGuideTests(unittest.TestCase):
@@ -270,6 +293,8 @@ class CodexAuditGuideTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden.lower(), codex_para_plain.lower())
 
+        validate_codex_guide_skill_safety(codex_para_plain, cargo_version=_read_cargo_version())
+
         # Must provide a copyable, runnable Codex skill install command box right after the paragraph.
         after_para = section[codex_para_match.end() :]
         box_match = re.match(
@@ -310,6 +335,33 @@ class CodexAuditGuideTests(unittest.TestCase):
                     self.assertTrue(installed_skill.is_file(), msg=f"missing {installed_skill}")
                     nested = pathlib.Path(env["CODEX_HOME"]) / "skills" / "ward-audit" / "ward-audit"
                     self.assertFalse(nested.exists(), msg=f"reinstall nested directory: {nested}")
+
+    def test_codex_guide_skill_safety_validator_table(self) -> None:
+        ver = _read_cargo_version()
+        tag = f"v{ver}"
+        valid = (
+            "If ward is missing, the skill does not auto-install it — it requires explicit user confirmation first "
+            "and avoids mutable latest curl | sh pipes in favor of Homebrew (SHA-256 verified formula), "
+            f"a {tag}-pinned SHA-256 verified release archive, or a pinned cargo install --tag {tag} --locked build."
+        )
+        cases: tuple[tuple[str, str, bool], ...] = (
+            ("valid_9f9d350_safety", valid, True),
+            ("missing_no_auto_install", valid.replace("does not auto-install", "installs"), False),
+            ("missing_user_confirmation", valid.replace("explicit user confirmation", "approval"), False),
+            ("missing_mutable_latest_avoidance", valid.replace("avoids mutable latest curl | sh", "uses curl"), False),
+            ("stale_version_pin", valid.replace(tag, "v0.0.1"), False),
+            ("missing_sha256", valid.replace("SHA-256", "checksum"), False),
+            ("missing_locked_cargo_tag", valid.replace(f"cargo install --tag {tag} --locked", "cargo install"), False),
+            ("forbidden_releases_latest_url", valid + " releases/latest/download/install.sh", False),
+            ("false_all_paths_pinned", f"All install paths are pinned to {tag}. " + valid, False),
+        )
+        for label, sample, should_pass in cases:
+            with self.subTest(case=label):
+                if should_pass:
+                    validate_codex_guide_skill_safety(sample, cargo_version=ver)
+                else:
+                    with self.assertRaises(AssertionError):
+                        validate_codex_guide_skill_safety(sample, cargo_version=ver)
 
 
 if __name__ == "__main__":
