@@ -82,6 +82,17 @@ def _validate_readme_codex_and_raycast(readme: str) -> list[str]:
         if "~/.local/bin/ward" in raycast_sec and RAYCAST_STORE_URL in raycast_sec:
             if raycast_sec.index("~/.local/bin/ward") >= raycast_sec.index(RAYCAST_STORE_URL):
                 errors.append("README.md ### Raycast extension must mention ~/.local/bin/ward symlink before the Raycast Store link")
+        raycast_lower = raycast_sec.lower()
+        if "guided setup view" not in raycast_lower:
+            errors.append("README.md ### Raycast extension missing 'guided setup view'")
+        if "enoent" not in raycast_lower:
+            errors.append("README.md ### Raycast extension missing 'ENOENT'")
+        if not re.search(r"copyable\s+homebrew\b[^.]*\bcargo\b", raycast_lower):
+            errors.append("README.md ### Raycast extension missing copyable Homebrew and Cargo install commands")
+        if re.search(r"(?:guided setup view|copyable)[^.]*\bcurl\b", raycast_lower):
+            errors.append("README.md ### Raycast extension falsely claims copyable curl command in guided setup view")
+        if "re-check" not in raycast_lower:
+            errors.append("README.md ### Raycast extension missing 're-check'")
     return errors
 
 
@@ -581,7 +592,9 @@ class ReadmeSyncTests(unittest.TestCase):
             f"```sh\n{CODEX_SKILL_INSTALL_CMD}\n```\n\n"
             "### Raycast extension\n"
             "Install the ward CLI first (`brew install whereisdw/ward/ward`, or via mise or Cargo symlink to `~/.local/bin/ward`), "
-            f"then install from [Raycast Store]({RAYCAST_STORE_URL}).\n"
+            f"then install from [Raycast Store]({RAYCAST_STORE_URL}). "
+            "If the `ward` CLI is missing on first run, the extension opens a guided setup view instead of a raw `ENOENT` error, "
+            "with copyable Homebrew (Apple Silicon) and Cargo (Intel Mac) install commands and a re-check action once installed.\n"
         )
         cases = (
             ("valid", valid_sample, None),
@@ -614,6 +627,37 @@ class ReadmeSyncTests(unittest.TestCase):
                 "missing_raycast_mise_mention",
                 valid_sample.replace("mise", "asdf"),
                 "missing 'mise'",
+            ),
+            (
+                "missing_raycast_guided_setup_view",
+                valid_sample.replace("guided setup view", "setup screen"),
+                "missing 'guided setup view'",
+            ),
+            (
+                "missing_raycast_enoent",
+                valid_sample.replace("ENOENT", "spawn error"),
+                "missing 'ENOENT'",
+            ),
+            (
+                "missing_raycast_copyable_brew_cargo",
+                valid_sample.replace(
+                    "copyable Homebrew (Apple Silicon) and Cargo (Intel Mac)",
+                    "install",
+                ),
+                "missing copyable Homebrew and Cargo",
+            ),
+            (
+                "false_raycast_copyable_curl",
+                valid_sample.replace(
+                    "Homebrew (Apple Silicon) and Cargo (Intel Mac)",
+                    "Homebrew and curl",
+                ),
+                "falsely claims copyable curl",
+            ),
+            (
+                "missing_raycast_recheck",
+                valid_sample.replace("re-check", "retry"),
+                "missing 're-check'",
             ),
         )
         for label, sample, expected_err in cases:

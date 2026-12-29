@@ -61,6 +61,22 @@ def _find_guide7_violations(line: str) -> list[str]:
     return violations
 
 
+def _find_guided_setup_view_violations(line: str) -> list[str]:
+    violations: list[str] = []
+    lower = line.lower()
+    if "guided setup view" not in lower:
+        violations.append("missing_guided_setup_view")
+    if "enoent" not in lower:
+        violations.append("missing_enoent")
+    if not re.search(r"copyable\s+homebrew\b[^.]*\bcargo\b", lower):
+        violations.append("missing_copyable_brew_cargo")
+    if re.search(r"(?:guided setup view|copyable)[^.]*\bcurl\b", lower):
+        violations.append("false_copyable_curl")
+    if "re-check" not in lower:
+        violations.append("missing_recheck")
+    return violations
+
+
 class LlmsRaycastSyncTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -225,6 +241,87 @@ class LlmsRaycastSyncTests(unittest.TestCase):
             "the ward Raycast extension is macOS-only; Linux users remain CLI-only",
         ):
             self.assertIn(token, guide10_line, msg=f"docs/llms-full.txt guide 10 missing {token!r}")
+
+    def test_llms_raycast_guided_setup_view_sync_and_regression_table(self) -> None:
+        section_match = re.search(
+            r"Raycast extension \(macOS\):(.*?)(?=\n## |\Z)",
+            self.llms_txt,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(section_match, msg="Missing Raycast extension (macOS) block in docs/llms.txt")
+        assert section_match is not None
+        llms_txt_line = [
+            line for line in section_match.group(1).splitlines() if RAYCAST_STORE_URL in line
+        ][0]
+        llms_full_line = self._extract_line(
+            self.llms_full,
+            "- **Raycast extension (macOS)**",
+            "docs/llms-full.txt",
+        )
+
+        for label, line in (
+            ("docs/llms.txt", llms_txt_line),
+            ("docs/llms-full.txt", llms_full_line),
+        ):
+            with self.subTest(file=label):
+                self.assertEqual(
+                    _find_guided_setup_view_violations(line),
+                    [],
+                    msg=f"{label} Raycast line failed guided setup view sync check: {line!r}",
+                )
+
+        valid_line = (
+            "Install the ward CLI first (`brew install whereisdw/ward/ward`; `cargo install --git`), "
+            f"then install in one click from {RAYCAST_STORE_URL} — the ward Raycast extension is macOS-only; "
+            "Linux users remain CLI-only. If the `ward` CLI is missing on first run, the extension opens a "
+            "guided setup view instead of a raw `ENOENT` error, with copyable Homebrew (Apple Silicon) and "
+            "Cargo (Intel Mac) install commands and a re-check action once installed."
+        )
+        cases = (
+            ("valid", valid_line, []),
+            (
+                "missing_guided_setup_view",
+                valid_line.replace("guided setup view", "setup prompt"),
+                ["missing_guided_setup_view"],
+            ),
+            (
+                "missing_enoent",
+                valid_line.replace("ENOENT", "missing binary"),
+                ["missing_enoent"],
+            ),
+            (
+                "missing_copyable_brew_cargo",
+                valid_line.replace(
+                    "copyable Homebrew (Apple Silicon) and Cargo (Intel Mac)",
+                    "install",
+                ),
+                ["missing_copyable_brew_cargo"],
+            ),
+            (
+                "false_copyable_curl",
+                valid_line.replace(
+                    "Homebrew (Apple Silicon) and Cargo (Intel Mac)",
+                    "Homebrew and curl",
+                ),
+                ["missing_copyable_brew_cargo", "false_copyable_curl"],
+            ),
+            (
+                "false_copyable_curl_alongside_cargo",
+                valid_line.replace(
+                    "Cargo (Intel Mac)",
+                    "Cargo (Intel Mac), and curl",
+                ),
+                ["false_copyable_curl"],
+            ),
+            (
+                "missing_recheck",
+                valid_line.replace("re-check", "reload"),
+                ["missing_recheck"],
+            ),
+        )
+        for name, sample, expected in cases:
+            with self.subTest(guided_case=name):
+                self.assertEqual(_find_guided_setup_view_violations(sample), expected)
 
 
 if __name__ == "__main__":
