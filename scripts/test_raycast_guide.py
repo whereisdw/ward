@@ -726,6 +726,146 @@ class RaycastGuideTests(unittest.TestCase):
             msg="--since-last inside Lidnight Pro note must use <span class=\"flag\">",
         )
 
+    def test_guided_setup_view_first_run_guidance_table(self) -> None:
+        def find_guided_setup_view_violations(
+            install_plain: str,
+            faq_ld_answer: str,
+            faq_plain: str,
+        ) -> list[str]:
+            violations: list[str] = []
+            surfaces = (
+                ("install", install_plain),
+                ("faq-ld", faq_ld_answer),
+                ("faq", faq_plain),
+            )
+            for name, text in surfaces:
+                lower = text.lower()
+                if "guided setup view" not in lower:
+                    violations.append(f"{name}-missing-guided-setup-view")
+                if "enoent" not in lower:
+                    violations.append(f"{name}-missing-enoent")
+                if not (
+                    "copyable" in lower
+                    and "homebrew" in lower
+                    and "curl" in lower
+                ):
+                    violations.append(f"{name}-missing-copyable-brew-curl")
+                if "re-check" not in lower:
+                    violations.append(f"{name}-missing-recheck")
+            if faq_ld_answer not in faq_plain:
+                violations.append("faq-ld-not-in-visible-faq")
+            return violations
+
+        # 1) Verify the live page documents the first-run guided setup view consistently
+        install_plain = " ".join(
+            html_lib.unescape(
+                re.sub(r"<[^>]+>", "", _section_html(self.html, "raycast-install"))
+            ).split()
+        )
+        faq_plain = " ".join(
+            html_lib.unescape(
+                re.sub(r"<[^>]+>", "", _section_html(self.html, "faq"))
+            ).split()
+        )
+        ld_blocks = [
+            json.loads(block)
+            for block in re.findall(
+                r'<script\s+type="application/ld\+json">(.*?)</script>',
+                self.html,
+                flags=re.DOTALL,
+            )
+        ]
+        faq_ld = [b for b in ld_blocks if b.get("@type") == "FAQPage"][0]
+        setup_answers = [
+            item.get("acceptedAnswer", {}).get("text", "")
+            for item in faq_ld.get("mainEntity", [])
+            if "set up" in item.get("name", "").lower()
+        ]
+        self.assertEqual(
+            len(setup_answers),
+            1,
+            msg="expected exactly 1 setup question in FAQPage JSON-LD",
+        )
+        setup_ld_answer = setup_answers[0]
+
+        self.assertEqual(
+            find_guided_setup_view_violations(install_plain, setup_ld_answer, faq_plain),
+            [],
+            msg="Live Raycast guide missing consistent first-run guided setup view guidance",
+        )
+
+        # 2) Table-driven verification that removing any guided setup view detail fails
+        valid_sentence = (
+            "If the ward CLI is missing when you first run it, the extension opens a "
+            "guided setup view instead of a raw ENOENT error, with copyable Homebrew "
+            "and curl install commands and a re-check action once installed."
+        )
+        cases = [
+            (
+                "valid_all_surfaces_pass",
+                valid_sentence,
+                valid_sentence,
+                valid_sentence,
+                None,
+            ),
+            (
+                "install_missing_guided_setup_view",
+                valid_sentence.replace("guided setup view", "screen"),
+                valid_sentence,
+                valid_sentence,
+                "install-missing-guided-setup-view",
+            ),
+            (
+                "install_missing_enoent",
+                valid_sentence.replace("ENOENT", "spawn"),
+                valid_sentence,
+                valid_sentence,
+                "install-missing-enoent",
+            ),
+            (
+                "install_missing_copyable_brew_curl",
+                valid_sentence.replace("copyable Homebrew and curl", "install"),
+                valid_sentence,
+                valid_sentence,
+                "install-missing-copyable-brew-curl",
+            ),
+            (
+                "install_missing_recheck",
+                valid_sentence.replace("re-check", "retry"),
+                valid_sentence,
+                valid_sentence,
+                "install-missing-recheck",
+            ),
+            (
+                "faq_ld_missing_guided_setup_view",
+                valid_sentence,
+                valid_sentence.replace("guided setup view", "prompt"),
+                valid_sentence,
+                "faq-ld-missing-guided-setup-view",
+            ),
+            (
+                "faq_missing_recheck",
+                valid_sentence,
+                valid_sentence,
+                valid_sentence.replace("re-check", "reload"),
+                "faq-missing-recheck",
+            ),
+            (
+                "faq_ld_visible_mismatch",
+                valid_sentence,
+                valid_sentence + " Extra.",
+                valid_sentence,
+                "faq-ld-not-in-visible-faq",
+            ),
+        ]
+        for label, inst, ld_ans, faq_vis, expected in cases:
+            with self.subTest(case=label):
+                hits = find_guided_setup_view_violations(inst, ld_ans, faq_vis)
+                if expected is None:
+                    self.assertEqual(hits, [])
+                else:
+                    self.assertIn(expected, hits)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
