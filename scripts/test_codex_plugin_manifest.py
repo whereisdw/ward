@@ -45,6 +45,7 @@ REQUIRED_INTERFACE_FIELDS = (
     "websiteURL",
     "privacyPolicyURL",
     "termsOfServiceURL",
+    "composerIcon",
     "defaultPrompt",
 )
 LOCAL_PATH_FIELDS = ("skills", "hooks", "mcpServers", "apps")
@@ -211,6 +212,24 @@ def validate_codex_plugin_manifest(
                 f"interface.defaultPrompt[{idx}] length {len(prompt)} exceeds {MAX_DEFAULT_PROMPT_LEN} chars"
             )
 
+    composer_icon = interface["composerIcon"]
+    if not isinstance(composer_icon, str) or not composer_icon.startswith("./"):
+        raise AssertionError(
+            f"interface.composerIcon must be a relative './' path: {composer_icon!r}"
+        )
+    repo_root_resolved = repo_root.resolve()
+    composer_icon_resolved = (repo_root / composer_icon).resolve()
+    try:
+        composer_icon_resolved.relative_to(repo_root_resolved)
+    except ValueError as exc:
+        raise AssertionError(
+            f"interface.composerIcon escapes repository root: {composer_icon!r}"
+        ) from exc
+    if not composer_icon_resolved.is_file():
+        raise AssertionError(
+            f"interface.composerIcon path does not exist or is not a file: {composer_icon!r}"
+        )
+
     for path_field in INTERFACE_PATH_FIELDS:
         val = interface.get(path_field)
         if val is None:
@@ -327,6 +346,44 @@ class CodexPluginManifestTests(unittest.TestCase):
     def test_codex_plugin_manifest_is_valid_and_matches_repo_facts(self) -> None:
         data = self._load_manifest()
         validate_codex_plugin_manifest(data, repo_root=ROOT, cargo_version=_read_cargo_version())
+        iface = data["interface"]
+        assert isinstance(iface, dict)
+        self.assertEqual(iface["composerIcon"], "./assets/icon.png")
+
+    def test_composer_icon_validation_table(self) -> None:
+        base = self._load_manifest()
+        cargo_ver = _read_cargo_version()
+        missing_sentinel = object()
+        cases: tuple[tuple[str, object, bool], ...] = (
+            ("valid_assets_icon", "./assets/icon.png", True),
+            ("missing_key_fail", missing_sentinel, False),
+            ("none_fail", None, False),
+            ("empty_string_fail", "", False),
+            ("bare_relative_without_dot_slash_fail", "assets/icon.png", False),
+            ("absolute_path_fail", "/assets/icon.png", False),
+            ("https_url_fail", f"{PAGES_URL}icon.png", False),
+            ("parent_relative_fail", "../icon.png", False),
+            ("list_value_fail", ["./assets/icon.png"], False),
+            ("non_string_value_fail", 123, False),
+            ("repo_root_escape_fail", "./../outside.png", False),
+            ("nonexistent_relative_path_fail", "./assets/does-not-exist.png", False),
+            ("directory_path_fail", "./assets", False),
+            ("repo_root_dir_fail", "./", False),
+        )
+        for label, icon_value, should_pass in cases:
+            with self.subTest(case=label):
+                mutated = copy.deepcopy(base)
+                iface = mutated["interface"]
+                assert isinstance(iface, dict)
+                if icon_value is missing_sentinel:
+                    del iface["composerIcon"]
+                else:
+                    iface["composerIcon"] = icon_value
+                if should_pass:
+                    validate_codex_plugin_manifest(mutated, repo_root=ROOT, cargo_version=cargo_ver)
+                else:
+                    with self.assertRaises(AssertionError):
+                        validate_codex_plugin_manifest(mutated, repo_root=ROOT, cargo_version=cargo_ver)
 
     def test_removing_any_required_top_level_field_fails(self) -> None:
         base = self._load_manifest()

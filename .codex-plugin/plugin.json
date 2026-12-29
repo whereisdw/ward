@@ -33,6 +33,7 @@
     "websiteURL": "https://whereisdw.github.io/ward/",
     "privacyPolicyURL": "https://github.com/whereisdw/ward/blob/main/SECURITY.md",
     "termsOfServiceURL": "https://github.com/whereisdw/ward/blob/main/LICENSE",
+    "composerIcon": "./assets/icon.png",
     "defaultPrompt": [
       "Run a read-only ward audit on my last 30 days of Codex and Claude Code logs."
     ]
