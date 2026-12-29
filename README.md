@@ -13,8 +13,7 @@ ward audit
 
 Apple Silicon Macs only. `brew` does not run an audit for you, so run `ward audit` next. Without Homebrew, run `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (no sudo, runs your first audit right away — [Inspect install.sh](https://github.com/whereisdw/ward/blob/main/install.sh)).
 
-Claude Code and Codex run shell commands, read files and fetch URLs for you all day.
-`ward audit` reads their local session logs and counts, in seconds:
+Claude Code and Codex run shell commands, read files and fetch URLs for you all day. `ward audit` reads their local session logs and counts, in seconds:
 
 - agent actions that named a **secret file** (`~/.ssh`, `.env`, cloud credentials, keychain)
 - **live-looking secrets sent to the model** (API keys and private keys inside tool input or output)
@@ -83,7 +82,6 @@ ward audit (last 7 days) · 412 sessions · 18,204 agent actions
 Other platforms (Intel Mac, Linux, or with Rust): `cargo install --git https://github.com/whereisdw/ward` — the command is still `ward`.
 
 ### Claude Code plugin
-
 ```sh
 /plugin marketplace add whereisdw/ward
 /plugin install ward@ward
@@ -91,12 +89,17 @@ Other platforms (Intel Mac, Linux, or with Rust): `cargo install --git https://g
 
 Then run `/ward:audit` (or `/ward:audit --days 30`), `/ward:daily` (`--since-last` daily check for new risks since your last checkpoint), or `/ward:share` (5-line anonymous summary or `--markdown` table, no paths or secrets) inside Claude Code.
 
+### Codex plugin
+Install the local `ward` CLI first, then use the repository root [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json) (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`; read-only, zero network calls, `[masked]` secrets) or install `skills/ward-audit` (running `ward` inside Codex returns the local summary to your chat; run `ward audit` directly in your terminal for strictly offline output):
+```sh
+tmp="$(mktemp -d)" && git clone --depth 1 https://github.com/whereisdw/ward "$tmp/ward" && mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills" && cp -R "$tmp/ward/skills/ward-audit" "${CODEX_HOME:-$HOME/.codex}/skills/" && rm -rf "$tmp"
+```
+
 ### Raycast extension
 
-Install the ward CLI first (`brew install whereisdw/ward/ward`), then install the extension in one click from the [Raycast Store](https://raycast.com/dawon_lee/ward-audit).
+Install the ward CLI first (`brew install whereisdw/ward/ward`, or if you installed via mise or Cargo, symlink `ward` to `~/.local/bin/ward` first so Raycast detects it), then install the extension in one click from the [Raycast Store](https://raycast.com/dawon_lee/ward-audit).
 
 For source or local development ([`whereisdw/raycast-ward`](https://github.com/whereisdw/raycast-ward)):
-
 ```sh
 gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev
 ```
@@ -110,8 +113,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 - `.claude/settings.local.json` in each working folder of the Claude Code sessions in the scan window
 - `~/.local/state/ward/last-audit.json` (its own checkpoint, only with `--since-last`)
 
-Not counted, because it is not an action: text inside here-docs (`cat > f <<EOF`), messages and prompts the agent wrote,
-public keys (`*.pub`, `~/.ssh/config`), key-shaped strings inside base64 or URL slugs, and AWS key ids in presigned URLs.
+Not counted, because it is not an action: text inside here-docs (`cat > f <<EOF`), messages and prompts the agent wrote, public keys (`*.pub`, `~/.ssh/config`), key-shaped strings inside base64 or URL slugs, and AWS key ids in presigned URLs.
 
 **Network commands counted:** `curl`, `ssh`, `git push`, publish, web fetch, plus plain package, git, GitHub and Docker commands like `git fetch`/`pull`/`clone`, `npm`/`pnpm`/`yarn`/`bun`/`pip`/`pip3`/`uv`/`cargo`/`brew` installs, `gh pr`/`issue`/`repo`/`api`/`run`/`release`, and `docker pull`/`push`.
 
@@ -152,8 +154,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 
 ## What's next (planned)
 
-`audit` is read-only and shows what already happened. Planned future work includes a kernel sandbox around the agent,
-a secret-free environment, an allow-list for network hosts, and fast undo for file edits.
+`audit` is read-only and shows what already happened. Planned future work includes a kernel sandbox around the agent, a secret-free environment, an allow-list for network hosts, and fast undo for file edits.
 `ward` is free (MIT). Running overnight agent sessions on a MacBook? Our separate Mac app [Lidnight Pro](https://lidnight.app/en/buy/?from=ward-audit) keeps it awake with the lid closed (one-time purchase).
 
 ## License

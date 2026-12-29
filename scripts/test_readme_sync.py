@@ -28,6 +28,63 @@ def _extract_markdown_section(text: str, heading: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def _extract_markdown_subsection(text: str, heading: str) -> str:
+    pattern = rf"^### {re.escape(heading)}\s*\n(.*?)(?=^### |^## |\Z)"
+    m = re.search(pattern, text, flags=re.MULTILINE | re.DOTALL)
+    return m.group(1).strip() if m else ""
+
+
+CODEX_SKILL_INSTALL_CMD = (
+    'tmp="$(mktemp -d)" && git clone --depth 1 https://github.com/whereisdw/ward "$tmp/ward" '
+    '&& mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills" '
+    '&& cp -R "$tmp/ward/skills/ward-audit" "${CODEX_HOME:-$HOME/.codex}/skills/" && rm -rf "$tmp"'
+)
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
+
+
+def _validate_readme_codex_and_raycast(readme: str) -> list[str]:
+    """Validate README ### Codex plugin placement/content and ### Raycast symlink guidance."""
+    errors: list[str] = []
+    for heading in ("### Claude Code plugin", "### Codex plugin", "### Raycast extension"):
+        if heading not in readme:
+            errors.append(f"README.md missing {heading!r} section")
+    if not errors:
+        claude_idx = readme.index("### Claude Code plugin")
+        codex_idx = readme.index("### Codex plugin")
+        raycast_idx = readme.index("### Raycast extension")
+        if not (claude_idx < codex_idx < raycast_idx):
+            errors.append("README.md must place ### Codex plugin directly between ### Claude Code plugin and ### Raycast extension")
+
+    codex_sec = _extract_markdown_subsection(readme, "Codex plugin")
+    if codex_sec:
+        for token in (
+            ".codex-plugin/plugin.json",
+            "name=ward-audit",
+            "skills=./skills/",
+            'capabilities=["Read"]',
+            "`ward` CLI",
+            "read-only",
+            "zero network",
+            "[masked]",
+            "chat",
+            "strictly offline",
+            "skills/ward-audit",
+            CODEX_SKILL_INSTALL_CMD,
+        ):
+            if token not in codex_sec:
+                errors.append(f"README.md ### Codex plugin missing {token!r}")
+
+    raycast_sec = _extract_markdown_subsection(readme, "Raycast extension")
+    if raycast_sec:
+        for token in ("mise", "Cargo", "~/.local/bin/ward", "symlink", RAYCAST_STORE_URL):
+            if token not in raycast_sec:
+                errors.append(f"README.md ### Raycast extension missing {token!r}")
+        if "~/.local/bin/ward" in raycast_sec and RAYCAST_STORE_URL in raycast_sec:
+            if raycast_sec.index("~/.local/bin/ward") >= raycast_sec.index(RAYCAST_STORE_URL):
+                errors.append("README.md ### Raycast extension must mention ~/.local/bin/ward symlink before the Raycast Store link")
+    return errors
+
+
 def _parse_markdown_faq(section: str) -> dict[str, str]:
     pairs: dict[str, str] = {}
     chunks = re.split(r"^### ", section, flags=re.MULTILINE)
@@ -507,6 +564,68 @@ class ReadmeSyncTests(unittest.TestCase):
         ):
             for forbidden in ("pip install ward", "uv tool install ward", "pypi.org/project/ward"):
                 self.assertNotIn(forbidden, content, msg=f"{label} contains forbidden PyPI text: {forbidden!r}")
+
+    def test_readme_codex_plugin_and_raycast_symlink_guidance(self) -> None:
+        self.assertTrue(README_MD.is_file(), msg=f"missing README: {README_MD}")
+        readme = README_MD.read_text(encoding="utf-8")
+        errors = _validate_readme_codex_and_raycast(readme)
+        self.assertEqual(errors, [], msg="\n".join(errors))
+
+    def test_readme_codex_and_raycast_validator_table(self) -> None:
+        valid_sample = (
+            "### Claude Code plugin\n\n/plugin install ward@ward\n\n"
+            "### Codex plugin\n"
+            "Install the local `ward` CLI first, then use `.codex-plugin/plugin.json` "
+            "(`name=ward-audit`, `skills=./skills/`, `capabilities=[\"Read\"]`; read-only, zero network calls, `[masked]` secrets) "
+            "or install `skills/ward-audit` (output enters your chat; run `ward audit` in terminal for strictly offline output):\n"
+            f"```sh\n{CODEX_SKILL_INSTALL_CMD}\n```\n\n"
+            "### Raycast extension\n"
+            "Install the ward CLI first (`brew install whereisdw/ward/ward`, or via mise or Cargo symlink to `~/.local/bin/ward`), "
+            f"then install from [Raycast Store]({RAYCAST_STORE_URL}).\n"
+        )
+        cases = (
+            ("valid", valid_sample, None),
+            (
+                "missing_codex_section",
+                valid_sample.replace("### Codex plugin", "### Other plugin"),
+                "missing '### Codex plugin'",
+            ),
+            (
+                "missing_manifest_path",
+                valid_sample.replace(".codex-plugin/plugin.json", "plugin.json"),
+                "missing '.codex-plugin/plugin.json'",
+            ),
+            (
+                "missing_skill_install_cmd",
+                valid_sample.replace(CODEX_SKILL_INSTALL_CMD, "echo nope"),
+                "README.md ### Codex plugin missing",
+            ),
+            (
+                "missing_chat_offline_disclosure",
+                valid_sample.replace("strictly offline", "local"),
+                "missing 'strictly offline'",
+            ),
+            (
+                "missing_raycast_symlink_path",
+                valid_sample.replace("~/.local/bin/ward", "/usr/local/bin/ward"),
+                "missing '~/.local/bin/ward'",
+            ),
+            (
+                "missing_raycast_mise_mention",
+                valid_sample.replace("mise", "asdf"),
+                "missing 'mise'",
+            ),
+        )
+        for label, sample, expected_err in cases:
+            with self.subTest(case=label):
+                errs = _validate_readme_codex_and_raycast(sample)
+                if expected_err is None:
+                    self.assertEqual(errs, [], msg=f"unexpected errors: {errs}")
+                else:
+                    self.assertTrue(
+                        any(expected_err in err for err in errs),
+                        msg=f"expected error containing {expected_err!r}, got {errs}",
+                    )
 
 
 if __name__ == "__main__":
