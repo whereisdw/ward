@@ -216,5 +216,47 @@ class CodexAuditGuideTests(unittest.TestCase):
                     self.assertNotIn(forbidden.lower(), text.lower())
 
 
+    def test_codex_plugin_manifest_guidance_in_install_section(self) -> None:
+        manifest_path = ROOT / ".codex-plugin" / "plugin.json"
+        self.assertTrue(manifest_path.is_file(), msg=f"missing {manifest_path}")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("name"), "ward-audit")
+        self.assertEqual(manifest.get("skills"), "./skills/")
+        self.assertEqual(manifest.get("interface", {}).get("capabilities"), ["Read"])
+
+        section = _section_html(self.html, "install-and-daily")
+        section_plain = re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", section))).strip()
+        for token in (
+            ".codex-plugin/plugin.json",
+            "ward-audit",
+            "./skills/",
+            'capabilities: ["Read"]',
+            "after installing the local ward CLI",
+            "read-only",
+            "no writes during audit",
+            "zero network calls",
+            "zero telemetry",
+            "[masked]",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, section_plain)
+
+        codex_para_match = re.search(
+            r"<p><strong>Codex plugin manifest.*?</strong>(.*?)</p>",
+            section,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(codex_para_match, msg="missing Codex plugin manifest paragraph in #install-and-daily")
+        assert codex_para_match is not None
+        codex_para_plain = re.sub(
+            r"\s+",
+            " ",
+            html_lib.unescape(re.sub(r"<[^>]+>", "", codex_para_match.group(0))),
+        ).strip()
+        for forbidden in ("Write", "ward Pro"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, codex_para_plain)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
