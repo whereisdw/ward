@@ -446,7 +446,8 @@ class ClaudeCodePluginGuideTest(unittest.TestCase):
         guide_href = 'href="../raycast-ai-agent-audit/"'
         prereq = "after installing the local ward CLI"
         symlink_note = (
-            "if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward so Raycast detects it"
+            "if you installed via mise, first symlink ward to ~/.local/bin/ward so Raycast detects it; "
+            "Homebrew, curl, and Cargo at ~/.cargo/bin/ward are detected automatically"
         )
         note_marker = '<p class="note">'
 
@@ -465,11 +466,14 @@ class ClaudeCodePluginGuideTest(unittest.TestCase):
             before_lower = before_store_plain.lower()
             if not (
                 "mise" in before_lower
-                and "cargo" in before_lower
                 and "symlink" in before_lower
                 and "~/.local/bin/ward" in before_store_plain
             ):
-                violations.append("missing_or_late_mise_cargo_symlink_prereq")
+                violations.append("missing_or_late_mise_symlink_prereq")
+            if re.search(r"\bmise\s+or\s+cargo\b|\bcargo\b[^;.)]*\bsymlink\b", before_lower):
+                violations.append("false_cargo_symlink_prereq")
+            if "~/.cargo/bin/ward" not in before_store_plain:
+                violations.append("missing_cargo_auto_detect_path")
             return violations
 
         self.assertIn(cargo_cmd, self.cli_section, msg="#cli-install missing cargo install command")
@@ -514,37 +518,42 @@ class ClaudeCodePluginGuideTest(unittest.TestCase):
             (
                 "missing_cli_prereq",
                 f'<p>Install from the <a {store_href}>Raycast Store</a> (see <a {guide_href}>Raycast guide</a>).</p>',
-                ["missing_or_late_cli_prereq", "missing_or_late_mise_cargo_symlink_prereq"],
+                ["missing_or_late_cli_prereq", "missing_or_late_mise_symlink_prereq", "missing_cargo_auto_detect_path"],
             ),
             (
                 "cli_prereq_after_store_link",
-                f'<p>Install from the <a {store_href}>Raycast Store</a> after installing the local ward CLI (symlink mise or Cargo to ~/.local/bin/ward; <a {guide_href}>guide</a>).</p>',
-                ["missing_or_late_cli_prereq", "missing_or_late_mise_cargo_symlink_prereq"],
+                f'<p>Install from the <a {store_href}>Raycast Store</a> after installing the local ward CLI (symlink mise to ~/.local/bin/ward; Cargo at ~/.cargo/bin/ward is detected automatically; <a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_cli_prereq", "missing_or_late_mise_symlink_prereq", "missing_cargo_auto_detect_path"],
             ),
             (
                 "missing_symlink_guidance",
-                f'<p>after installing the local ward CLI above, install from the <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
-                ["missing_or_late_mise_cargo_symlink_prereq"],
+                f'<p>after installing the local ward CLI above (Cargo at ~/.cargo/bin/ward is detected automatically), install from the <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_mise_symlink_prereq"],
             ),
             (
-                "missing_cargo_in_symlink",
-                f'<p>after installing the local ward CLI (if you installed via mise, symlink ward to ~/.local/bin/ward), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
-                ["missing_or_late_mise_cargo_symlink_prereq"],
+                "false_cargo_in_symlink",
+                f'<p>after installing the local ward CLI (if you installed via mise or Cargo, symlink ward to ~/.local/bin/ward; ~/.cargo/bin/ward), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
+                ["false_cargo_symlink_prereq"],
             ),
             (
                 "missing_mise_in_symlink",
-                f'<p>after installing the local ward CLI (if you installed via Cargo, symlink ward to ~/.local/bin/ward), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
-                ["missing_or_late_mise_cargo_symlink_prereq"],
+                f'<p>after installing the local ward CLI (if you installed via Cargo, symlink ward to ~/.local/bin/ward; ~/.cargo/bin/ward), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_mise_symlink_prereq", "false_cargo_symlink_prereq"],
             ),
             (
                 "wrong_symlink_target_path",
-                f'<p>after installing the local ward CLI (if you installed via mise or Cargo, symlink ward to /tmp/ward), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
-                ["missing_or_late_mise_cargo_symlink_prereq"],
+                f'<p>after installing the local ward CLI (if you installed via mise, symlink ward to /tmp/ward; Cargo at ~/.cargo/bin/ward is auto-detected), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_mise_symlink_prereq"],
+            ),
+            (
+                "missing_cargo_auto_detect_path",
+                f'<p>after installing the local ward CLI (if you installed via mise, symlink ward to ~/.local/bin/ward), install from <a {store_href}>Raycast Store</a> (<a {guide_href}>guide</a>).</p>',
+                ["missing_cargo_auto_detect_path"],
             ),
             (
                 "symlink_guidance_after_store_link",
-                f'<p>after installing the local ward CLI, install from <a {store_href}>Raycast Store</a> (mise or Cargo: symlink to ~/.local/bin/ward; <a {guide_href}>guide</a>).</p>',
-                ["missing_or_late_mise_cargo_symlink_prereq"],
+                f'<p>after installing the local ward CLI, install from <a {store_href}>Raycast Store</a> (mise: symlink to ~/.local/bin/ward; ~/.cargo/bin/ward; <a {guide_href}>guide</a>).</p>',
+                ["missing_or_late_mise_symlink_prereq", "missing_cargo_auto_detect_path"],
             ),
             (
                 "valid_actual_paragraph",
@@ -570,8 +579,12 @@ class ClaudeCodePluginGuideTest(unittest.TestCase):
                 violations.append("false-copyable-curl")
             if "re-check" not in lower:
                 violations.append("missing-recheck")
-            if not re.search(r"\bmise\b[^.)]*\bcargo\b[^.)]*symlink[^.)]*~/\.local/bin/ward", lower):
-                violations.append("missing-mise-cargo-symlink")
+            if not re.search(r"\bmise\b[^;.)]*symlink[^;.)]*~/\.local/bin/ward", lower):
+                violations.append("missing-mise-symlink")
+            if re.search(r"\bmise\s+or\s+cargo\b|\bcargo\b[^;.)]*\bsymlink\b", lower):
+                violations.append("false-cargo-symlink")
+            if "~/.cargo/bin/ward" not in lower:
+                violations.append("missing-cargo-auto-detect-path")
             return violations
 
         store_url = "https" + "://raycast.com/dawon_lee/ward-audit"
@@ -589,8 +602,9 @@ class ClaudeCodePluginGuideTest(unittest.TestCase):
 
         valid_sample = (
             "Raycast extension on macOS — after installing the local ward CLI above "
-            "(if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward so Raycast "
-            "detects it), install the official extension in one click from the Raycast Store "
+            "(if you installed via mise, first symlink ward to ~/.local/bin/ward so Raycast "
+            "detects it; Homebrew, curl, and Cargo at ~/.cargo/bin/ward are detected automatically), "
+            "install the official extension in one click from the Raycast Store "
             "(see the Raycast guide for setup details). If the ward CLI is missing on first run, "
             "the extension opens a guided setup view instead of a raw ENOENT error, with copyable "
             "Homebrew (Apple Silicon) and Cargo (Intel Mac) install commands and a re-check action "
@@ -638,12 +652,25 @@ class ClaudeCodePluginGuideTest(unittest.TestCase):
                 ["missing-recheck"],
             ),
             (
-                "missing_mise_cargo_symlink",
+                "missing_mise_symlink",
                 valid_sample.replace(
-                    " (if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward so Raycast detects it)",
+                    "if you installed via mise, first symlink ward to ~/.local/bin/ward so Raycast detects it; ",
                     "",
                 ),
-                ["missing-mise-cargo-symlink"],
+                ["missing-mise-symlink"],
+            ),
+            (
+                "false_cargo_symlink",
+                valid_sample.replace(
+                    "if you installed via mise, first symlink",
+                    "if you installed via mise or Cargo, first symlink",
+                ),
+                ["false-cargo-symlink"],
+            ),
+            (
+                "missing_cargo_auto_detect_path",
+                valid_sample.replace(" at ~/.cargo/bin/ward", ""),
+                ["missing-cargo-auto-detect-path"],
             ),
         )
         for label, sample, expected in cases:
