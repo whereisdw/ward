@@ -2,9 +2,11 @@
 """Offline tests validating shared plugin skills under skills/ (Claude Code, Antigravity, Hermes, skills.sh)."""
 import json
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+CARGO_TOML = ROOT / "Cargo.toml"
 SKILLS_DIR = ROOT / "skills"
 ONE_LINE_INSTALL = "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
@@ -13,6 +15,50 @@ UNIFIED_INSTALL_GUIDANCE = (
     f": on Apple Silicon macOS, run `{ONE_LINE_INSTALL}` (or `{BREW_INSTALL}`); "
     f"on other platforms (Intel Mac, Linux), run `{CARGO_GIT_INSTALL}`."
 )
+
+
+def _read_cargo_version(cargo_toml: pathlib.Path = CARGO_TOML) -> str:
+    text = cargo_toml.read_text(encoding="utf-8")
+    in_package = False
+    for line in text.splitlines():
+        sec = re.match(r"^\s*\[([^\]]+)\]\s*$", line)
+        if sec:
+            in_package = sec.group(1).strip() == "package"
+            continue
+        if in_package:
+            m = re.match(r'^\s*version\s*=\s*"([^"]+)"', line)
+            if m:
+                return m.group(1)
+    raise AssertionError("version not found in [package] of Cargo.toml")
+
+
+def _validate_ward_audit_skill(text: str, *, cargo_version: str) -> None:
+    lower = text.lower()
+    if "read-only" not in lower:
+        raise AssertionError("ward-audit/SKILL.md missing 'read-only'")
+    if "zero network" not in lower:
+        raise AssertionError("ward-audit/SKILL.md missing 'zero network'")
+    if "[masked]" not in text:
+        raise AssertionError("ward-audit/SKILL.md missing '[masked]'")
+    if "user confirmation" not in lower:
+        raise AssertionError("ward-audit/SKILL.md must require explicit user confirmation")
+    if ONE_LINE_INSTALL in text or re.search(r"releases/latest\b", text, re.IGNORECASE):
+        raise AssertionError("ward-audit/SKILL.md must not use mutable releases/latest installer")
+    if re.search(r"\|\s*(?:ba|z|da|k)?sh\b", text, re.IGNORECASE):
+        raise AssertionError("ward-audit/SKILL.md must not pipe remote scripts to a shell")
+    tag = f"v{cargo_version}"
+    for required in (
+        BREW_INSTALL,
+        f"releases/download/{tag}/ward-darwin-arm64.tar.gz",
+        f"releases/download/{tag}/ward-darwin-arm64.tar.gz.sha256",
+        "shasum -a 256 -c",
+        f"{CARGO_GIT_INSTALL} --tag {tag} --locked",
+    ):
+        if required not in text:
+            raise AssertionError(f"ward-audit/SKILL.md missing required pinned/verified token: {required!r}")
+    for forbidden in ("whereisdw/homebrew-tap", "cargo install ward-audit"):
+        if forbidden in text:
+            raise AssertionError(f"ward-audit/SKILL.md contains forbidden reference: {forbidden!r}")
 
 
 class PluginCommandsTests(unittest.TestCase):
@@ -126,13 +172,35 @@ class PluginCommandsTests(unittest.TestCase):
 
     def test_ward_audit_skill_covers_read_only_offline_and_install(self) -> None:
         text = (SKILLS_DIR / "ward-audit" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("read-only", text.lower())
-        self.assertIn("zero network", text.lower())
-        self.assertIn("[masked]", text)
-        self.assertIn(ONE_LINE_INSTALL, text)
-        self.assertIn(BREW_INSTALL, text)
-        self.assertIn(CARGO_GIT_INSTALL, text)
-        self.assertNotIn("whereisdw/homebrew-tap", text)
+        _validate_ward_audit_skill(text, cargo_version=_read_cargo_version())
+
+    def test_ward_audit_skill_validator_table(self) -> None:
+        ver = _read_cargo_version()
+        tag = f"v{ver}"
+        valid = (
+            "Read-only local scan with zero network calls and [masked] secrets.\n"
+            "If `ward` is not installed, do not install it automatically — ask for explicit user confirmation.\n"
+            f"- Homebrew (SHA-256 verified): `{BREW_INSTALL}`\n"
+            f"- Archive: `releases/download/{tag}/ward-darwin-arm64.tar.gz` + "
+            f"`releases/download/{tag}/ward-darwin-arm64.tar.gz.sha256` + `shasum -a 256 -c`\n"
+            f"- Source: `{CARGO_GIT_INSTALL} --tag {tag} --locked`\n"
+        )
+        cases = (
+            ("valid_pinned_confirmed", valid, True),
+            ("legacy_curl_pipe_sh", valid + f"{ONE_LINE_INSTALL}\n", False),
+            ("mutable_latest_url", valid + "releases/latest/download/ward-darwin-arm64.tar.gz\n", False),
+            ("missing_user_confirmation", valid.replace("user confirmation", "ok"), False),
+            ("stale_version_tag", valid.replace(tag, "v0.0.1"), False),
+            ("missing_sha256_verify", valid.replace("shasum -a 256 -c", "true"), False),
+            ("lidnight_homebrew_tap", valid + "whereisdw/homebrew-tap\n", False),
+        )
+        for label, sample, should_pass in cases:
+            with self.subTest(case=label):
+                if should_pass:
+                    _validate_ward_audit_skill(sample, cargo_version=ver)
+                else:
+                    with self.assertRaises(AssertionError):
+                        _validate_ward_audit_skill(sample, cargo_version=ver)
 
 
 if __name__ == "__main__":
