@@ -42,6 +42,7 @@ class PluginCommandsTests(unittest.TestCase):
         self.assertIsInstance(prompts, list)
         self.assertTrue(1 <= len(prompts) <= 3)
         logo = data.get("logo")
+        self.assertEqual(logo, "docs/favicon.svg")
         self.assertTrue(logo and (ROOT / logo).is_file(), msg=f"missing logo asset: {logo}")
 
     def test_share_command_documents_markdown_option_and_one_line_install(self) -> None:
