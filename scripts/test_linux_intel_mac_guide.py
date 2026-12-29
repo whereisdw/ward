@@ -613,6 +613,43 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
         )
 
     def test_intel_mac_raycast_store_guidance_and_linux_cli_only_boundary(self) -> None:
+        false_raycast_app_patterns = (
+            re.compile(
+                r"\braycast(?:\s+itself|\s+app)?\s+is\s+macos[\s-]+only\b",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"\braycast(?:\s+itself|\s+app)?\s+(?:only\s+(?:runs|works)|(?:runs|works)\s+only)\s+on\s+macos\b",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"\braycast(?:\s+itself|\s+app)?\s+is\s+(?:only\s+available|available\s+only)\s+on\s+macos\b",
+                re.IGNORECASE,
+            ),
+        )
+
+        def find_false_raycast_app_macos_only_claims(text: str) -> list[str]:
+            return [
+                match.group(0)
+                for pat in false_raycast_app_patterns
+                for match in pat.finditer(text)
+            ]
+
+        detector_cases = (
+            ("false_raycast_is_macos_only_hyphen", "Raycast is macOS-only; Linux users remain CLI-only.", True),
+            ("false_raycast_is_macos_only_space", "Raycast is macOS only.", True),
+            ("false_raycast_app_is_macos_only", "Raycast app is macOS-only.", True),
+            ("false_raycast_only_runs_on_macos", "Raycast only runs on macOS.", True),
+            ("false_raycast_available_only_on_macos", "Raycast is available only on macOS.", True),
+            ("false_raycast_works_only_on_macos", "Raycast works only on macOS.", True),
+            ("valid_ward_extension_is_macos_only", "The ward Raycast extension is macOS-only; Linux users remain CLI-only.", False),
+            ("valid_extension_heading_macos_only", "Raycast extension on Intel Mac (macOS only):", False),
+        )
+        for case_name, sample, expect_violation in detector_cases:
+            with self.subTest(raycast_claim_case=case_name):
+                hits = find_false_raycast_app_macos_only_claims(sample)
+                self.assertEqual(bool(hits), expect_violation, msg=f"{sample!r} -> {hits}")
+
         store_url = "https://raycast.com/dawon_lee/ward-audit"
         raycast_guide_href = "../raycast-ai-agent-audit/"
 
@@ -650,15 +687,24 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             "~/.local/bin/ward",
             "one click",
             "Raycast Store",
-            "macOS-only",
-            "Linux",
-            "CLI-only",
+            "The ward Raycast extension is macOS-only; Linux users remain CLI-only.",
         ):
             self.assertIn(
                 token,
                 raycast_p_plain,
                 f"#cargo-install Raycast guidance missing {token!r}",
             )
+
+        self.assertNotIn(
+            "raycast is macos-only",
+            self.plain_text.lower(),
+            "Guide must not falsely claim 'Raycast is macOS-only' (Raycast has a Windows app; only the ward extension is macOS-only)",
+        )
+        self.assertEqual(
+            find_false_raycast_app_macos_only_claims(self.plain_text),
+            [],
+            "Guide must not claim Raycast itself is macOS-only",
+        )
 
         self.assertLess(
             raycast_p_plain.index("~/.local/bin/ward"),
