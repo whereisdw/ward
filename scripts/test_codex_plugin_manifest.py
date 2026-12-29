@@ -69,6 +69,15 @@ NO_AUTO_INSTALL_RE = re.compile(
     re.IGNORECASE,
 )
 USER_CONFIRMATION_RE = re.compile(r"\buser\s+confirmation\b", re.IGNORECASE)
+FALSE_ALL_PINNED_RE = re.compile(
+    r"\b(?:all|every)\s+install(?:ation)?\s+(?:paths?|methods?|options?)\b[^.;:\n]*\bpinned\b",
+    re.IGNORECASE,
+)
+HOMEBREW_PINNED_RE = re.compile(
+    r"(?:homebrew|brew\s+install)[^\n]*\bpinned\b|\bpinned\b[^\n]*(?:homebrew|brew\s+install)",
+    re.IGNORECASE,
+)
+LOCAL_BIN_PATH_EXPORT = 'export PATH="$HOME/.local/bin:$PATH"'
 
 
 def _read_cargo_version(cargo_toml: pathlib.Path = CARGO_TOML) -> str:
@@ -261,6 +270,20 @@ def validate_codex_skill_install_safety(
         raise AssertionError(f"{label}: unpinned install.sh installer reference forbidden")
     if "cargo install ward-audit" in text:
         raise AssertionError(f"{label}: ward-0084 forbids 'cargo install ward-audit'")
+    if "whereisdw/homebrew-tap" in text:
+        raise AssertionError(f"{label}: ward-0085 forbids shared Lidnight tap 'whereisdw/homebrew-tap'")
+    m_all_pinned = FALSE_ALL_PINNED_RE.search(text)
+    if m_all_pinned:
+        raise AssertionError(
+            f"{label}: must not claim all install paths are pinned (Homebrew formula tracks latest release): "
+            f"{m_all_pinned.group(0)!r}"
+        )
+    m_brew_pinned = HOMEBREW_PINNED_RE.search(text)
+    if m_brew_pinned:
+        raise AssertionError(
+            f"{label}: Homebrew formula tracks latest release and must not be described as pinned: "
+            f"{m_brew_pinned.group(0)!r}"
+        )
 
     if not NO_AUTO_INSTALL_RE.search(text):
         raise AssertionError(f"{label}: must explicitly prohibit automatic installation when ward is missing")
@@ -280,6 +303,7 @@ def validate_codex_skill_install_safety(
         "shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256",
         "tar -xzf ward-darwin-arm64.tar.gz",
         "install -m 0755 ward",
+        LOCAL_BIN_PATH_EXPORT,
         pinned_cargo,
     ):
         if required not in text:
@@ -289,6 +313,8 @@ def validate_codex_skill_install_safety(
         raise AssertionError(f"{label}: SHA-256 verification must run before tar extraction")
     if text.index("tar -xzf ward-darwin-arm64.tar.gz") > text.index("install -m 0755 ward"):
         raise AssertionError(f"{label}: tar extraction must run before install -m 0755 ward")
+    if text.index("install -m 0755 ward") > text.index(LOCAL_BIN_PATH_EXPORT):
+        raise AssertionError(f"{label}: {LOCAL_BIN_PATH_EXPORT} guidance must appear after install -m 0755 ward")
 
 
 class CodexPluginManifestTests(unittest.TestCase):
@@ -447,13 +473,14 @@ class CodexPluginManifestTests(unittest.TestCase):
         tag = f"v{ver}"
         valid_doc = (
             "If `ward` is not installed, do not install it automatically — ask for explicit user confirmation.\n"
-            "- Homebrew (SHA-256 verified formula): `brew install whereisdw/ward/ward`\n"
-            f"- Archive: `curl -fsSLO \"$base/releases/download/{tag}/ward-darwin-arm64.tar.gz\" && "
+            "- Homebrew (latest release, formula verifies SHA-256): `brew install whereisdw/ward/ward`\n"
+            f"- Archive (pinned to `{tag}`): `curl -fsSLO \"$base/releases/download/{tag}/ward-darwin-arm64.tar.gz\" && "
             f"curl -fsSLO \"$base/releases/download/{tag}/ward-darwin-arm64.tar.gz.sha256\" && "
             "shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256 && "
             "tar -xzf ward-darwin-arm64.tar.gz && "
             "install -m 0755 ward \"$HOME/.local/bin/ward\"`\n"
-            f"- Source: `cargo install --git {REPO_URL} --tag {tag} --locked`\n"
+            f"Then ensure `~/.local/bin` is on `PATH`: `{LOCAL_BIN_PATH_EXPORT}`\n"
+            f"- Source (pinned to `{tag}`): `cargo install --git {REPO_URL} --tag {tag} --locked`\n"
         )
         cases: tuple[tuple[str, str, bool], ...] = (
             ("valid_pinned_verified_confirmed", valid_doc, True),
@@ -474,9 +501,46 @@ class CodexPluginManifestTests(unittest.TestCase):
                 ),
                 False,
             ),
+            ("missing_local_bin_path_export", valid_doc.replace(LOCAL_BIN_PATH_EXPORT, ""), False),
+            (
+                "path_export_before_install",
+                f"{LOCAL_BIN_PATH_EXPORT}\n" + valid_doc.replace(LOCAL_BIN_PATH_EXPORT, ""),
+                False,
+            ),
+            (
+                "path_export_clobbers_path",
+                valid_doc.replace(LOCAL_BIN_PATH_EXPORT, 'export PATH="$HOME/.local/bin"'),
+                False,
+            ),
+            (
+                "path_export_wrong_dir",
+                valid_doc.replace(LOCAL_BIN_PATH_EXPORT, 'export PATH="$HOME/bin:$PATH"'),
+                False,
+            ),
+            (
+                "path_assignment_without_export",
+                valid_doc.replace(LOCAL_BIN_PATH_EXPORT, 'PATH="$HOME/.local/bin:$PATH"'),
+                False,
+            ),
             ("unpinned_cargo_install", valid_doc.replace(f"--tag {tag} --locked", ""), False),
             ("missing_homebrew_formula", valid_doc.replace("brew install whereisdw/ward/ward", "brew install ward"), False),
             ("forbidden_cargo_install_ward_audit", valid_doc + "cargo install ward-audit\n", False),
+            ("forbidden_lidnight_homebrew_tap", valid_doc + "whereisdw/homebrew-tap\n", False),
+            (
+                "false_all_install_paths_pinned",
+                f"All install paths below are pinned to `{tag}`.\n" + valid_doc,
+                False,
+            ),
+            (
+                "false_every_install_method_pinned",
+                f"Every install method below is pinned to `{tag}`.\n" + valid_doc,
+                False,
+            ),
+            (
+                "false_homebrew_pinned_claim",
+                valid_doc.replace("latest release, formula verifies SHA-256", f"pinned to `{tag}`, SHA-256 verified"),
+                False,
+            ),
         )
         for label, sample, should_pass in cases:
             with self.subTest(case=label):
