@@ -519,7 +519,7 @@ ward audit</code>
         <span>Apple Silicon Macs only. <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next. Without Homebrew, run <code>curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (no sudo, checksum verified, runs your first <code>ward audit</code> automatically · <a id="inspect-install-link" href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a>).</span>
       </div>
       <details id="other-install-methods" class="install-more">
-        <summary>Other install methods &amp; integrations (curl, mise, Cargo, Claude Code plugin, Raycast)</summary>
+        <summary>Other install methods &amp; integrations (curl, mise, Cargo, Claude Code &amp; Codex plugins, Raycast)</summary>
         <div class="install-more-list">
           <div class="install-more-item">
             <span class="install-more-line"><strong>Without Homebrew (curl, no sudo, checksum verified):</strong> <code id="curl-cmd">curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-curl-btn" data-copy-target="curl-cmd" aria-label="Copy curl install command">Copy</button></span>
@@ -537,8 +537,12 @@ ward audit</code>
             <span>Run <code>/ward:audit</code>, <code>/ward:daily</code>, and <code>/ward:share</code> in-session.</span>
           </div>
           <div class="install-more-item">
+            <strong>Codex plugin</strong>
+            <span>Install the local <code>ward</code> CLI first, then load the repository root <code>.codex-plugin/plugin.json</code> (<code>name=ward-audit</code>, <code>skills=./skills/</code>) or install <code>skills/ward-audit</code> — see the <a href="codex-audit/">Codex audit guide</a> for read-only setup and offline terminal notes.</span>
+          </div>
+          <div class="install-more-item">
             <strong>Raycast extension</strong>
-            <span>Install the ward CLI first (<code>brew install whereisdw/ward/ward</code>), then install the extension in one click from the <a href="https://raycast.com/dawon_lee/ward-audit">Raycast Store</a> — run read-only audits right from Raycast on macOS.</span>
+            <span>Install the ward CLI first (<code>brew install whereisdw/ward/ward</code>; if you installed via <code>mise</code> or Cargo, symlink <code>ward</code> to <code>~/.local/bin/ward</code> first so Raycast detects it), then install the extension in one click from the <a href="https://raycast.com/dawon_lee/ward-audit">Raycast Store</a> — run read-only audits right from the ward Raycast extension on macOS.</span>
             <span class="install-more-line"><span>Source / local dev (<a href="https://github.com/whereisdw/raycast-ward">whereisdw/raycast-ward</a>):</span> <code id="raycast-cmd">gh repo clone whereisdw/raycast-ward &amp;&amp; cd raycast-ward &amp;&amp; npm install &amp;&amp; npm run dev</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-raycast-btn" data-copy-target="raycast-cmd" aria-label="Copy Raycast extension install command">Copy</button></span>
           </div>
         </div>

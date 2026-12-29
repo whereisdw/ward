@@ -408,6 +408,60 @@ class LandingPageTests(unittest.TestCase):
             raycast_item.index(store_href),
             msg="Raycast item must show brew install whereisdw/ward/ward before the Raycast Store link",
         )
+        for token in ("mise", "Cargo", "symlink", "~/.local/bin/ward"):
+            self.assertIn(
+                token,
+                raycast_item,
+                msg=f"Raycast item in #other-install-methods must mention {token!r} for mise/Cargo users",
+            )
+        self.assertLess(
+            raycast_item.index("~/.local/bin/ward"),
+            raycast_item.index(store_href),
+            msg="Raycast item must state ~/.local/bin/ward symlink guidance before the Raycast Store link",
+        )
+        self.assertNotIn(
+            "Raycast is macOS-only",
+            raycast_item,
+            msg="Raycast has Windows support; only the ward Raycast extension is macOS-only",
+        )
+
+    def test_landing_page_includes_codex_plugin_install_more_item(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        details_match = re.search(
+            r'<details\b[^>]*\bid="other-install-methods"[^>]*>(.*?)</details>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(details_match, msg="missing #other-install-methods <details>")
+        assert details_match is not None
+        details_html = details_match.group(1)
+
+        codex_marker = "<strong>Codex plugin</strong>"
+        self.assertIn(codex_marker, details_html, msg="#other-install-methods missing Codex plugin item")
+        codex_item = details_html.split(codex_marker, 1)[1].split("</div>", 1)[0]
+
+        for expected in (
+            "local <code>ward</code> CLI",
+            ".codex-plugin/plugin.json",
+            "name=ward-audit",
+            "skills=./skills/",
+            'href="codex-audit/"',
+        ):
+            self.assertIn(
+                expected,
+                codex_item,
+                msg=f"Codex plugin item in #other-install-methods missing {expected!r}",
+            )
+        self.assertLess(
+            codex_item.index("local <code>ward</code> CLI"),
+            codex_item.index(".codex-plugin/plugin.json"),
+            msg="Codex plugin item must state local ward CLI prerequisite before .codex-plugin/plugin.json",
+        )
+        self.assertTrue(
+            (ROOT / "docs" / "codex-audit" / "index.html").is_file(),
+            msg="missing docs/codex-audit/index.html target for Codex plugin link",
+        )
 
     def test_install_more_line_flex_containers_have_no_bare_direct_text_nodes(self) -> None:
         void_tags = frozenset({
