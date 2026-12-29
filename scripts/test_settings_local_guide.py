@@ -480,6 +480,14 @@ class SettingsLocalGuideTests(unittest.TestCase):
                 violations.append("false-cargo-symlink")
             if "~/.cargo/bin/ward" not in lower:
                 violations.append("missing-cargo-auto-detect-path")
+            elif not re.search(
+                r"~/\.cargo/bin/ward[^;.)]*(?:detected automatically|auto-detected)",
+                lower,
+            ) or re.search(
+                r"~/\.cargo/bin/ward[^;.)]*\b(?:not|never|aren't|isn't)\s+(?:detected automatically|auto-detected)",
+                lower,
+            ):
+                violations.append("missing-cargo-auto-detect")
             return violations
 
         section = _section_html(self.html, "install-and-privacy")
@@ -510,6 +518,11 @@ class SettingsLocalGuideTests(unittest.TestCase):
         )
         cases = (
             ("valid", valid_sample, []),
+            (
+                "valid_auto_detected_synonym",
+                valid_sample.replace("are detected automatically", "are auto-detected"),
+                [],
+            ),
             (
                 "missing_guided_setup_view",
                 valid_sample.replace("guided setup view", "setup screen"),
@@ -557,6 +570,30 @@ class SettingsLocalGuideTests(unittest.TestCase):
                 "missing_cargo_auto_detect_path",
                 valid_sample.replace(" at ~/.cargo/bin/ward", ""),
                 ["missing-cargo-auto-detect-path"],
+            ),
+            (
+                "missing_cargo_auto_detect_work_wording",
+                valid_sample.replace(" are detected automatically", " work"),
+                ["missing-cargo-auto-detect"],
+            ),
+            (
+                "missing_cargo_auto_detect_omitted",
+                valid_sample.replace(" are detected automatically", ""),
+                ["missing-cargo-auto-detect"],
+            ),
+            (
+                "missing_cargo_auto_detect_other_clause",
+                valid_sample.replace(
+                    " are detected automatically),", "); detected automatically),"
+                ),
+                ["missing-cargo-auto-detect"],
+            ),
+            (
+                "missing_cargo_auto_detect_negated",
+                valid_sample.replace(
+                    "are detected automatically", "are not detected automatically"
+                ),
+                ["missing-cargo-auto-detect"],
             ),
         )
         for label, sample, expected in cases:
