@@ -233,7 +233,6 @@ class CodexAuditGuideTests(unittest.TestCase):
             'capabilities: ["Read"]',
             "after installing the local ward CLI",
             "read-only",
-            "no writes during audit",
             "zero network calls",
             "zero telemetry",
             "[masked]",
@@ -253,9 +252,19 @@ class CodexAuditGuideTests(unittest.TestCase):
             " ",
             html_lib.unescape(re.sub(r"<[^>]+>", "", codex_para_match.group(0))),
         ).strip()
-        for forbidden in ("Write", "ward Pro"):
+        for forbidden in (
+            "Write",
+            "ward Pro",
+            "no writes",
+            "zero writes",
+            "cargo install ward-audit",
+            "whereisdw/homebrew-tap",
+            "sk-ant-",
+            "AKIA",
+            "ghp_",
+        ):
             with self.subTest(forbidden=forbidden):
-                self.assertNotIn(forbidden, codex_para_plain)
+                self.assertNotIn(forbidden.lower(), codex_para_plain.lower())
 
 
 if __name__ == "__main__":
