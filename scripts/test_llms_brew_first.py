@@ -5,11 +5,18 @@ from __future__ import annotations
 
 import pathlib
 import re
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from test_codex_plugin_manifest import _read_cargo_version
+
+ROOT = SCRIPTS_DIR.parent
 DOCS_DIR = ROOT / "docs"
 LLMS_TXT = DOCS_DIR / "llms.txt"
 LLMS_FULL_TXT = DOCS_DIR / "llms-full.txt"
@@ -111,6 +118,42 @@ def _find_llms_links_l2_violations(doc_text: str) -> list[str]:
 def _find_missing_sitemap_guide_urls(doc_text: str, guide_urls: tuple[str, ...]) -> list[str]:
     links_sec = _extract_section(doc_text, "Links")
     return [url for url in guide_urls if url not in links_sec]
+
+
+def _extract_codex_plugin_block(install_sec: str) -> str:
+    start_m = re.search(r"^(?:- \*\*Codex plugin\*\*|Codex plugin \()", install_sec, flags=re.MULTILINE)
+    if start_m is None:
+        raise AssertionError("missing Codex plugin entry in ## Install")
+    rest = install_sec[start_m.start() :]
+    end_m = re.search(r"^(?:- \*\*Raycast extension\b|Raycast extension \()", rest, flags=re.MULTILINE)
+    if end_m is None:
+        return rest
+    return rest[: end_m.start()]
+
+
+def validate_llms_codex_skill_safety(codex_block: str, *, cargo_version: str) -> None:
+    """Verify llms Codex plugin guidance reflects 9f9d350/0d90d04 skill install safety guarantees."""
+    normalized = re.sub(r"\s+", " ", codex_block.replace("`", "")).strip()
+    lower = normalized.lower()
+    tag = f"v{cargo_version}"
+    pinned_cargo = f"{CARGO_CMD} --tag {tag} --locked"
+    for required in (
+        "skills/ward-audit/skill.md",
+        "does not auto-install",
+        "explicit user confirmation",
+        "avoids mutable latest curl | sh",
+        "sha-256",
+        f"{tag}-pinned",
+        "release archive",
+        pinned_cargo.lower(),
+    ):
+        if required not in lower:
+            raise AssertionError(f"Codex plugin block missing safety guarantee: {required!r}")
+    for forbidden in ("releases/latest", "install.sh"):
+        if forbidden in lower:
+            raise AssertionError(f"Codex plugin block must not reference {forbidden!r}")
+    if re.search(r"\ball\s+install\s+paths\b[^.;:\n]*\bpinned\b", normalized, re.IGNORECASE):
+        raise AssertionError("Codex plugin block must not claim all install paths are pinned")
 
 
 class LlmsBrewFirstTests(unittest.TestCase):
@@ -322,6 +365,47 @@ class LlmsBrewFirstTests(unittest.TestCase):
                 _find_missing_sitemap_guide_urls(incomplete_doc, guide_urls),
                 [f"{PAGES_URL}beta-guide/"],
             )
+
+    def test_llms_and_llms_full_codex_plugin_reflect_skill_install_safety(self) -> None:
+        cargo_ver = _read_cargo_version()
+        for path in (LLMS_TXT, LLMS_FULL_TXT):
+            text = path.read_text(encoding="utf-8")
+            install_sec = _extract_section(text, "Install")
+            codex_block = _extract_codex_plugin_block(install_sec)
+            with self.subTest(doc=path.name):
+                validate_llms_codex_skill_safety(codex_block, cargo_version=cargo_ver)
+
+    def test_llms_codex_skill_safety_validator_table(self) -> None:
+        ver = _read_cargo_version()
+        tag = f"v{ver}"
+        pinned_cargo = f"{CARGO_CMD} --tag {tag} --locked"
+        valid = (
+            f"If `ward` is missing, `skills/ward-audit/SKILL.md` does not auto-install it — "
+            f"it requires explicit user confirmation first and avoids mutable `latest` `curl | sh` pipes "
+            f"in favor of Homebrew (SHA-256 verified formula), a `{tag}`-pinned SHA-256 verified release archive, "
+            f"or a pinned `{pinned_cargo}` build."
+        )
+        cases: tuple[tuple[str, str, bool], ...] = (
+            ("valid_9f9d350_0d90d04_safety", valid, True),
+            ("missing_skill_path", valid.replace("skills/ward-audit/SKILL.md", "the skill"), False),
+            ("missing_no_auto_install", valid.replace("does not auto-install", "installs"), False),
+            ("missing_user_confirmation", valid.replace("explicit user confirmation", "approval"), False),
+            ("missing_mutable_latest_avoidance", valid.replace("avoids mutable `latest` `curl | sh`", "uses curl"), False),
+            ("stale_version_pin", valid.replace(tag, "v0.0.1"), False),
+            ("missing_sha256", valid.replace("SHA-256", "checksum"), False),
+            ("missing_git_flag_and_url", valid.replace(pinned_cargo, f"cargo install --tag {tag} --locked"), False),
+            ("missing_tag_flag", valid.replace(pinned_cargo, f"{CARGO_CMD} --locked"), False),
+            ("missing_locked_flag", valid.replace(pinned_cargo, f"{CARGO_CMD} --tag {tag}"), False),
+            ("forbidden_releases_latest_url", valid + " releases/latest/download/install.sh", False),
+            ("false_all_paths_pinned", f"All install paths are pinned to {tag}. " + valid, False),
+        )
+        for label, sample, should_pass in cases:
+            with self.subTest(case=label):
+                if should_pass:
+                    validate_llms_codex_skill_safety(sample, cargo_version=ver)
+                else:
+                    with self.assertRaises(AssertionError):
+                        validate_llms_codex_skill_safety(sample, cargo_version=ver)
 
 
 if __name__ == "__main__":
