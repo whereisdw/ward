@@ -61,6 +61,14 @@ STALE_DEFAULT_30_DAY_RE = re.compile(
     re.IGNORECASE,
 )
 REDUNDANT_DAYS_7_RE = re.compile(r"\bward\s+audit\s+--days(?:=|\s+)7\b", re.IGNORECASE)
+CODEX_SKILL_MD = ROOT / "skills" / "ward-audit" / "SKILL.md"
+PIPE_TO_SHELL_RE = re.compile(r"\|\s*(?:ba|z|da|k)?sh\b", re.IGNORECASE)
+MUTABLE_LATEST_RE = re.compile(r"releases/latest\b", re.IGNORECASE)
+NO_AUTO_INSTALL_RE = re.compile(
+    r"\b(?:do\s+not|never)\s+(?:auto[- ]?)?install(?:\s+it)?\s+automatically\b|\bnever\s+auto[- ]?install\b",
+    re.IGNORECASE,
+)
+USER_CONFIRMATION_RE = re.compile(r"\buser\s+confirmation\b", re.IGNORECASE)
 
 
 def _read_cargo_version(cargo_toml: pathlib.Path = CARGO_TOML) -> str:
@@ -236,6 +244,53 @@ def validate_plugin_skill_default_window(text: str, *, label: str) -> None:
             raise AssertionError(f"{label}:{lineno}: redundant --days 7 command {m7.group(0)!r}: {line.strip()}")
 
 
+def validate_codex_skill_install_safety(
+    text: str,
+    *,
+    cargo_version: str,
+    label: str = "skills/ward-audit/SKILL.md",
+) -> None:
+    """Validate that Codex SKILL.md bans mutable latest/|sh installs, requires confirmation, and pins+verifies Cargo.toml version."""
+    m_latest = MUTABLE_LATEST_RE.search(text)
+    if m_latest:
+        raise AssertionError(f"{label}: mutable release URL forbidden: {m_latest.group(0)!r}")
+    m_pipe = PIPE_TO_SHELL_RE.search(text)
+    if m_pipe:
+        raise AssertionError(f"{label}: shell pipe execution forbidden: {m_pipe.group(0)!r}")
+    if "install.sh" in text:
+        raise AssertionError(f"{label}: unpinned install.sh installer reference forbidden")
+    if "cargo install ward-audit" in text:
+        raise AssertionError(f"{label}: ward-0084 forbids 'cargo install ward-audit'")
+
+    if not NO_AUTO_INSTALL_RE.search(text):
+        raise AssertionError(f"{label}: must explicitly prohibit automatic installation when ward is missing")
+    if not USER_CONFIRMATION_RE.search(text):
+        raise AssertionError(f"{label}: must require explicit user confirmation before installing ward")
+
+    tag = f"v{cargo_version}"
+    tarball_rel = f"releases/download/{tag}/ward-darwin-arm64.tar.gz"
+    sha_rel = f"releases/download/{tag}/ward-darwin-arm64.tar.gz.sha256"
+    pinned_cargo = f"cargo install --git {REPO_URL} --tag {tag} --locked"
+
+    for required in (
+        "brew install whereisdw/ward/ward",
+        "SHA-256",
+        tarball_rel,
+        sha_rel,
+        "shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256",
+        "tar -xzf ward-darwin-arm64.tar.gz",
+        "install -m 0755 ward",
+        pinned_cargo,
+    ):
+        if required not in text:
+            raise AssertionError(f"{label}: missing required pinned/verified install detail: {required!r}")
+
+    if text.index("shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256") > text.index("tar -xzf ward-darwin-arm64.tar.gz"):
+        raise AssertionError(f"{label}: SHA-256 verification must run before tar extraction")
+    if text.index("tar -xzf ward-darwin-arm64.tar.gz") > text.index("install -m 0755 ward"):
+        raise AssertionError(f"{label}: tar extraction must run before install -m 0755 ward")
+
+
 class CodexPluginManifestTests(unittest.TestCase):
     def _load_manifest(self) -> dict[str, object]:
         self.assertTrue(CODEX_PLUGIN_JSON.is_file(), msg=f"missing {CODEX_PLUGIN_JSON}")
@@ -378,6 +433,58 @@ class CodexPluginManifestTests(unittest.TestCase):
                 else:
                     with self.assertRaises(AssertionError):
                         validate_plugin_skill_default_window(sample, label=label)
+
+    def test_codex_skill_install_section_is_pinned_verified_and_requires_confirmation(self) -> None:
+        self.assertTrue(CODEX_SKILL_MD.is_file(), msg=f"missing {CODEX_SKILL_MD}")
+        validate_codex_skill_install_safety(
+            CODEX_SKILL_MD.read_text(encoding="utf-8"),
+            cargo_version=_read_cargo_version(),
+            label=str(CODEX_SKILL_MD.relative_to(ROOT)),
+        )
+
+    def test_codex_skill_install_safety_validator_table(self) -> None:
+        ver = _read_cargo_version()
+        tag = f"v{ver}"
+        valid_doc = (
+            "If `ward` is not installed, do not install it automatically — ask for explicit user confirmation.\n"
+            "- Homebrew (SHA-256 verified formula): `brew install whereisdw/ward/ward`\n"
+            f"- Archive: `curl -fsSLO \"$base/releases/download/{tag}/ward-darwin-arm64.tar.gz\" && "
+            f"curl -fsSLO \"$base/releases/download/{tag}/ward-darwin-arm64.tar.gz.sha256\" && "
+            "shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256 && "
+            "tar -xzf ward-darwin-arm64.tar.gz && "
+            "install -m 0755 ward \"$HOME/.local/bin/ward\"`\n"
+            f"- Source: `cargo install --git {REPO_URL} --tag {tag} --locked`\n"
+        )
+        cases: tuple[tuple[str, str, bool], ...] = (
+            ("valid_pinned_verified_confirmed", valid_doc, True),
+            ("mutable_latest_url", valid_doc + "releases/latest/download/ward-darwin-arm64.tar.gz\n", False),
+            ("pipe_to_sh", valid_doc + "curl -fsSL example | sh\n", False),
+            ("pipe_to_bash", valid_doc + "curl -fsSL example | bash\n", False),
+            ("install_sh_reference", valid_doc + "install.sh\n", False),
+            ("missing_no_auto_install", valid_doc.replace("do not install it automatically", "install it"), False),
+            ("missing_user_confirmation", valid_doc.replace("user confirmation", "approval"), False),
+            ("stale_version_pin", valid_doc.replace(tag, "v0.0.1"), False),
+            ("missing_sha256_download", valid_doc.replace(".tar.gz.sha256", ".tar.gz.sig"), False),
+            ("missing_shasum_check", valid_doc.replace("shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256", "true"), False),
+            (
+                "tar_before_shasum",
+                valid_doc.replace(
+                    "shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256 && tar -xzf ward-darwin-arm64.tar.gz",
+                    "tar -xzf ward-darwin-arm64.tar.gz && shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256",
+                ),
+                False,
+            ),
+            ("unpinned_cargo_install", valid_doc.replace(f"--tag {tag} --locked", ""), False),
+            ("missing_homebrew_formula", valid_doc.replace("brew install whereisdw/ward/ward", "brew install ward"), False),
+            ("forbidden_cargo_install_ward_audit", valid_doc + "cargo install ward-audit\n", False),
+        )
+        for label, sample, should_pass in cases:
+            with self.subTest(case=label):
+                if should_pass:
+                    validate_codex_skill_install_safety(sample, cargo_version=ver, label=label)
+                else:
+                    with self.assertRaises(AssertionError):
+                        validate_codex_skill_install_safety(sample, cargo_version=ver, label=label)
 
 
 if __name__ == "__main__":

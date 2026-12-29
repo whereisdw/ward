@@ -16,19 +16,30 @@ Audit recorded local AI coding agent session logs (`~/.claude/projects/**/*.json
 
 ## Install `ward` (if missing)
 
-Check `command -v ward` first. If `ward` is not installed, install it for the user's platform before running the audit:
+Check `command -v ward` first. If `ward` is not installed, **do not install it automatically** — stop and ask for explicit **user confirmation** before running any install command (or let the user run their chosen command manually).
 
-- **Apple Silicon macOS (prebuilt binary, SHA-256 verified, no sudo)**:
-  ```sh
-  curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh
-  ```
-  Or via Homebrew (Apple Silicon macOS):
+All install paths below are pinned to `v0.1.70` and verify integrity before installation (never pipe a mutable `latest` script to a shell):
+
+- **Apple Silicon macOS — Homebrew (SHA-256 verified formula)**:
   ```sh
   brew install whereisdw/ward/ward
   ```
-- **Intel Mac, Linux, or other platforms (build from source with Rust)**:
+- **Apple Silicon macOS — pinned release archive (`v0.1.70`, SHA-256 verified before extraction, no sudo)**:
   ```sh
-  cargo install --git https://github.com/whereisdw/ward
+  base="https://github.com/whereisdw/ward"
+  tmp="$(mktemp -d)" && (
+    cd "$tmp" &&
+    curl -fsSLO "$base/releases/download/v0.1.70/ward-darwin-arm64.tar.gz" &&
+    curl -fsSLO "$base/releases/download/v0.1.70/ward-darwin-arm64.tar.gz.sha256" &&
+    shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256 &&
+    tar -xzf ward-darwin-arm64.tar.gz &&
+    mkdir -p "$HOME/.local/bin" &&
+    install -m 0755 ward "$HOME/.local/bin/ward"
+  ) && rm -rf "$tmp"
+  ```
+- **Intel Mac, Linux, or other platforms — build from source with Rust (pinned tag + lockfile)**:
+  ```sh
+  cargo install --git https://github.com/whereisdw/ward --tag v0.1.70 --locked
   ```
 
 ## How to Run
