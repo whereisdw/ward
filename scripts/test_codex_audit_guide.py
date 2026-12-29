@@ -236,6 +236,9 @@ class CodexAuditGuideTests(unittest.TestCase):
             "zero network calls",
             "zero telemetry",
             "[masked]",
+            "Codex conversation",
+            "strictly offline",
+            "directly in your terminal",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, section_plain)
@@ -262,9 +265,51 @@ class CodexAuditGuideTests(unittest.TestCase):
             "sk-ant-",
             "AKIA",
             "ghp_",
+            "load the repository root manifest",
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden.lower(), codex_para_plain.lower())
+
+        # Must provide a copyable, runnable Codex skill install command box right after the paragraph.
+        after_para = section[codex_para_match.end() :]
+        box_match = re.match(
+            r'\s*<div\s+class="cmd-box"><pre><code>(.*?)</code></pre>'
+            r'<button\s+type="button"\s+class="copy-btn"\s+data-copy-pre\b[^>]*>Copy</button></div>',
+            after_para,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(box_match, msg="expected a .cmd-box install command right after Codex plugin paragraph")
+        assert box_match is not None
+        cmd = html_lib.unescape(re.sub(r"<[^>]+>", "", box_match.group(1))).strip()
+        repo_url = "https://github.com/whereisdw/ward"
+        for cmd_token in (
+            f"git clone --depth 1 {repo_url}",
+            "skills/ward-audit",
+            "${CODEX_HOME:-$HOME/.codex}/skills/",
+        ):
+            with self.subTest(cmd_token=cmd_token):
+                self.assertIn(cmd_token, cmd)
+
+        # Verify shell syntax and offline execution (first install + idempotent reinstall) against local repo.
+        import os
+        import subprocess
+        import tempfile
+
+        syntax = subprocess.run(["zsh", "-f", "-n", "-c", cmd], capture_output=True, text=True, timeout=5)
+        self.assertEqual(syntax.returncode, 0, msg=f"zsh -f -n failed: {syntax.stderr!r}")
+
+        local_cmd = cmd.replace(repo_url, str(ROOT))
+        with tempfile.TemporaryDirectory(prefix="ward-codex-skill-install-") as td:
+            env = dict(os.environ)
+            env["CODEX_HOME"] = str(pathlib.Path(td) / "codex-home")
+            for attempt in (1, 2):
+                with self.subTest(install_attempt=attempt):
+                    run = subprocess.run(["sh", "-c", local_cmd], env=env, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(run.returncode, 0, msg=f"stderr={run.stderr!r}")
+                    installed_skill = pathlib.Path(env["CODEX_HOME"]) / "skills" / "ward-audit" / "SKILL.md"
+                    self.assertTrue(installed_skill.is_file(), msg=f"missing {installed_skill}")
+                    nested = pathlib.Path(env["CODEX_HOME"]) / "skills" / "ward-audit" / "ward-audit"
+                    self.assertFalse(nested.exists(), msg=f"reinstall nested directory: {nested}")
 
 
 if __name__ == "__main__":
