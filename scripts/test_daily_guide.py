@@ -177,6 +177,99 @@ class DailyGuideTests(unittest.TestCase):
             msg="daily guide Raycast sentence must mention ward CLI before the Raycast Store link",
         )
 
+    def test_install_section_raycast_guided_setup_view_and_symlink_table(self) -> None:
+        def find_guided_setup_view_violations(text: str) -> list[str]:
+            violations: list[str] = []
+            lower = text.lower()
+            if "guided setup view" not in lower:
+                violations.append("missing-guided-setup-view")
+            if "enoent" not in lower:
+                violations.append("missing-enoent")
+            if not re.search(r"copyable\s+homebrew\b[^.]*\bcargo\b", lower):
+                violations.append("missing-copyable-brew-cargo")
+            if re.search(r"(?:guided setup view|copyable)[^.]*\bcurl\b", lower):
+                violations.append("false-copyable-curl")
+            if "re-check" not in lower:
+                violations.append("missing-recheck")
+            if not re.search(r"\bmise\b[^.)]*\bcargo\b[^.)]*symlink[^.)]*~/\.local/bin/ward", lower):
+                violations.append("missing-mise-cargo-symlink")
+            return violations
+
+        section = _section_html(self.html, "install-options")
+        store_href = 'href="' + "https" + '://raycast.com/dawon_lee/ward-audit"'
+        paragraphs = re.findall(r"<p\b[^>]*>.*?</p>", section, flags=re.DOTALL | re.IGNORECASE)
+        raycast_ps = [p for p in paragraphs if store_href in p]
+        self.assertEqual(len(raycast_ps), 1, msg="expected 1 Raycast Store paragraph in #install-options")
+        raycast_plain = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", "", raycast_ps[0])).split())
+
+        self.assertEqual(
+            find_guided_setup_view_violations(raycast_plain),
+            [],
+            msg=f"#install-options Raycast paragraph failed guided setup view check: {raycast_plain!r}",
+        )
+
+        valid_sample = (
+            "Raycast extension on macOS — after installing the ward CLI above (if you installed via mise "
+            "or Cargo, first symlink ward to ~/.local/bin/ward so Raycast detects it), install in one "
+            'click from the Raycast Store to run 7/30/90-day audits via the "Audit AI Agents" command '
+            "in Raycast. If the ward CLI is missing on first run, the extension opens a guided setup "
+            "view instead of a raw ENOENT error, with copyable Homebrew (Apple Silicon) and Cargo "
+            "(Intel Mac) install commands and a re-check action once installed."
+        )
+        cases = (
+            ("valid", valid_sample, []),
+            (
+                "missing_guided_setup_view",
+                valid_sample.replace("guided setup view", "setup screen"),
+                ["missing-guided-setup-view"],
+            ),
+            (
+                "missing_enoent",
+                valid_sample.replace("ENOENT", "missing binary"),
+                ["missing-enoent"],
+            ),
+            (
+                "missing_copyable_brew_cargo",
+                valid_sample.replace(
+                    "copyable Homebrew (Apple Silicon) and Cargo (Intel Mac)",
+                    "install",
+                ),
+                ["missing-copyable-brew-cargo"],
+            ),
+            (
+                "false_copyable_curl",
+                valid_sample.replace(
+                    "Homebrew (Apple Silicon) and Cargo (Intel Mac)",
+                    "Homebrew and curl",
+                ),
+                ["missing-copyable-brew-cargo", "false-copyable-curl"],
+            ),
+            (
+                "false_copyable_curl_alongside_cargo",
+                valid_sample.replace(
+                    "Cargo (Intel Mac)",
+                    "Cargo (Intel Mac), and curl",
+                ),
+                ["false-copyable-curl"],
+            ),
+            (
+                "missing_recheck",
+                valid_sample.replace("re-check", "retry"),
+                ["missing-recheck"],
+            ),
+            (
+                "missing_mise_cargo_symlink",
+                valid_sample.replace(
+                    " (if you installed via mise or Cargo, first symlink ward to ~/.local/bin/ward so Raycast detects it)",
+                    "",
+                ),
+                ["missing-mise-cargo-symlink"],
+            ),
+        )
+        for label, sample, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(find_guided_setup_view_violations(sample), expected)
+
     def test_truthful_write_claims_alignment(self) -> None:
         for pattern, reason in FORBIDDEN_WRITE_PATTERNS:
             with self.subTest(reason=reason):
