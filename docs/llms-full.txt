@@ -41,7 +41,7 @@ Writes `~/.cargo/bin/ward` and Cargo's own build cache without touching your she
 cargo install --git https://github.com/whereisdw/ward
 ```
 
-### Integrations: Claude Code plugin & Raycast extension
+### Integrations: Claude Code plugin, Codex plugin & Raycast extension
 
 - **Claude Code plugin** (in-session commands `/ward:audit`, `/ward:daily`, `/ward:share`):
 
@@ -50,7 +50,9 @@ cargo install --git https://github.com/whereisdw/ward
 /plugin install ward@ward
 ```
 
-- **Raycast extension (macOS)** — install the ward CLI first (`brew install whereisdw/ward/ward`, or if you installed via mise or Cargo, first symlink `ward` to `~/.local/bin/ward` so Raycast detects it), then install the extension in one click from the official Raycast Store (`https://raycast.com/dawon_lee/ward-audit`), or run from source (`https://github.com/whereisdw/raycast-ward`) for local development:
+- **Codex plugin** (`.codex-plugin/plugin.json` at repository root: `name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`; read-only, zero network calls, `[masked]` secrets): install the local `ward` CLI first, then use the repository root manifest (see `https://whereisdw.github.io/ward/codex-audit/`). Note: running `ward` inside a Codex conversation returns the local scan output into your chat (sent to OpenAI); run `ward audit` directly in your terminal for strictly offline output.
+
+- **Raycast extension (macOS)** — install the ward CLI first (`brew install whereisdw/ward/ward` on Apple Silicon; on Intel Mac build with `cargo install --git` and symlink `~/.cargo/bin/ward` to `~/.local/bin/ward`, or if you installed via mise or Cargo first symlink `ward` to `~/.local/bin/ward` so Raycast detects it), then install the extension in one click from the official Raycast Store (`https://raycast.com/dawon_lee/ward-audit`) — the ward Raycast extension is macOS-only; Linux users remain CLI-only — or run from source (`https://github.com/whereisdw/raycast-ward`) for local development:
 
 ```sh
 gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm run dev
@@ -89,7 +91,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 ## Guide summaries (14 specialized guides)
 
 1. **Claude Code session log audit guide** (`https://whereisdw.github.io/ward/claude-code-audit/`): How to audit local Claude Code `~/.claude/projects/**/*.jsonl` logs for secret-file hits, `[masked]` keys, destructive commands, and outbound network calls.
-2. **OpenAI Codex CLI session log audit guide** (`https://whereisdw.github.io/ward/codex-audit/`): How to inspect local OpenAI Codex CLI `~/.codex/sessions/**/*.jsonl` transcripts alongside Claude Code in a single read-only scan.
+2. **OpenAI Codex CLI session log audit guide** (`https://whereisdw.github.io/ward/codex-audit/`): How to inspect local OpenAI Codex CLI `~/.codex/sessions/**/*.jsonl` transcripts alongside Claude Code in a single read-only scan, plus using the repository's `.codex-plugin/plugin.json` (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`) after installing the local `ward` CLI (with conversation output visibility notice).
 3. **AI agent secret & .env leak check guide** (`https://whereisdw.github.io/ward/ai-agent-secret-leak-check/`): How `ward` detects reads/writes on `~/.ssh`, `.env`, cloud credentials, and keychain exports plus live-looking keys in tool I/O while always printing `[masked]`.
 4. **Claude Code plugin guide** (`https://whereisdw.github.io/ward/claude-code-plugin/`): Installing via `/plugin marketplace add whereisdw/ward` and `/plugin install ward@ward` and running `/ward:audit`, `/ward:daily`, and `/ward:share` inside Claude Code.
 5. **Daily AI agent audit guide** (`https://whereisdw.github.io/ward/daily-ai-agent-audit/`): Building a daily check habit with `ward audit --since-last`, `--days 7`, `--share`, `--share --markdown`, `--json`, and the Raycast extension.
@@ -97,7 +99,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 7. **Raycast extension AI agent audit guide** (`https://whereisdw.github.io/ward/raycast-ai-agent-audit/`): Installing the local `ward` CLI first (symlink `ward` to `~/.local/bin/ward` if installed via `mise` or Cargo) and then installing the official extension in one click from the Raycast Store (`https://raycast.com/dawon_lee/ward-audit`) on macOS to run read-only local audits from Raycast.
 8. **Homebrew & CLI JSON/Markdown audit automation guide** (`https://whereisdw.github.io/ward/homebrew-cli-json-audit/`): Installing via `brew install whereisdw/ward/ward` and scripting local audits with `ward audit --json`, `--share --markdown`, `--days 7`, and `--since-last`.
 9. **Local-only & read-only privacy AI agent audit guide** (`https://whereisdw.github.io/ward/ai-agent-privacy-read-only-audit/`): Full breakdown of `ward`'s offline read-only scan guarantee, `[masked]` output, anonymous `--share` summaries, truthful local write disclosure, and the Claude Code plugin Anthropic transmission boundary.
-10. **Linux & Intel Mac (Rust Cargo) AI agent audit guide** (`https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/`): Building `ward` from source on Linux and Intel Mac with `cargo install --git https://github.com/whereisdw/ward` (prebuilt releases target Apple Silicon macOS only), including Cargo vs. `curl` write behavior.
+10. **Linux & Intel Mac (Rust Cargo) AI agent audit guide** (`https://whereisdw.github.io/ward/linux-intel-mac-cargo-audit/`): Building `ward` from source on Linux and Intel Mac with `cargo install --git https://github.com/whereisdw/ward` (prebuilt releases target Apple Silicon macOS only), including Cargo vs. `curl` write behavior, plus Intel Mac Raycast Store one-click setup (`https://raycast.com/dawon_lee/ward-audit`) after symlinking `~/.cargo/bin/ward` to `~/.local/bin/ward` (the ward Raycast extension is macOS-only; Linux users remain CLI-only).
 11. **Session log audit vs. static config & hooks guide** (`https://whereisdw.github.io/ward/session-log-audit-vs-config-hooks/`): Compares post-hoc session log auditing (`ward audit`) with static config checks and `PreToolUse` hooks, clarifying that `ward` does not inspect `.claude/settings.json` or hooks and does not block commands at runtime.
 12. **mise & Aqua Registry install guide** (`https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/`): Installing `ward` on Apple Silicon macOS with `mise use -g aqua:whereisdw/ward` (`mise 2026.12.18+`, whose built-in Aqua registry includes `ward`; added in `aqua-registry v4.611.0`), verifying `SHA-256` checksums (`ward-darwin-arm64.tar.gz.sha256`), running the 7-day default read-only scan (or `--days 30`), and building from source with `cargo install --git https://github.com/whereisdw/ward` on Intel Mac and Linux.
 13. **Claude Code settings.local.json & Codex default.rules audit guide** (`https://whereisdw.github.io/ward/claude-code-settings-local-audit/`): Auditing per-project Claude Code `.claude/settings.local.json` (`permissions.allow`, scanned regardless of file `mtime` for active session `cwd`s) and Codex `~/.codex/rules/default.rules` (`prefix_rule(...)`, scanned when `mtime` falls in the active scan window) locally with separate `rules_findings` counts and `[masked]` secrets.
@@ -141,4 +143,5 @@ Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew i
 - crates.io package: https://crates.io/crates/ward-audit
 - Raycast Store (official extension): https://raycast.com/dawon_lee/ward-audit
 - Raycast extension source: https://github.com/whereisdw/raycast-ward
+- Codex plugin manifest: `.codex-plugin/plugin.json` at repository root (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`; requires local `ward` CLI; guide: https://whereisdw.github.io/ward/codex-audit/)
 - Overnight lid-closed runs (optional companion): `ward` is free (MIT) for read-only local audits; our separate Mac app Lidnight Pro (one-time purchase, https://lidnight.app/en/buy/?from=ward-audit) keeps a MacBook awake with the lid closed during overnight runs, and `ward audit --since-last` checks what happened the next morning.

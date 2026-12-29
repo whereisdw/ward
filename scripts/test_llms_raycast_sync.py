@@ -168,6 +168,64 @@ class LlmsRaycastSyncTests(unittest.TestCase):
             with self.subTest(guide7_case=name):
                 self.assertEqual(_find_guide7_violations(sample), expected)
 
+    def test_llms_files_sync_codex_plugin_manifest_and_intel_mac_raycast_boundary(self) -> None:
+        codex_guide_url = f"{SCHEME}whereisdw.github.io/ward/codex-audit/"
+        for label, text in (("docs/llms.txt", self.llms_txt), ("docs/llms-full.txt", self.llms_full)):
+            with self.subTest(file=label):
+                for token in (
+                    ".codex-plugin/plugin.json",
+                    "ward-audit",
+                    "./skills/",
+                    'capabilities=["Read"]',
+                    "local `ward` CLI",
+                    "Codex conversation",
+                    "Intel Mac",
+                    "~/.cargo/bin/ward",
+                    "~/.local/bin/ward",
+                    RAYCAST_STORE_URL,
+                    "the ward Raycast extension is macOS-only; Linux users remain CLI-only",
+                ):
+                    self.assertIn(token, text, msg=f"{label} missing synced token: {token!r}")
+
+                self.assertNotIn(
+                    "raycast is macos-only",
+                    text.lower(),
+                    msg=f"{label} must not falsely claim 'Raycast is macOS-only'",
+                )
+
+                links_section = text.split("## Links", 1)[1]
+                self.assertIn(
+                    ".codex-plugin/plugin.json",
+                    links_section,
+                    msg=f"{label} ## Links missing .codex-plugin/plugin.json entry",
+                )
+                self.assertIn(
+                    codex_guide_url,
+                    links_section,
+                    msg=f"{label} ## Links missing Codex guide URL",
+                )
+
+        guide2_line = self._extract_line(
+            self.llms_full,
+            "2. **OpenAI Codex CLI session log audit guide**",
+            "docs/llms-full.txt",
+        )
+        for token in (".codex-plugin/plugin.json", "ward-audit", "./skills/", 'capabilities=["Read"]'):
+            self.assertIn(token, guide2_line, msg=f"docs/llms-full.txt guide 2 missing {token!r}")
+
+        guide10_line = self._extract_line(
+            self.llms_full,
+            "10. **Linux & Intel Mac (Rust Cargo) AI agent audit guide**",
+            "docs/llms-full.txt",
+        )
+        for token in (
+            "Intel Mac",
+            "~/.local/bin/ward",
+            RAYCAST_STORE_URL,
+            "the ward Raycast extension is macOS-only; Linux users remain CLI-only",
+        ):
+            self.assertIn(token, guide10_line, msg=f"docs/llms-full.txt guide 10 missing {token!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,9 +56,14 @@ Claude Code plugin:
 /plugin install ward@ward
 ```
 
+Codex plugin (`.codex-plugin/plugin.json` at repository root):
+
+- Install the local `ward` CLI first, then use the repository root `.codex-plugin/plugin.json` (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`; read-only, zero network calls, `[masked]` secrets; see https://whereisdw.github.io/ward/codex-audit/)
+- Note: running `ward` inside a Codex conversation returns the local scan output into your chat (sent to OpenAI); run `ward audit` directly in your terminal for strictly offline output.
+
 Raycast extension (macOS):
 
-- Install the ward CLI first (`brew install whereisdw/ward/ward`, or if you installed via mise or Cargo, first symlink `ward` to `~/.local/bin/ward` so Raycast detects it), then install the extension in one click from the official Raycast Store: https://raycast.com/dawon_lee/ward-audit
+- Install the ward CLI first (`brew install whereisdw/ward/ward` on Apple Silicon; on Intel Mac build with `cargo install --git` and symlink `~/.cargo/bin/ward` to `~/.local/bin/ward`, or if you installed via mise or Cargo first symlink `ward` to `~/.local/bin/ward` so Raycast detects it), then install the extension in one click from the official Raycast Store: https://raycast.com/dawon_lee/ward-audit — the ward Raycast extension is macOS-only; Linux users remain CLI-only.
 - Source / local development (https://github.com/whereisdw/raycast-ward):
 
 ```sh
@@ -111,5 +116,6 @@ Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew i
 - crates.io package: https://crates.io/crates/ward-audit
 - Raycast Store (official extension): https://raycast.com/dawon_lee/ward-audit
 - Raycast extension source: https://github.com/whereisdw/raycast-ward
+- Codex plugin manifest: `.codex-plugin/plugin.json` at repository root (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`; requires local `ward` CLI; guide: https://whereisdw.github.io/ward/codex-audit/)
 - Claude Code plugin commands: `/ward:audit`, `/ward:daily`, `/ward:share` (installed via `/plugin marketplace add whereisdw/ward` and `/plugin install ward@ward`)
 - Overnight lid-closed runs (optional companion): `ward` is free (MIT) for read-only local audits; our separate Mac app Lidnight Pro (one-time purchase, https://lidnight.app/en/buy/?from=ward-audit) keeps a MacBook awake with the lid closed during overnight runs, and `ward audit --since-last` checks what happened the next morning.
