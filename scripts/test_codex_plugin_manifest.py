@@ -10,7 +10,13 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CARGO_TOML = ROOT / "Cargo.toml"
+MAIN_RS = ROOT / "src" / "main.rs"
 CODEX_PLUGIN_JSON = ROOT / ".codex-plugin" / "plugin.json"
+PLUGIN_WINDOW_DOCS = (
+    ROOT / "skills" / "ward-audit" / "SKILL.md",
+    ROOT / "plugins" / "ward-audit" / "README.md",
+    ROOT / "plugins" / "ward-audit" / "skills" / "ward-audit" / "SKILL.md",
+)
 
 REPO_URL = "https://github.com/whereisdw/ward"
 PAGES_URL = "https://whereisdw.github.io/ward/"
@@ -50,6 +56,11 @@ FORBIDDEN_WRITE_CLAIMS = (
     re.compile(r"\b(?:zero|0)\s+writes?\b", re.IGNORECASE),
     re.compile(r"\bno\s+writes?\b(?!\s+during\s+audit\b)", re.IGNORECASE),
 )
+STALE_DEFAULT_30_DAY_RE = re.compile(
+    r"\b(?:default|standard)\s+30-day\b|\b30-day\s+(?:ward\s+)?audit\b",
+    re.IGNORECASE,
+)
+REDUNDANT_DAYS_7_RE = re.compile(r"\bward\s+audit\s+--days(?:=|\s+)7\b", re.IGNORECASE)
 
 
 def _read_cargo_version(cargo_toml: pathlib.Path = CARGO_TOML) -> str:
@@ -208,6 +219,23 @@ def validate_codex_plugin_manifest(
             raise AssertionError(f"manifest contains disallowed blanket write claim: {m.group(0)!r}")
 
 
+def validate_plugin_skill_default_window(text: str, *, label: str) -> None:
+    """Validate that plugin/skill docs describe the 7-day default and --days 30 lookback."""
+    if not re.search(r"\b7-day\s+(?:ward\s+)?audit\b", text, re.IGNORECASE):
+        raise AssertionError(f"{label}: missing '7-day ward audit' default window description")
+    if "ward audit --days 30" not in text:
+        raise AssertionError(f"{label}: missing 'ward audit --days 30' 30-day lookback command")
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if "--days 30" in line or "--days=30" in line:
+            continue
+        m = STALE_DEFAULT_30_DAY_RE.search(line)
+        if m:
+            raise AssertionError(f"{label}:{lineno}: stale 30-day default phrasing {m.group(0)!r}: {line.strip()}")
+        m7 = REDUNDANT_DAYS_7_RE.search(line)
+        if m7:
+            raise AssertionError(f"{label}:{lineno}: redundant --days 7 command {m7.group(0)!r}: {line.strip()}")
+
+
 class CodexPluginManifestTests(unittest.TestCase):
     def _load_manifest(self) -> dict[str, object]:
         self.assertTrue(CODEX_PLUGIN_JSON.is_file(), msg=f"missing {CODEX_PLUGIN_JSON}")
@@ -299,6 +327,57 @@ class CodexPluginManifestTests(unittest.TestCase):
                 else:
                     with self.assertRaises(AssertionError):
                         validate_codex_plugin_manifest(mutated, repo_root=ROOT, cargo_version=cargo_ver)
+
+    def test_plugin_and_skill_docs_match_7_day_default_and_days_30_lookback(self) -> None:
+        main_rs = MAIN_RS.read_text(encoding="utf-8")
+        self.assertIn("const DEFAULT_DAYS: u64 = 7;", main_rs)
+        self.assertIn("const WIDER_HISTORY_DAYS: u64 = 30;", main_rs)
+        for path in PLUGIN_WINDOW_DOCS:
+            rel = str(path.relative_to(ROOT))
+            with self.subTest(doc=rel):
+                self.assertTrue(path.is_file(), msg=f"missing plugin/skill doc: {rel}")
+                validate_plugin_skill_default_window(path.read_text(encoding="utf-8"), label=rel)
+
+    def test_plugin_skill_default_window_validator_table(self) -> None:
+        cases: tuple[tuple[str, str, bool], ...] = (
+            (
+                "valid_7_day_and_days_30",
+                "- Default 7-day ward audit: `ward audit`\n- Wider 30-day lookback: `ward audit --days 30`\n",
+                True,
+            ),
+            (
+                "stale_default_30_day",
+                "1. Default 30-day audit:\n```sh\nward audit\n```\n- 30-day: `ward audit --days 30`\n",
+                False,
+            ),
+            (
+                "stale_standard_30_day",
+                "- Default 7-day ward audit: `ward audit`\n- Standard 30-day audit: `ward audit`\n- `ward audit --days 30`\n",
+                False,
+            ),
+            (
+                "missing_days_30_command",
+                "- Default 7-day ward audit: `ward audit`\n",
+                False,
+            ),
+            (
+                "missing_7_day_default",
+                "- Wider 30-day lookback: `ward audit --days 30`\n",
+                False,
+            ),
+            (
+                "redundant_days_7_command",
+                "- Default 7-day ward audit: `ward audit`\n- Shorter: `ward audit --days 7`\n- `ward audit --days 30`\n",
+                False,
+            ),
+        )
+        for label, sample, should_pass in cases:
+            with self.subTest(case=label):
+                if should_pass:
+                    validate_plugin_skill_default_window(sample, label=label)
+                else:
+                    with self.assertRaises(AssertionError):
+                        validate_plugin_skill_default_window(sample, label=label)
 
 
 if __name__ == "__main__":

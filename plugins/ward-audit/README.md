@@ -15,8 +15,8 @@ Install the `ward` CLI beforehand if it is not already on your `PATH`. See the [
 ## Usage
 
 Ask Claude to audit your AI coding agent session logs, or run the `ward-audit` skill directly:
-- Standard 30-day audit: `ward audit`
-- Shorter window: `ward audit --days 7`
+- Default 7-day ward audit: `ward audit`
+- Wider 30-day lookback: `ward audit --days 30`
 - Daily delta check: `ward audit --since-last`
 - Anonymous 5-line shareable summary (counts only, no file paths or secrets): `ward audit --share`
 - Anonymous Markdown table summary: `ward audit --share --markdown`

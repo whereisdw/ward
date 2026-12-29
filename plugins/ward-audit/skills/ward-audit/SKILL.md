@@ -27,8 +27,8 @@ Run `command -v ward`. If `ward` is not installed yet, do not install binaries a
 
 Choose the command that matches the user's request:
 
-- **Standard 30-day audit:** `ward audit`
-- **Shorter window (e.g. 7 days):** `ward audit --days 7`
+- **Default 7-day ward audit:** `ward audit`
+- **Wider 30-day lookback:** `ward audit --days 30`
 - **Daily delta check (only new risks since previous checkpoint):** `ward audit --since-last`
 - **Anonymous 5-line shareable summary (counts only, no file paths or secrets):** `ward audit --share` (or `ward audit --share --since-last`)
 - **Anonymous Markdown table summary (no file paths or secrets):** `ward audit --share --markdown`

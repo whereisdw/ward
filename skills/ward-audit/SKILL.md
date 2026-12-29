@@ -33,19 +33,23 @@ Check `command -v ward` first. If `ward` is not installed, install it for the us
 
 ## How to Run
 
-1. Default 30-day audit:
+1. Default 7-day ward audit:
    ```sh
    ward audit
    ```
-2. Daily delta check since the previous audit (shows `checked N/7 days`):
+2. Wider 30-day lookback:
+   ```sh
+   ward audit --days 30
+   ```
+3. Daily delta check since the previous audit (shows `checked N/7 days`):
    ```sh
    ward audit --since-last
    ```
-3. Machine-readable JSON output for a custom window:
+4. Machine-readable JSON output for a 30-day window:
    ```sh
-   ward audit --days 7 --json
+   ward audit --days 30 --json
    ```
-4. Anonymous shareable summary (no file paths, hostnames, or raw secrets):
+5. Anonymous shareable summary (no file paths, hostnames, or raw secrets):
    ```sh
    ward audit --share --markdown
    ```
