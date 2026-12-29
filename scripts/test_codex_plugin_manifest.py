@@ -43,6 +43,8 @@ REQUIRED_INTERFACE_FIELDS = (
 )
 LOCAL_PATH_FIELDS = ("skills", "hooks", "mcpServers", "apps")
 INTERFACE_PATH_FIELDS = ("composerIcon", "logo", "screenshots")
+MAX_DEFAULT_PROMPT_ITEMS = 3
+MAX_DEFAULT_PROMPT_LEN = 128
 UNRELEASED_PRO_RE = re.compile(r"\bward\s+pro\b", re.IGNORECASE)
 FORBIDDEN_WRITE_CLAIMS = (
     re.compile(r"\b(?:zero|0)\s+writes?\b", re.IGNORECASE),
@@ -161,13 +163,25 @@ def validate_codex_plugin_manifest(
 
     default_prompt = interface["defaultPrompt"]
     if isinstance(default_prompt, str):
-        if not default_prompt.strip():
-            raise AssertionError("interface.defaultPrompt must be non-empty")
+        prompt_items: list[object] = [default_prompt]
     elif isinstance(default_prompt, list):
-        if not default_prompt or not all(isinstance(p, str) and p.strip() for p in default_prompt):
-            raise AssertionError(f"interface.defaultPrompt list must contain non-empty strings: {default_prompt!r}")
+        if not default_prompt:
+            raise AssertionError("interface.defaultPrompt must be non-empty")
+        if len(default_prompt) > MAX_DEFAULT_PROMPT_ITEMS:
+            raise AssertionError(
+                f"interface.defaultPrompt has {len(default_prompt)} items (max {MAX_DEFAULT_PROMPT_ITEMS})"
+            )
+        prompt_items = default_prompt
     else:
         raise AssertionError(f"interface.defaultPrompt must be string or list[str]: {default_prompt!r}")
+
+    for idx, prompt in enumerate(prompt_items):
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise AssertionError(f"interface.defaultPrompt[{idx}] must be a non-empty string: {prompt!r}")
+        if len(prompt) > MAX_DEFAULT_PROMPT_LEN:
+            raise AssertionError(
+                f"interface.defaultPrompt[{idx}] length {len(prompt)} exceeds {MAX_DEFAULT_PROMPT_LEN} chars"
+            )
 
     for path_field in INTERFACE_PATH_FIELDS:
         val = interface.get(path_field)
@@ -254,6 +268,37 @@ class CodexPluginManifestTests(unittest.TestCase):
             mutated["description"] = f"{mutated['description']} Upgrade to ward Pro."
             with self.assertRaises(AssertionError):
                 validate_codex_plugin_manifest(mutated, repo_root=ROOT, cargo_version=cargo_ver)
+
+    def test_default_prompt_length_and_count_bounds_table(self) -> None:
+        base = self._load_manifest()
+        cargo_ver = _read_cargo_version()
+        cases: tuple[tuple[str, object, bool], ...] = (
+            ("single_string_1_char_ok", "a", True),
+            ("single_string_128_chars_ok", "a" * 128, True),
+            ("list_1_item_ok", ["Run a read-only ward audit."], True),
+            ("list_3_items_128_chars_ok", ["a" * 128, "b" * 128, "c" * 128], True),
+            ("single_string_129_chars_fail", "a" * 129, False),
+            ("single_string_183_chars_fail", "a" * 183, False),
+            ("list_item_129_chars_fail", ["a" * 129], False),
+            ("list_third_item_129_chars_fail", ["ok", "ok", "a" * 129], False),
+            ("list_4_items_fail", ["p1", "p2", "p3", "p4"], False),
+            ("whitespace_string_fail", "   ", False),
+            ("list_whitespace_item_fail", ["ok", "   "], False),
+            ("empty_list_fail", [], False),
+            ("list_non_string_item_fail", ["ok", 123], False),
+            ("non_string_or_list_fail", 123, False),
+        )
+        for label, prompt_value, should_pass in cases:
+            with self.subTest(case=label):
+                mutated = copy.deepcopy(base)
+                iface = mutated["interface"]
+                assert isinstance(iface, dict)
+                iface["defaultPrompt"] = prompt_value
+                if should_pass:
+                    validate_codex_plugin_manifest(mutated, repo_root=ROOT, cargo_version=cargo_ver)
+                else:
+                    with self.assertRaises(AssertionError):
+                        validate_codex_plugin_manifest(mutated, repo_root=ROOT, cargo_version=cargo_ver)
 
 
 if __name__ == "__main__":

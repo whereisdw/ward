@@ -34,7 +34,7 @@
     "privacyPolicyURL": "https://github.com/whereisdw/ward/blob/main/SECURITY.md",
     "termsOfServiceURL": "https://github.com/whereisdw/ward/blob/main/LICENSE",
     "defaultPrompt": [
-      "Run a read-only ward audit on my local Codex and Claude Code session logs from the last 30 days and summarize secret-file hits, [masked] keys, destructive commands, and network calls."
+      "Run a read-only ward audit on my last 30 days of Codex and Claude Code logs."
     ]
   }
 }
