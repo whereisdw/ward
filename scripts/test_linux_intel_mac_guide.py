@@ -612,6 +612,60 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
             'Lidnight Pro L2 note must wrap --since-last in <span class="flag">',
         )
 
+    def test_intel_mac_raycast_store_guidance_and_linux_cli_only_boundary(self) -> None:
+        store_url = "https://raycast.com/dawon_lee/ward-audit"
+        raycast_guide_href = "../raycast-ai-agent-audit/"
+
+        matching_ps = [
+            p_html
+            for p_html in re.findall(
+                r"<p\b[^>]*>(.*?)</p>", self.install_section, flags=re.DOTALL
+            )
+            if store_url in p_html
+        ]
+        self.assertEqual(
+            len(matching_ps),
+            1,
+            "Expected exactly one Raycast Store guidance paragraph in #cargo-install",
+        )
+        raycast_p_html = matching_ps[0]
+        self.assertIn(
+            f'<a href="{store_url}">Raycast Store</a>',
+            raycast_p_html,
+            "#cargo-install must link to the official Raycast Store URL",
+        )
+        self.assertIn(
+            f'<a href="{raycast_guide_href}">',
+            raycast_p_html,
+            "#cargo-install Raycast note must link to ../raycast-ai-agent-audit/",
+        )
+
+        raycast_p_plain = " ".join(
+            html.unescape(re.sub(r"<[^>]+>", "", raycast_p_html)).split()
+        )
+        for token in (
+            "Intel Mac",
+            "cargo install --git",
+            "~/.cargo/bin/ward",
+            "~/.local/bin/ward",
+            "one click",
+            "Raycast Store",
+            "macOS-only",
+            "Linux",
+            "CLI-only",
+        ):
+            self.assertIn(
+                token,
+                raycast_p_plain,
+                f"#cargo-install Raycast guidance missing {token!r}",
+            )
+
+        self.assertLess(
+            raycast_p_plain.index("~/.local/bin/ward"),
+            raycast_p_plain.index("Raycast Store"),
+            "~/.local/bin/ward symlink prerequisite must appear before the Raycast Store install link",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
