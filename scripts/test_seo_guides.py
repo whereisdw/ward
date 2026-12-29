@@ -985,6 +985,7 @@ class SeoGuideTests(unittest.TestCase):
 
         docs_dir = (ROOT / "docs").resolve()
         raw_locs: list[str] = []
+        loc_to_lastmod: dict[str, str] = {}
         for idx, url_node in enumerate(url_nodes, 1):
             loc_nodes = url_node.findall(f"{{{ns}}}loc")
             self.assertEqual(len(loc_nodes), 1, msg=f"sitemap <url> #{idx} must have exactly one <loc>")
@@ -1011,6 +1012,7 @@ class SeoGuideTests(unittest.TestCase):
                 datetime.date.fromisoformat(lastmod)
             except ValueError as exc:
                 self.fail(f"sitemap <url> {loc!r} has invalid <lastmod> calendar date {lastmod!r}: {exc}")
+            loc_to_lastmod[loc] = lastmod
 
             rel = loc[len(PAGES_URL) :]
             if rel == "":
@@ -1049,6 +1051,14 @@ class SeoGuideTests(unittest.TestCase):
             sitemap_locs,
             expected_locs,
             msg=f"sitemap.xml out of 1:1 sync with docs/ (missing={missing}, orphan={orphan})",
+        )
+        self.assertGreaterEqual(
+            datetime.date.fromisoformat(loc_to_lastmod[LINUX_INTEL_CARGO_GUIDE_URL]),
+            datetime.date(2026, 12, 29),
+            msg=(
+                f"sitemap.xml <lastmod> for {LINUX_INTEL_CARGO_GUIDE_URL} must be >= 2026-12-29 "
+                f"(got {loc_to_lastmod[LINUX_INTEL_CARGO_GUIDE_URL]!r})"
+            ),
         )
 
 
