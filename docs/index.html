@@ -442,6 +442,8 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    .guides-more { margin-top: 12px; }
+    .guides-more .guide-links { margin-top: 10px; }
     footer {
       margin-top: 24px;
       font-size: 13px;
@@ -512,17 +514,17 @@
 ward audit</code>
         <div class="copy-actions">
           <button type="button" class="copy-btn" id="copy-btn" data-copy-target="install-cmd">Copy</button>
-          <button type="button" class="copy-btn copy-btn-secondary" id="copy-share-btn" data-copy-text="ward — read-only local audit for Claude Code &amp; Codex on macOS (secret files, masked keys, destructive &amp; network calls): https://github.com/whereisdw/ward">Copy share line</button>
         </div>
       </div>
       <div class="install-alt">
-        <span>Apple Silicon Macs only. <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next. Without Homebrew, run <code>curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code> (no sudo, checksum verified, runs your first <code>ward audit</code> automatically · <a id="inspect-install-link" href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a>).</span>
+        <span>Apple Silicon Macs only.</span>
       </div>
       <details id="other-install-methods" class="install-more">
         <summary>Other install methods &amp; integrations (curl, mise, Cargo, Claude Code &amp; Codex plugins, Raycast)</summary>
         <div class="install-more-list">
           <div class="install-more-item">
             <span class="install-more-line"><strong>Without Homebrew (curl, no sudo, checksum verified):</strong> <code id="curl-cmd">curl <span class="flag">-fsSL</span> https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-curl-btn" data-copy-target="curl-cmd" aria-label="Copy curl install command">Copy</button></span>
+            <span>Runs your first <code>ward audit</code> automatically · <a id="inspect-install-link" href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a></span>
           </div>
           <div class="install-more-item">
             <span class="install-more-line"><strong>mise (mise 2026.12.18 or newer):</strong> <code id="mise-cmd">mise use <span class="flag">-g</span> aqua:whereisdw/ward</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-mise-btn" data-copy-target="mise-cmd" aria-label="Copy mise install command">Copy</button></span>
@@ -589,6 +591,7 @@ ward audit</code>
         <code id="share-cmd">ward audit <span class="flag">--share</span> <span class="flag">--since-last</span> | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-cmd-btn" data-copy-target="share-cmd" aria-label="Copy 5-line share command">Copy</button><br>
         <code id="share-markdown-cmd">ward audit <span class="flag">--share</span> <span class="flag">--markdown</span> | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-markdown-btn" data-copy-target="share-markdown-cmd" aria-label="Copy Markdown table share command">Copy</button><br>
         5-line summary or <code><span class="flag">--markdown</span></code> table with zero paths or secrets.
+        <button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-btn" data-copy-text="ward — read-only local audit for Claude Code &amp; Codex on macOS (secret files, masked keys, destructive &amp; network calls): https://github.com/whereisdw/ward">Copy share line</button>
       </div>
       <div id="detection-scope" class="scope-note">
         <strong>Chained shell commands &amp; static scope</strong><br>
@@ -621,18 +624,23 @@ ward audit</code>
         <li><a href="claude-code-audit/">Claude Code session log audit guide</a></li>
         <li><a href="codex-audit/">OpenAI Codex CLI session log audit guide</a></li>
         <li><a href="ai-agent-secret-leak-check/">AI agent secret &amp; .env leak check guide</a></li>
-        <li><a href="claude-code-plugin/">Claude Code plugin guide</a></li>
         <li><a href="daily-ai-agent-audit/">Daily AI agent audit guide</a></li>
-        <li><a href="ai-agent-command-network-audit/">AI agent destructive command &amp; network audit guide</a></li>
-        <li><a href="raycast-ai-agent-audit/">Raycast extension AI agent audit guide</a></li>
-        <li><a href="homebrew-cli-json-audit/">Homebrew &amp; CLI JSON/Markdown audit automation guide</a></li>
-        <li><a href="ai-agent-privacy-read-only-audit/">Local-only &amp; read-only privacy AI agent audit guide</a></li>
-        <li><a href="linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Rust Cargo) AI agent audit guide</a></li>
-        <li><a href="session-log-audit-vs-config-hooks/">Session log audit vs. static config &amp; hooks guide</a></li>
-        <li><a href="mise-aqua-ai-agent-audit/">mise &amp; Aqua Registry install guide</a></li>
-        <li><a href="claude-code-settings-local-audit/">Claude Code settings.local.json &amp; Codex default.rules audit guide</a></li>
-        <li><a href="claude-code-overnight-audit/">Overnight Claude Code &amp; Codex audit guide</a></li>
       </ul>
+      <details id="more-guides" class="install-more guides-more">
+        <summary>More guides (10) — plugins, Raycast, Cargo, mise, privacy &amp; overnight</summary>
+        <ul class="guide-links">
+          <li><a href="claude-code-plugin/">Claude Code plugin guide</a></li>
+          <li><a href="ai-agent-command-network-audit/">AI agent destructive command &amp; network audit guide</a></li>
+          <li><a href="raycast-ai-agent-audit/">Raycast extension AI agent audit guide</a></li>
+          <li><a href="homebrew-cli-json-audit/">Homebrew &amp; CLI JSON/Markdown audit automation guide</a></li>
+          <li><a href="ai-agent-privacy-read-only-audit/">Local-only &amp; read-only privacy AI agent audit guide</a></li>
+          <li><a href="linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Rust Cargo) AI agent audit guide</a></li>
+          <li><a href="session-log-audit-vs-config-hooks/">Session log audit vs. static config &amp; hooks guide</a></li>
+          <li><a href="mise-aqua-ai-agent-audit/">mise &amp; Aqua Registry install guide</a></li>
+          <li><a href="claude-code-settings-local-audit/">Claude Code settings.local.json &amp; Codex default.rules audit guide</a></li>
+          <li><a href="claude-code-overnight-audit/">Overnight Claude Code &amp; Codex audit guide</a></li>
+        </ul>
+      </details>
     </section>
 
     <section id="overnight-note" class="guides" aria-label="Overnight lid-closed runs">

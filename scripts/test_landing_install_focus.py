@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Verify docs/index.html leads with the two-line Homebrew install box,
-keeps a one-line curl fallback + Inspect install.sh note directly below it,
-and folds secondary install/integration methods (including curl copy button)
-into #other-install-methods."""
+"""Verify docs/index.html leads with the simplified two-line Homebrew install box
+(single Copy button + 'Apple Silicon Macs only.' note), folds curl + Inspect install.sh
+and secondary integrations into #other-install-methods, moves copy-share-btn into
+.below-fold Anonymous sharing, and exposes 4 featured guides + #more-guides."""
 
 import html as html_lib
 from html.parser import HTMLParser
@@ -74,7 +74,7 @@ class LandingInstallFocusTest(unittest.TestCase):
             "#other-install-methods <summary> must not be empty",
         )
 
-    def test_hero_install_exposes_homebrew_box_and_curl_note_outside_details(self) -> None:
+    def test_hero_install_exposes_homebrew_box_and_apple_silicon_note_only(self) -> None:
         details_html = self._extract_other_install_details()
         exposed_hero = self.hero_install.replace(details_html, "")
 
@@ -83,18 +83,38 @@ class LandingInstallFocusTest(unittest.TestCase):
             "brew install whereisdw/ward/ward\nward audit",
             'id="copy-btn"',
             "Apple Silicon Macs only.",
-            "<code>brew</code> does not run an audit for you",
-            "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
-            "runs your first <code>ward audit</code> automatically",
-            'id="inspect-install-link"',
         ):
             self.assertIn(
                 required,
                 exposed_hero,
-                f"Primary Homebrew box / curl fallback content {required!r} must stay exposed in #hero-install",
+                f"Primary Homebrew box content {required!r} must stay exposed in #hero-install",
             )
 
+        exposed_buttons = re.findall(r"<button\b[^>]*>", exposed_hero)
+        self.assertEqual(
+            len(exposed_buttons),
+            1,
+            f"#hero-install exposed area must have exactly 1 Copy button, found: {exposed_buttons}",
+        )
+        self.assertIn('id="copy-btn"', exposed_buttons[0])
+
+        alt_match = re.search(r'<div\b[^>]*class="install-alt"[^>]*>(.*?)</div>', exposed_hero, flags=re.DOTALL)
+        self.assertIsNotNone(alt_match, "#hero-install missing .install-alt")
+        assert alt_match is not None
+        alt_plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", alt_match.group(1))).strip()
+        self.assertEqual(
+            alt_plain,
+            "Apple Silicon Macs only.",
+            f"#hero-install .install-alt must be a single 'Apple Silicon Macs only.' line, got: {alt_plain!r}",
+        )
+
         for folded_only in (
+            "copy-share-btn",
+            "Copy share line",
+            "curl -fsSL",
+            "releases/latest/download/install.sh",
+            "inspect-install-link",
+            "Inspect install.sh",
             "curl-cmd",
             "copy-curl-btn",
             "brew-cmd",
@@ -113,7 +133,7 @@ class LandingInstallFocusTest(unittest.TestCase):
             self.assertNotIn(
                 folded_only,
                 exposed_hero,
-                f"Secondary install/integration {folded_only!r} must not be exposed outside #other-install-methods",
+                f"Secondary install/share element {folded_only!r} must not be exposed outside #other-install-methods",
             )
 
     def test_other_install_methods_contains_all_five_secondary_options(self) -> None:
@@ -122,6 +142,9 @@ class LandingInstallFocusTest(unittest.TestCase):
             'id="curl-cmd"',
             'id="copy-curl-btn"',
             "curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh",
+            "Runs your first <code>ward audit</code> automatically",
+            'id="inspect-install-link"',
+            "Inspect install.sh",
             'id="mise-cmd"',
             'id="copy-mise-btn"',
             "mise use -g aqua:whereisdw/ward",
@@ -176,6 +199,8 @@ class LandingInstallFocusTest(unittest.TestCase):
             "Anonymous sharing",
             'id="share-cmd"',
             'id="share-markdown-cmd"',
+            'id="copy-share-btn"',
+            "Copy share line",
             'id="detection-scope"',
         ):
             self.assertIn(
@@ -183,6 +208,62 @@ class LandingInstallFocusTest(unittest.TestCase):
                 self.below_fold,
                 f".below-fold must still contain {kept!r}",
             )
+
+        anon_card_match = re.search(
+            r"<div>\s*<strong>Anonymous sharing</strong>.*?</div>",
+            self.below_fold,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(anon_card_match, ".below-fold missing Anonymous sharing card")
+        assert anon_card_match is not None
+        self.assertIn(
+            'id="copy-share-btn"',
+            anon_card_match.group(0),
+            "copy-share-btn must live inside .below-fold Anonymous sharing card",
+        )
+
+    def test_guides_exposes_four_featured_and_folds_ten_in_more_guides(self) -> None:
+        guides_section = _extract_block(
+            self.html,
+            r'<section\b[^>]*\bid="guides"[^>]*>.*?</section>',
+            "#guides section",
+        )
+        more_details = _extract_block(
+            guides_section,
+            r'<details\b[^>]*\bid="more-guides"[^>]*>.*?</details>',
+            '<details id="more-guides"> inside #guides',
+        )
+        open_tag_match = re.match(r"<details\b[^>]*>", more_details)
+        self.assertIsNotNone(open_tag_match)
+        assert open_tag_match is not None
+        parser = _TagAttrParser()
+        parser.feed(open_tag_match.group(0))
+        self.assertNotIn("open", parser.attrs, "#more-guides must be collapsed by default (no open attribute)")
+
+        summary_match = re.search(r"<summary\b[^>]*>(.*?)</summary>", more_details, re.DOTALL)
+        self.assertIsNotNone(summary_match, "#more-guides must have a <summary>")
+        assert summary_match is not None
+        self.assertTrue(summary_match.group(1).strip(), "#more-guides <summary> must not be empty")
+
+        exposed_guides = guides_section.replace(more_details, "")
+        exposed_hrefs = re.findall(r'href="([^"]+/)"', exposed_guides)
+        self.assertEqual(
+            exposed_hrefs,
+            [
+                "claude-code-audit/",
+                "codex-audit/",
+                "ai-agent-secret-leak-check/",
+                "daily-ai-agent-audit/",
+            ],
+            f"#guides must expose exactly the 4 featured guides, got: {exposed_hrefs}",
+        )
+        folded_hrefs = re.findall(r'href="([^"]+/)"', more_details)
+        self.assertEqual(
+            len(folded_hrefs),
+            10,
+            f"#more-guides must contain the remaining 10 guides, got {len(folded_hrefs)}: {folded_hrefs}",
+        )
+        self.assertEqual(len(set(exposed_hrefs) | set(folded_hrefs)), 14)
 
     def test_faq_and_json_ld_put_homebrew_before_curl_and_match_verbatim(self) -> None:
         raw_html = LANDING_HTML.read_text(encoding="utf-8")

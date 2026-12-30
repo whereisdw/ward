@@ -1105,6 +1105,29 @@ class LandingPageTests(unittest.TestCase):
                 msg=f"docs/index.html #guides missing relative link to {slug}/",
             )
 
+        more_match = re.search(r'<details\b[^>]*\bid="more-guides"[^>]*>(.*?)</details>', guides_html, flags=re.DOTALL)
+        self.assertIsNotNone(more_match, msg="#guides missing collapsed <details id=\"more-guides\">")
+        assert more_match is not None
+        more_open_tag = re.match(r"<details\b[^>]*>", more_match.group(0))
+        self.assertIsNotNone(more_open_tag)
+        assert more_open_tag is not None
+        self.assertNotRegex(more_open_tag.group(0), r"\bopen\b", msg="#more-guides must be collapsed by default")
+
+        exposed_guides_html = guides_html.replace(more_match.group(0), "")
+        exposed_hrefs = re.findall(r'href="([^"]+/)"', exposed_guides_html)
+        self.assertEqual(
+            exposed_hrefs,
+            [
+                "claude-code-audit/",
+                "codex-audit/",
+                "ai-agent-secret-leak-check/",
+                "daily-ai-agent-audit/",
+            ],
+            msg="#guides must expose only the 4 featured guides by default",
+        )
+        folded_hrefs = re.findall(r'href="([^"]+/)"', more_match.group(1))
+        self.assertEqual(len(folded_hrefs), 10, msg=f"#more-guides must hold the remaining 10 guides: {folded_hrefs}")
+
     def test_hero_install_links_to_install_sh_and_explains_first_audit(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
         html = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", LANDING_HTML.read_text(encoding="utf-8"))
@@ -1112,43 +1135,39 @@ class LandingPageTests(unittest.TestCase):
         self.assertIsNotNone(hero_match, msg="missing #hero-install section")
         assert hero_match is not None
         hero_html = hero_match.group(1)
+        details_match = re.search(
+            r'<details\b[^>]*\bid="other-install-methods"[^>]*>(.*?)</details>',
+            hero_html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(details_match, msg="missing #other-install-methods <details>")
+        assert details_match is not None
+        exposed_hero = hero_html.replace(details_match.group(0), "")
+        details_html = details_match.group(1)
+
         install_marker = f'<code id="install-cmd" class="install-cmd">{BREW_INSTALL}\nward audit</code>'
         apple_silicon_note = "Apple Silicon Macs only."
-        brew_no_auto_note = "<code>brew</code> does not run an audit for you"
-        curl_fallback = f"<code>{ONE_LINE_INSTALL}</code>"
-        auto_audit_note = "runs your first <code>ward audit</code> automatically"
+        curl_cmd_html = f'<code id="curl-cmd">{ONE_LINE_INSTALL}</code>'
+        auto_audit_note = "Runs your first <code>ward audit</code> automatically"
         inspect_link = f'<a id="inspect-install-link" href="{REPO_URL}/blob/main/install.sh">Inspect install.sh</a>'
-        details_marker = '<details id="other-install-methods"'
-        for expected in (
-            install_marker,
-            apple_silicon_note,
-            brew_no_auto_note,
-            curl_fallback,
-            auto_audit_note,
-            inspect_link,
-            details_marker,
-        ):
-            self.assertIn(expected, hero_html, msg=f"#hero-install missing {expected!r}")
-        self.assertLess(
-            hero_html.index(install_marker),
-            hero_html.index(brew_no_auto_note),
-            msg="brew non-auto-audit note must appear below #install-cmd",
+
+        self.assertIn(install_marker, exposed_hero, msg="#hero-install missing #install-cmd")
+        self.assertIn(apple_silicon_note, exposed_hero, msg="#hero-install missing Apple Silicon note")
+        self.assertEqual(
+            re.findall(r"<button\b[^>]*>", exposed_hero),
+            ['<button type="button" class="copy-btn" id="copy-btn" data-copy-target="install-cmd">'],
+            msg="#hero-install exposed area must contain only the single Copy button",
         )
-        self.assertLess(
-            hero_html.index(brew_no_auto_note),
-            hero_html.index(curl_fallback),
-            msg="brew note must appear before the curl fallback line",
-        )
-        self.assertLess(
-            hero_html.index(auto_audit_note),
-            hero_html.index(details_marker),
-            msg="curl auto-audit note must appear above #other-install-methods",
-        )
-        self.assertLess(
-            hero_html.index(inspect_link),
-            hero_html.index(details_marker),
-            msg="Inspect install.sh link must appear above #other-install-methods",
-        )
+        for folded in ("copy-share-btn", "releases/latest/download/install.sh", "inspect-install-link"):
+            self.assertNotIn(folded, exposed_hero, msg=f"#hero-install exposed area must not contain {folded!r}")
+
+        for expected in (curl_cmd_html, auto_audit_note, inspect_link):
+            self.assertIn(expected, details_html, msg=f"#other-install-methods missing {expected!r}")
+
+        below_fold_match = re.search(r'<section\b[^>]*class="below-fold"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
+        self.assertIsNotNone(below_fold_match, msg="missing .below-fold section")
+        assert below_fold_match is not None
+        self.assertIn('id="copy-share-btn"', below_fold_match.group(1), msg="copy-share-btn must live in .below-fold")
 
     def test_public_repo_has_only_customer_files(self) -> None:
         # Internal notes live in the private ops repo; docs/links/L2.md came back once after removal.
