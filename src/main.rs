@@ -1979,6 +1979,15 @@ fn skip_wrapper_options(base: &str, tokens: &[String], idx: &mut usize) {
             };
             continue;
         }
+        if base == "arch" {
+            let takes_next = matches!(a, "-a" | "-d" | "-e");
+            *idx = if takes_next {
+                next_arg_index(tokens, skip_line_cont(tokens, *idx + 1))
+            } else {
+                next_arg_index(tokens, *idx)
+            };
+            continue;
+        }
         let rest = &a[1..];
         let mut takes_next = false;
         for (pos, ch) in rest.char_indices() {
@@ -1989,6 +1998,7 @@ fn skip_wrapper_options(base: &str, tokens: &[String], idx: &mut usize) {
                 "timeout" => matches!(ch, 'k' | 's'),
                 "exec" => ch == 'a',
                 "time" => matches!(ch, 'f' | 'o'),
+                "caffeinate" => matches!(ch, 't' | 'w'),
                 _ => false,
             };
             if is_val_opt {
@@ -2135,7 +2145,7 @@ fn command_word(tokens: &[String]) -> Option<(String, &[String])> {
             }
             continue;
         }
-        if matches!(base.as_str(), "env" | "command" | "nohup" | "time" | "nice" | "timeout" | "xargs" | "builtin" | "exec") {
+        if matches!(base.as_str(), "env" | "command" | "nohup" | "time" | "nice" | "timeout" | "xargs" | "builtin" | "exec" | "caffeinate" | "arch") {
             idx += 1;
             skip_wrapper_options(&base, tokens, &mut idx);
             continue;
@@ -2162,6 +2172,225 @@ fn shell_network_cmd(cmd: &str) -> bool {
     })
 }
 
+fn parse_python_string_at(s: &str, start: usize) -> Option<(String, usize)> {
+    let b = s.as_bytes();
+    let mut i = start;
+    let mut is_raw = false;
+    let mut prefix_len = 0usize;
+    while i < b.len() && prefix_len < 2 && matches!(b[i], b'r' | b'R' | b'f' | b'F' | b'b' | b'B' | b'u' | b'U') {
+        if matches!(b[i], b'r' | b'R') {
+            is_raw = true;
+        }
+        i += 1;
+        prefix_len += 1;
+    }
+    if i >= b.len() || (b[i] != b'\'' && b[i] != b'"') {
+        return None;
+    }
+    let q = b[i];
+    let triple = i + 2 < b.len() && b[i + 1] == q && b[i + 2] == q;
+    i += if triple { 3 } else { 1 };
+    let mut out = String::new();
+    let mut chars = s[i..].char_indices();
+    while let Some((off, ch)) = chars.next() {
+        let pos = i + off;
+        if ch == '\\' {
+            if let Some((_, next_ch)) = chars.next() {
+                if is_raw {
+                    out.push('\\');
+                    out.push(next_ch);
+                } else {
+                    match next_ch {
+                        'n' => out.push('\n'),
+                        'r' => out.push('\r'),
+                        't' => out.push('\t'),
+                        other => out.push(other),
+                    }
+                }
+            }
+            continue;
+        }
+        if ch as u32 == q as u32 {
+            if triple {
+                if pos + 2 < b.len() && b[pos + 1] == q && b[pos + 2] == q {
+                    return Some((out, pos + 3));
+                }
+                out.push(ch);
+            } else {
+                return Some((out, pos + 1));
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn python_discards_stdout(script: &str) -> bool {
+    let bytes = script.as_bytes();
+    let needle = b"stdout";
+    let mut i = 0;
+    while i + needle.len() <= bytes.len() {
+        if &bytes[i..i + needle.len()] == needle {
+            let left_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            if left_ok {
+                let mut j = i + needle.len();
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if bytes.get(j) == Some(&b'=') && bytes.get(j + 1) != Some(&b'=') {
+                    j += 1;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let rest = &script[j..];
+                    let rest_lower = rest.to_ascii_lowercase();
+                    if rest_lower.starts_with("subprocess.devnull")
+                        || rest_lower.starts_with("devnull")
+                        || rest_lower.starts_with("open(os.devnull")
+                        || rest_lower.starts_with("open('/dev/null'")
+                        || rest_lower.starts_with("open(\"/dev/null\"")
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn scan_python_expr_for_keychain(s: &str, start: usize, close: Option<u8>, is_list: bool) -> (bool, usize) {
+    let b = s.as_bytes();
+    let mut i = start;
+    let mut elems: Vec<String> = Vec::new();
+    let mut elem_has_content = false;
+    let mut elem_is_single_string = false;
+    let mut elem_string = String::new();
+    let mut elem_tokens_count = 0usize;
+    let flush_elem = |elems: &mut Vec<String>,
+                      has_content: &mut bool,
+                      is_single_str: &mut bool,
+                      str_val: &mut String,
+                      tok_cnt: &mut usize| {
+        if *has_content {
+            if *is_single_str && *tok_cnt == 1 {
+                elems.push(std::mem::take(str_val));
+            } else {
+                str_val.clear();
+                elems.push("_".to_string());
+            }
+            *has_content = false;
+            *is_single_str = false;
+            *tok_cnt = 0;
+        }
+    };
+    while i < b.len() {
+        let c = b[i];
+        if Some(c) == close {
+            flush_elem(&mut elems, &mut elem_has_content, &mut elem_is_single_string, &mut elem_string, &mut elem_tokens_count);
+            if elems.len() >= 2
+                && (tokens_are_secret_print_cmd(&elems)
+                    || (elems[0] == elems[1] && tokens_are_secret_print_cmd(&elems[1..])))
+            {
+                return (true, i + 1);
+            }
+            return (false, i + 1);
+        }
+        if c == b'#' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == b',' && close.is_some() {
+            flush_elem(&mut elems, &mut elem_has_content, &mut elem_is_single_string, &mut elem_string, &mut elem_tokens_count);
+            i += 1;
+            continue;
+        }
+        if let Some((lit, next_i)) = parse_python_string_at(s, i) {
+            if !is_list && shell_has_secret_print_cmd(&lit) {
+                return (true, next_i);
+            }
+            elem_has_content = true;
+            elem_tokens_count += 1;
+            if elem_tokens_count == 1 {
+                elem_is_single_string = true;
+                elem_string = lit;
+            } else {
+                elem_is_single_string = false;
+            }
+            i = next_i;
+            continue;
+        }
+        if c == b'[' {
+            let (hit, next_i) = scan_python_expr_for_keychain(s, i + 1, Some(b']'), true);
+            if hit {
+                return (true, next_i);
+            }
+            elem_has_content = true;
+            elem_is_single_string = false;
+            elem_tokens_count += 1;
+            i = next_i;
+            continue;
+        }
+        if c == b'(' {
+            let (hit, next_i) = scan_python_expr_for_keychain(s, i + 1, Some(b')'), false);
+            if hit {
+                return (true, next_i);
+            }
+            elem_has_content = true;
+            elem_is_single_string = false;
+            elem_tokens_count += 1;
+            i = next_i;
+            continue;
+        }
+        elem_has_content = true;
+        elem_is_single_string = false;
+        elem_tokens_count += 1;
+        i += 1;
+    }
+    flush_elem(&mut elems, &mut elem_has_content, &mut elem_is_single_string, &mut elem_string, &mut elem_tokens_count);
+    if close.is_some() && elems.len() >= 2 && tokens_are_secret_print_cmd(&elems) {
+        return (true, i);
+    }
+    (false, i)
+}
+
+fn python_script_has_keychain_read(script: &str) -> bool {
+    let lower = script.to_ascii_lowercase();
+    if !lower.contains("find-generic-password")
+        && !lower.contains("dump-generic-password")
+        && !lower.contains("find-internet-password")
+        && !lower.contains("dump-internet-password")
+        && !lower.contains("dump-keychain")
+    {
+        return false;
+    }
+    let has_exec = lower.contains("subprocess")
+        || lower.contains("os.system")
+        || lower.contains("os.popen")
+        || lower.contains("os.exec")
+        || lower.contains("os.spawn")
+        || lower.contains("os.posix_spawn")
+        || lower.contains("pty.spawn")
+        || lower.contains("create_subprocess")
+        || (lower.contains("from os import")
+            && (lower.contains("system")
+                || lower.contains("popen")
+                || lower.contains("exec")
+                || lower.contains("spawn")));
+    if !has_exec || python_discards_stdout(script) {
+        return false;
+    }
+    scan_python_expr_for_keychain(script, 0, None, false).0
+}
+
 fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
     let Some((base, args)) = command_word(tokens) else { return false };
     match base.as_str() {
@@ -2181,24 +2410,51 @@ fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
                 if a == "--help" || a == "-h" {
                     return false;
                 }
-                let takes_val = matches!(a, "--account" | "--config" | "--encoding" | "--format" | "--session");
+                let takes_val = !a.contains('=')
+                    && matches!(a, "--account" | "--config" | "--encoding" | "--format" | "--session");
                 i += if takes_val { 2 } else { 1 };
             }
-            if args.get(i).map(|s| s.trim_end_matches(')').eq_ignore_ascii_case("read")) != Some(true) {
+            let Some(subcmd) = args.get(i).map(|s| s.trim_end_matches(')')) else {
                 return false;
+            };
+            if subcmd.eq_ignore_ascii_case("read") {
+                let subargs = &args[i + 1..];
+                if subargs
+                    .iter()
+                    .take_while(|a| a.trim_end_matches(')') != "--")
+                    .any(|a| matches!(a.trim_end_matches(')'), "--help" | "-h"))
+                {
+                    return false;
+                }
+                return subargs.iter().any(|a| {
+                    let t = a.trim_end_matches(')');
+                    t.len() > 5 && t.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("op://"))
+                });
             }
-            let subargs = &args[i + 1..];
-            if subargs
-                .iter()
-                .take_while(|a| a.trim_end_matches(')') != "--")
-                .any(|a| matches!(a.trim_end_matches(')'), "--help" | "-h"))
-            {
-                return false;
+            if subcmd.eq_ignore_ascii_case("run") {
+                let mut j = i + 1;
+                while j < args.len() {
+                    let a = args[j].trim_end_matches(')');
+                    if a == "--" {
+                        j += 1;
+                        break;
+                    }
+                    if a == "--help" || a == "-h" {
+                        return false;
+                    }
+                    if !a.starts_with('-') {
+                        break;
+                    }
+                    let takes_val = !a.contains('=')
+                        && matches!(
+                            a,
+                            "--env-file" | "--account" | "--config" | "--encoding" | "--format" | "--session"
+                        );
+                    j += if takes_val { 2 } else { 1 };
+                }
+                return j < args.len() && tokens_are_secret_print_cmd(&args[j..]);
             }
-            subargs.iter().any(|a| {
-                let t = a.trim_end_matches(')');
-                t.len() > 5 && t.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("op://"))
-            })
+            false
         }
         "security" => {
             let mut i = 0;
@@ -2226,6 +2482,84 @@ fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
                 .take_while(|a| a.trim_end_matches(')') != "--")
                 .any(|a| matches!(a.trim_end_matches(')'), "--help" | "-h"))
         }
+        "find" => {
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                if a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir" {
+                    let check = a == "-exec" || a == "-execdir";
+                    let cmd_start = i + 1;
+                    let mut j = cmd_start;
+                    while j < args.len() {
+                        let t = args[j].trim_end_matches(')');
+                        if t == ";" || (t == "+" && j > cmd_start && args[j - 1].trim_end_matches(')') == "{}") {
+                            break;
+                        }
+                        j += 1;
+                    }
+                    if check && cmd_start < j && tokens_are_secret_print_cmd(&args[cmd_start..j]) {
+                        return true;
+                    }
+                    i = if j < args.len() { j + 1 } else { j };
+                    continue;
+                }
+                let takes_val = matches!(
+                    a,
+                    "-name" | "-iname" | "-path" | "-ipath" | "-wholename" | "-iwholename"
+                        | "-lname" | "-ilname" | "-regex" | "-iregex" | "-regextype"
+                        | "-type" | "-xtype" | "-size" | "-perm" | "-flags" | "-fstype"
+                        | "-mtime" | "-atime" | "-ctime" | "-mmin" | "-amin" | "-cmin"
+                        | "-Btime" | "-Bmin" | "-newer" | "-anewer" | "-cnewer" | "-Bnewer"
+                        | "-user" | "-group" | "-uid" | "-gid" | "-inum" | "-links"
+                        | "-maxdepth" | "-mindepth" | "-samefile" | "-context"
+                        | "-printf" | "-fprintf" | "-fprint" | "-fprint0" | "-fls"
+                );
+                i += if takes_val { 2 } else { 1 };
+            }
+            false
+        }
+        "ssh" => {
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                if a == "--" {
+                    i += 1;
+                    break;
+                }
+                if a == "--help" || a == "-h" || a == "-V" {
+                    return false;
+                }
+                if !a.starts_with('-') || a == "-" {
+                    break;
+                }
+                if a.starts_with("--") {
+                    i += 1;
+                    continue;
+                }
+                let rest = &a[1..];
+                let mut takes_next = false;
+                for (pos, ch) in rest.char_indices() {
+                    if matches!(
+                        ch,
+                        'B' | 'b' | 'c' | 'D' | 'E' | 'e' | 'F' | 'I' | 'i' | 'J' | 'L' | 'l'
+                            | 'm' | 'O' | 'o' | 'P' | 'p' | 'Q' | 'R' | 'S' | 'W' | 'w'
+                    ) {
+                        takes_next = pos + ch.len_utf8() == rest.len();
+                        break;
+                    }
+                }
+                i += if takes_next { 2 } else { 1 };
+            }
+            if i + 1 >= args.len() {
+                return false;
+            }
+            let remote = &args[i + 1..];
+            if remote.len() == 1 {
+                shell_has_secret_print_cmd(&remote[0])
+            } else {
+                tokens_are_secret_print_cmd(remote)
+            }
+        }
         "sh" | "bash" | "zsh" | "dash" | "fish" => {
             let mut i = 0;
             while i < args.len() {
@@ -2237,6 +2571,46 @@ fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
                     return args.get(i + 1).is_some_and(|script| shell_has_secret_print_cmd(script));
                 }
                 i += 1;
+            }
+            false
+        }
+        b if b == "python" || b == "python3" || b.starts_with("python3.") => {
+            let mut i = 0;
+            while i < args.len() {
+                let a = args[i].trim_end_matches(')');
+                if a == "--" || !a.starts_with('-') || a == "-" {
+                    break;
+                }
+                if a == "--help" || a == "-h" || a == "-V" || a == "--version" || a == "-m" {
+                    return false;
+                }
+                if a == "--check-hash-based-pycs" {
+                    i += 2;
+                    continue;
+                }
+                if a.starts_with("--") {
+                    i += 1;
+                    continue;
+                }
+                let rest = &a[1..];
+                let mut takes_next = false;
+                for (pos, ch) in rest.char_indices() {
+                    if ch == 'c' {
+                        let after = &rest[pos + 1..];
+                        if !after.is_empty() {
+                            return python_script_has_keychain_read(after);
+                        }
+                        return args.get(i + 1).is_some_and(|script| python_script_has_keychain_read(script));
+                    }
+                    if matches!(ch, 'W' | 'X' | 'm') {
+                        if ch == 'm' {
+                            return false;
+                        }
+                        takes_next = pos + ch.len_utf8() == rest.len();
+                        break;
+                    }
+                }
+                i += if takes_next { 2 } else { 1 };
             }
             false
         }
@@ -2442,10 +2816,11 @@ fn shell_reads_or_writes_secret_file(cmd: &str) -> Option<String> {
             return Some(sub.to_string());
         }
         let discards_stdout = subcommand_discards_stdout_to_dev_null(sub);
-        let tokens = split_shell_tokens(&cleaned);
-        if (!discards_stdout && tokens_are_secret_print_cmd(&tokens)) || subcommand_has_secret_print_subst(sub) {
+        let raw_tokens = split_shell_tokens(sub);
+        if (!discards_stdout && tokens_are_secret_print_cmd(&raw_tokens)) || subcommand_has_secret_print_subst(sub) {
             return Some(sub.to_string());
         }
+        let tokens = if cleaned.as_ref() == sub { raw_tokens } else { split_shell_tokens(&cleaned) };
         let mut idx = 0;
         let mut cmd_tok: Option<&str> = None;
         while idx < tokens.len() {
@@ -6188,6 +6563,53 @@ mod tests {
         assert_eq!(sf.len(), 1);
         assert!(sf[0].text.chars().count() <= 96, "preview too long: {}", sf[0].text);
         assert!(sf[0].text.contains("~/.ssh/id_ed25519"), "preview missing secret path: {}", sf[0].text);
+    }
+
+    #[test]
+    fn secret_file_detects_wrapped_keychain_reads() {
+        // Wrapped keychain reads via caffeinate, arch, op run, find -exec/-execdir, ssh, and python/python3 -c must trigger SecretFile.
+        for cmd in [
+            "caffeinate -i security find-generic-password -s demo -w",
+            "caffeinate -dimsu -t 60 -w 1234 /usr/bin/security dump-keychain",
+            "arch -arm64 security find-generic-password -s demo -w",
+            "arch -x86_64 -e FOO=1 security find-internet-password -s example.com -w",
+            "op run --env-file .env -- security find-generic-password -s demo -w",
+            "op run --env-file=.env.local security dump-keychain",
+            "find . -maxdepth 0 -exec security find-generic-password -s demo -w \\;",
+            "find /tmp -maxdepth 0 -execdir /usr/bin/security dump-keychain {} +",
+            "ssh mac-mini 'security find-generic-password -s demo -w'",
+            "ssh -p 2222 -i ~/.ssh/id_ed25519.pub user@host security find-internet-password -s example.com -w",
+            "python3 -c \"import subprocess; subprocess.check_output(['security', 'find-generic-password', '-s', 'demo', '-w'])\"",
+            "python -c \"import os; os.system('security dump-keychain')\"",
+            "python3 -u -c \"import subprocess; subprocess.run('security dump-generic-password -s demo', shell=True)\"",
+            "python3 -c \"import subprocess; subprocess.Popen(('security', 'dump-internet-password', '-s', 'example.com'))\"",
+        ] {
+            assert!(
+                kinds("Bash", cmd).contains(&Kind::SecretFile),
+                "expected SecretFile detection for wrapped keychain read: {cmd}"
+            );
+        }
+
+        // Inert strings, --help/-h, and >/dev/null or DEVNULL stdout-discarded checks must NOT trigger SecretFile.
+        for cmd in [
+            "echo 'security find-generic-password -s demo'",
+            "printf '%s\\n' 'security dump-keychain'",
+            "rg 'security find-generic-password' src/main.rs",
+            "caffeinate -i security find-generic-password -s demo >/dev/null 2>&1",
+            "arch -arm64 security find-generic-password --help",
+            "op run --help -- security find-generic-password -s demo -w",
+            "op run -- echo 'security find-generic-password -s demo'",
+            "find . -maxdepth 0 -exec echo 'security dump-keychain' \\;",
+            "ssh mac-mini 'security find-generic-password -s demo >/dev/null 2>&1'",
+            "python3 -c \"print('security find-generic-password -s demo')\"",
+            "python3 -c \"import subprocess; subprocess.run(['security', 'find-generic-password', '--help'])\"",
+            "python3 -c \"import subprocess; subprocess.run(['security', 'find-generic-password', '-s', 'demo'], stdout=subprocess.DEVNULL)\"",
+        ] {
+            assert!(
+                !kinds("Bash", cmd).contains(&Kind::SecretFile),
+                "unexpected SecretFile false positive for: {cmd}"
+            );
+        }
     }
 
     #[test]
