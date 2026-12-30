@@ -68,6 +68,7 @@ struct Tally {
     hits: Vec<Hit>,
     hosts: BTreeSet<String>,
     claude_cwds: BTreeSet<String>,
+    skipped_lines: usize,
 }
 
 macro_rules! regex {
@@ -3487,6 +3488,10 @@ fn scan_line_bytes(
     ctx: &mut ScanContext<'_>,
     t: &mut Tally,
 ) {
+    let trimmed = trim_ascii_bytes(line_bytes);
+    if trimmed.is_empty() {
+        return;
+    }
     // api-request-blob lines repeat the whole conversation; they are most of the bytes.
     if line_bytes.starts_with(b"{\"type\":\"api-request-blob\"") {
         return;
@@ -3496,6 +3501,18 @@ fn scan_line_bytes(
     // Parsing is the cost. Tool outputs are most of the bytes, but only matter when they hold a secret,
     // so run a single SIMD byte prefilter before UTF-8 validation or JSON parsing.
     if !prefilter.is_match(line_bytes) {
+        if !trimmed.starts_with(b"{") || !trimmed.ends_with(b"}") {
+            t.skipped_lines += 1;
+            return;
+        }
+        let Ok(line) = std::str::from_utf8(trimmed) else {
+            t.skipped_lines += 1;
+            return;
+        };
+        if !t.in_window && trimmed.len() <= 4096 && serde_json::from_slice::<Value>(trimmed).is_err() {
+            t.skipped_lines += 1;
+            return;
+        }
         let new_claude_cwd = if is_claude {
             extract_new_claude_cwd_bytes(line_bytes, &t.claude_cwds)
         } else {
@@ -3514,8 +3531,7 @@ fn scan_line_bytes(
                 ctx.cwd = Some(cwd);
             }
         }
-        if (!t.in_window || new_claude_cwd.is_some()) && !trim_ascii_bytes(line_bytes).is_empty() {
-            let Ok(line) = std::str::from_utf8(line_bytes) else { return };
+        if !t.in_window || new_claude_cwd.is_some() {
             let line_in_window = match cutoff {
                 Some(c) => has_line_timestamp_in_window_cutoff(line, c),
                 None => true,
@@ -3540,8 +3556,14 @@ fn scan_line_bytes(
             }
         }
     }
-    let Ok(line) = std::str::from_utf8(line_bytes) else { return };
-    let Ok(o) = serde_json::from_str::<Value>(line) else { return };
+    let Ok(line) = std::str::from_utf8(line_bytes) else {
+        t.skipped_lines += 1;
+        return;
+    };
+    let Ok(o) = serde_json::from_str::<Value>(line) else {
+        t.skipped_lines += 1;
+        return;
+    };
     let ts = o["timestamp"].as_str().unwrap_or("");
     if cutoff.is_some_and(|c| c.is_before(ts)) {
         if is_claude {
@@ -4008,6 +4030,7 @@ fn scan_session_files(
             a.hits.extend(b.hits);
             a.hosts.extend(b.hosts);
             a.claude_cwds.extend(b.claude_cwds);
+            a.skipped_lines += b.skipped_lines;
             a
         });
     total.sessions = file_in_window.iter().filter(|b| b.load(Ordering::Relaxed)).count();
@@ -4105,7 +4128,10 @@ fn scan_history_line(line: &str, agent: &'static str, since_iso: Option<&str>, t
     if trimmed.is_empty() {
         return;
     }
-    let Ok(v) = serde_json::from_str::<Value>(trimmed) else { return };
+    let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+        t.skipped_lines += 1;
+        return;
+    };
     let ts = history_timestamp_iso(&v);
     if let (Some(cutoff), false) = (since_iso, ts.is_empty()) {
         if is_before_cutoff(&ts, cutoff) {
@@ -4174,6 +4200,8 @@ fn scan_history_file(path: &Path, agent: &'static str, since: SystemTime, since_
             Ok(_) => {
                 if let Ok(line) = std::str::from_utf8(&buf) {
                     scan_history_line(line, agent, since_iso, &mut t);
+                } else if !trim_ascii_bytes(&buf).is_empty() {
+                    t.skipped_lines += 1;
                 }
             }
         }
@@ -4643,6 +4671,7 @@ fn scan_extra_files(home_dir: &Path, since: SystemTime, since_iso: Option<&str>)
         let t = scan_history_file(&home_dir.join(rel), agent, since, since_iso);
         history.hits.extend(t.hits);
         history.hosts.extend(t.hosts);
+        history.skipped_lines += t.skipped_lines;
     }
     let rules = scan_codex_rules_file(&home_dir.join(".codex/rules/default.rules"), since);
     ExtraScan { history, rules }
@@ -5562,10 +5591,13 @@ fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
     if pre_comment.iter().any(|&a| a == "--version" || a == "-V") {
         return Ok(Command::Version);
     }
-    if pre_comment.iter().any(|&a| a == "--help" || a == "-h")
-        || args.first().is_some_and(|&a| a != "audit" && !a.starts_with('-'))
-    {
+    if pre_comment.iter().any(|&a| a == "--help" || a == "-h") {
         return Ok(Command::Help);
+    }
+    if let Some(&first) = pre_comment.first() {
+        if first != "audit" && !first.starts_with('-') {
+            return Err(format!("ward: unknown command '{}'. {USAGE}", first.escape_debug()));
+        }
     }
     let mut opts = AuditOpts { days: DEFAULT_DAYS, json: false, share: false, markdown: false, since_last: false };
     let mut seen_audit = false;
@@ -5604,6 +5636,14 @@ fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
         i += 1;
     }
     Ok(Command::Audit(opts))
+}
+
+fn skipped_lines_notice(skipped: usize) -> Option<String> {
+    if skipped == 0 {
+        return None;
+    }
+    let noun = if skipped == 1 { "malformed JSONL line" } else { "malformed JSONL lines" };
+    Some(format!("Note: skipped {} {noun} while reading session logs.", thousands(skipped)))
 }
 
 fn main() {
@@ -5656,6 +5696,7 @@ fn main() {
     let extra = scan_extra_files(&h, since, since_iso);
     total.hits.extend(extra.history.hits);
     total.hosts.extend(extra.history.hosts);
+    total.skipped_lines += extra.history.skipped_lines;
     // Approval rules in default.rules and project .claude/settings.local.json are not executed agent actions;
     // keep them in a separate section/field.
     let mut rules_hits = extra.rules.hits;
@@ -5731,6 +5772,9 @@ fn main() {
             n(total.actions[1]),
             started.elapsed().as_secs_f32()
         );
+        if let Some(note) = skipped_lines_notice(total.skipped_lines) {
+            println!("{note}");
+        }
         if let (Some(sp), Some(res)) = (&spath, &save_result) {
             println!("{}\n", checkpoint_status_line(sp, false, check_days.len(), res));
         }
@@ -5747,6 +5791,9 @@ fn main() {
         if total.sessions == 0 && hits.is_empty() && rules_hits.is_empty() {
             println!("\nward audit · last {days} days · no Claude Code or Codex sessions found");
             println!("Looked in ~/.claude/projects, ~/.claude/history.jsonl, ~/.codex/sessions, ~/.codex/history.jsonl, and ~/.codex/rules/default.rules. Nothing to report yet — not the same as safe.");
+            if let Some(note) = skipped_lines_notice(total.skipped_lines) {
+                println!("{note}");
+            }
             if let Some(note) = future_checkpoint_notice(ignored_future_iso.as_deref()) {
                 println!("{note}");
             }
@@ -5764,6 +5811,9 @@ fn main() {
             n(total.actions[1]),
             started.elapsed().as_secs_f32()
         );
+        if let Some(note) = skipped_lines_notice(total.skipped_lines) {
+            println!("{note}");
+        }
         if let Some(note) = future_checkpoint_notice(ignored_future_iso.as_deref()) {
             println!("{note}");
         }
@@ -7896,7 +7946,6 @@ mod tests {
             &["-h"][..],
             &["audit", "--help"][..],
             &["audit", "-h"][..],
-            &["not-a-command"][..],
         ] {
             assert_eq!(parse_args(h), Ok(Command::Help), "expected Help for {h:?}");
         }
@@ -7905,6 +7954,8 @@ mod tests {
     #[test]
     fn parse_args_rejects_bad_options_and_values() {
         for (argv, needles) in [
+            (&["not-a-command"][..], &["unknown command", "not-a-command"][..]),
+            (&["not-a-command\nline"][..], &["unknown command", "not-a-command\\nline"][..]),
             (&["audit", "--days", "abc"][..], &["--days", "abc"][..]),
             (&["audit", "--days"][..], &["--days"][..]),
             (&["audit", "--jsn"][..], &["--jsn"][..]),
@@ -9711,6 +9762,64 @@ mod hotpath_parallel_tests {
         }];
         let other_body = format_audit_body(&other_only, 0, &[], DEFAULT_DAYS, false);
         assert!(!other_body.contains("Action:"), "non-SecretLeak audit must not include SecretLeak action line:\n{other_body}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_subcommand_and_broken_jsonl_human_notice() {
+        for (argv, bad_cmd) in [
+            (&["not-a-command"][..], "not-a-command"),
+            (&["status"][..], "status"),
+            (&["scan", "--days", "7"][..], "scan"),
+            (&["check", "--json"][..], "check"),
+            (&["bad\ncmd"][..], "bad\\ncmd"),
+        ] {
+            let err = parse_args(argv).expect_err(&format!("unknown subcommand {argv:?} must return Err"));
+            assert!(err.contains("unknown command"), "got: {err}");
+            assert!(err.contains(bad_cmd), "got: {err}");
+            assert!(err.contains(USAGE), "got: {err}");
+        }
+        assert_eq!(skipped_lines_notice(0), None);
+        assert_eq!(
+            skipped_lines_notice(1).as_deref(),
+            Some("Note: skipped 1 malformed JSONL line while reading session logs.")
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "ward-broken-jsonl-notice-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let claude_proj = dir.join(".claude/projects/p");
+        std::fs::create_dir_all(&claude_proj).unwrap();
+        // Assemble synthetic key with low-entropy repeat at runtime (ward-0082).
+        let synthetic_token = ["sk-ant-", "api03-", &"D".repeat(32)].concat();
+        let broken_session = claude_proj.join("broken.jsonl");
+        let mut broken_bytes: Vec<u8> = Vec::new();
+        broken_bytes.extend_from_slice(b"\n"); // blank line: ignored, not malformed
+        broken_bytes.extend_from_slice(b"{not-valid-json\n"); // malformed #1 (unclosed)
+        broken_bytes.extend_from_slice(b"{not-valid-json}\n"); // malformed #2 (braces, invalid JSON)
+        broken_bytes.extend_from_slice(format!("{{bad {synthetic_token}}}\n").as_bytes()); // malformed #3 (matches prefilter)
+        broken_bytes.extend_from_slice(b"{\"raw\":\xff}\n"); // malformed #4 (invalid UTF-8)
+        broken_bytes.extend_from_slice(b"plain-text-not-json\n"); // malformed #5 (non-object)
+        std::fs::write(&broken_session, &broken_bytes).unwrap();
+        let hist_path = dir.join(".claude/history.jsonl");
+        std::fs::write(&hist_path, "{broken-history\n").unwrap(); // malformed #6 (history)
+
+        let meta_len = std::fs::metadata(&broken_session).unwrap().len();
+        let files = vec![(broken_session.clone(), "Claude Code", meta_len)];
+        let mut total = scan_session_files(&files, Some("2026-01-01T00:00:00Z"), CHUNK, |_| {});
+        let extra = scan_extra_files(&dir, UNIX_EPOCH, Some("2026-01-01T00:00:00Z"));
+        total.skipped_lines += extra.history.skipped_lines;
+
+        assert_eq!(total.sessions, 0);
+        assert_eq!(total.skipped_lines, 6, "expected 5 session + 1 history malformed JSONL lines");
+        let notice = skipped_lines_notice(total.skipped_lines).expect("notice must be present");
+        assert!(notice.contains("skipped 6 malformed JSONL lines"), "got: {notice}");
+        assert!(!notice.contains(&synthetic_token), "notice must never leak raw secret: {notice}");
+        assert_eq!(std::fs::read(&broken_session).unwrap(), broken_bytes);
+        assert!(!dir.join(".local").exists(), "read-only audit must not write state");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
