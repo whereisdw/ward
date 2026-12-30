@@ -538,6 +538,8 @@ def spawn_worker(kind: str, label: str, cmd, env=None) -> Worker:
 def fail_and_exit(step_name: str, rc: int, log_path, passed_list, detail: str = "", is_timeout: bool = False, extra_msg: str = ""):
     global killing
     killing = True
+    for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(_sig, signal.SIG_IGN)
     kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.5)
     for w in active_workers:
         w.close_log()

@@ -1130,6 +1130,178 @@ class LaneGateTests(unittest.TestCase):
                     child.terminate()
                     child.wait(timeout=5)
 
+    def test_signal_cleanup_under_load_and_sigint_no_hang(self):
+        """Table-driven regression: SIGINT/SIGTERM/SIGHUP exit within bounded time, clean trapped orphans, and preserve pipeline siblings (including under concurrent load)."""
+        bounded_exit_timeout = 10.0
+        sibling_code = (
+            "import os, pathlib, signal, sys\n"
+            "for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):\n"
+            "    signal.signal(s, signal.SIG_IGN)\n"
+            "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()), encoding='utf-8')\n"
+            "data = sys.stdin.read()\n"
+            "pathlib.Path(sys.argv[2]).write_text(data, encoding='utf-8')\n"
+        )
+
+        def _launch_pair(tmp_path: pathlib.Path, step: str):
+            orphan_pid_file = tmp_path / "orphan.pids"
+            sibling_pid_file = tmp_path / "sibling.pid"
+            sibling_out_file = tmp_path / "sibling.out"
+            orphan_cmd = (
+                f"sh -c \"trap '' TERM INT HUP; sleep 60 & echo \\$! >> '{orphan_pid_file}'\"; "
+                "sleep 60"
+            )
+            env = dict(os.environ)
+            env["WARD_GATE_STEP_TIMEOUT"] = "30"
+            if step == "cargo":
+                env["WARD_GATE_CARGO_CMD"] = orphan_cmd
+                env["WARD_GATE_UNITTEST_CMD"] = "echo 'test_ok ... ok'"
+            else:
+                env["WARD_GATE_CARGO_CMD"] = "echo 'test fake::ok ... ok'"
+                env["WARD_GATE_UNITTEST_CMD"] = orphan_cmd
+
+            gate = subprocess.Popen(
+                [str(LANE_GATE)],
+                cwd=REPO_ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                process_group=0,
+            )
+            sibling = subprocess.Popen(
+                [sys.executable, "-c", sibling_code, str(sibling_pid_file), str(sibling_out_file)],
+                cwd=REPO_ROOT,
+                stdin=gate.stdout,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+                process_group=gate.pid,
+            )
+            assert gate.stdout is not None
+            gate.stdout.close()
+            return gate, sibling, orphan_pid_file, sibling_pid_file
+
+        def _cleanup_pair(gate, sibling, orphan_pids):
+            for pid in orphan_pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if sibling.poll() is None:
+                sibling.kill()
+                sibling.wait(timeout=5)
+            if gate.poll() is None:
+                try:
+                    os.killpg(gate.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                gate.wait(timeout=5)
+            if gate.stderr:
+                gate.stderr.close()
+            if sibling.stderr:
+                sibling.stderr.close()
+
+        cases = [
+            ("cargo-SIGINT-trapped-orphan-sibling", "cargo", signal.SIGINT),
+            ("cargo-SIGTERM-trapped-orphan-sibling", "cargo", signal.SIGTERM),
+            ("cargo-SIGHUP-trapped-orphan-sibling", "cargo", signal.SIGHUP),
+            ("unittest-SIGINT-trapped-orphan-sibling", "unittest", signal.SIGINT),
+            ("unittest-SIGTERM-trapped-orphan-sibling", "unittest", signal.SIGTERM),
+            ("unittest-SIGHUP-trapped-orphan-sibling", "unittest", signal.SIGHUP),
+        ]
+        for label, step, sig in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    gate, sibling, orphan_pf, sibling_pf = _launch_pair(pathlib.Path(tmpdir), step)
+                    orphan_pids = []
+                    try:
+                        sib_pids = wait_for_pids(sibling_pf, 1, timeout=STARTUP_WAIT_TIMEOUT, proc=sibling)
+                        self.assertEqual(len(sib_pids), 1, f"{label}: sibling did not start")
+                        orphan_pids = wait_for_pids(orphan_pf, 1, timeout=STARTUP_WAIT_TIMEOUT, proc=gate)
+                        self.assertEqual(len(orphan_pids), 1, f"{label}: orphan did not start")
+
+                        t0 = time.monotonic()
+                        os.killpg(gate.pid, sig)
+                        gate.wait(timeout=bounded_exit_timeout)
+                        elapsed = time.monotonic() - t0
+                        self.assertLess(
+                            elapsed,
+                            bounded_exit_timeout,
+                            f"{label}: gate took {elapsed:.2f}s (>= {bounded_exit_timeout}s) after {sig.name}",
+                        )
+                        self.assertEqual(
+                            gate.returncode,
+                            128 + int(sig),
+                            f"{label}: expected rc={128 + int(sig)}, got {gate.returncode}",
+                        )
+                        sibling.wait(timeout=bounded_exit_timeout)
+                        self.assertEqual(
+                            sibling.returncode,
+                            0,
+                            f"{label}: pipeline sibling was killed (rc={sibling.returncode})",
+                        )
+                        self.assertTrue(
+                            wait_until_dead(orphan_pids[0], timeout=DEAD_WAIT_TIMEOUT),
+                            f"{label}: trapped orphan pid {orphan_pids[0]} survived {sig.name}",
+                        )
+                    finally:
+                        _cleanup_pair(gate, sibling, orphan_pids)
+
+        with self.subTest(case="concurrent-2x-SIGINT-SIGTERM-no-hang"):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = pathlib.Path(tmpdir)
+                runs = [
+                    ("cargo-SIGINT", "cargo", signal.SIGINT, root / "r1"),
+                    ("unittest-SIGTERM", "unittest", signal.SIGTERM, root / "r2"),
+                ]
+                launched = []
+                try:
+                    for label, step, sig, subdir in runs:
+                        subdir.mkdir()
+                        gate, sibling, orphan_pf, sibling_pf = _launch_pair(subdir, step)
+                        launched.append((label, sig, gate, sibling, orphan_pf, sibling_pf, []))
+
+                    ready = []
+                    for label, sig, gate, sibling, orphan_pf, sibling_pf, _ in launched:
+                        sib_pids = wait_for_pids(sibling_pf, 1, timeout=STARTUP_WAIT_TIMEOUT, proc=sibling)
+                        self.assertEqual(len(sib_pids), 1, f"{label}: sibling did not start")
+                        orphan_pids = wait_for_pids(orphan_pf, 1, timeout=STARTUP_WAIT_TIMEOUT, proc=gate)
+                        self.assertEqual(len(orphan_pids), 1, f"{label}: orphan did not start")
+                        ready.append((label, sig, gate, sibling, orphan_pids))
+
+                    t0 = time.monotonic()
+                    for _, sig, gate, _, _ in ready:
+                        os.killpg(gate.pid, sig)
+
+                    for label, sig, gate, sibling, orphan_pids in ready:
+                        gate.wait(timeout=bounded_exit_timeout)
+                        elapsed = time.monotonic() - t0
+                        self.assertLess(
+                            elapsed,
+                            bounded_exit_timeout,
+                            f"{label}: concurrent gate took {elapsed:.2f}s after {sig.name}",
+                        )
+                        self.assertEqual(
+                            gate.returncode,
+                            128 + int(sig),
+                            f"{label}: expected rc={128 + int(sig)}, got {gate.returncode}",
+                        )
+                        sibling.wait(timeout=bounded_exit_timeout)
+                        self.assertEqual(
+                            sibling.returncode,
+                            0,
+                            f"{label}: pipeline sibling was killed (rc={sibling.returncode})",
+                        )
+                        self.assertTrue(
+                            wait_until_dead(orphan_pids[0], timeout=DEAD_WAIT_TIMEOUT),
+                            f"{label}: trapped orphan pid {orphan_pids[0]} survived {sig.name}",
+                        )
+                finally:
+                    for item in launched:
+                        _, _, gate, sibling, orphan_pf, _, _ = item
+                        orphans = wait_for_pids(orphan_pf, 1, timeout=0.05)
+                        _cleanup_pair(gate, sibling, orphans)
+
 
 if __name__ == "__main__":
     unittest.main()
