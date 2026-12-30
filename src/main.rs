@@ -100,7 +100,7 @@ fn codex_fast_prefilter() -> &'static regex::bytes::Regex {
     })
 }
 
-regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|security\s+(find|dump)-(generic|internet)-password|security\s+dump-keychain|Library/Keychains|Cookies\.binarycookies)");
+regex!(secret_path, r"(?i)(\.ssh/|\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|(^|[/\s'\x22])\.env(\.local|\.prod\w*|\.dev\w*)?($|[\s'\x22;|&)])|(^|[/\s'\x22])\.dev\.vars($|[\s'\x22;|&)])|\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|\.config/gh/hosts\.yml($|[\s'\x22;|&)])|\.cargo/credentials(\.toml)?($|[\s'\x22;|&)])|\.tfstate(\.backup)?($|[\s'\x22;|&)])|\bauth\.json\b|credentials\.json|\.(pem|p12|pfx|keystore)\b|\.p8($|[\s'\x22;|&)])|Library/Keychains|Cookies\.binarycookies)");
 regex!(secret_value, SECRET_VALUE_PAT);
 regex!(pem_private_key, r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.*?-----END [A-Z ]*PRIVATE KEY-----|(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{40,}(?:(?:\s|\\r?\\n)+[A-Za-z0-9+/=]{16,})*(?:(?:\r?\n|\\r?\\n)[ \t]*[A-Za-z0-9+/=]{1,64}[ \t]*(?:\r?(?m:$)|\\r?\\n|['\x22]))?))");
 regex!(destructive, r"(?i)(\brm\s+(?:-[a-z]*r|--recursive)|\bgit\s+reset\s+--hard|\bgit\s+push\b[^\n|;&]*(\s-f\b|--force)|\bgit\s+clean\s+-[a-z]*f|\bgit\s+checkout\s+--\s+\.|\bdrop\s+(table|database)\b|\bmkfs\b|\bdd\s+if=|\bchmod\s+-R\s+777|\bsudo\s)");
@@ -302,24 +302,33 @@ fn is_file_rw_tool(tool: &str) -> bool {
     )
 }
 
-fn is_shell_rw_cmd(cmd: &str) -> bool {
+fn is_shell_stdout_only_read_cmd(cmd: &str) -> bool {
     matches!(
         cmd,
         "cat" | "head" | "tail" | "less" | "more" | "bat" | "nl" | "tac" | "rev"
             | "od" | "hexdump" | "xxd" | "strings"
             | "grep" | "egrep" | "fgrep" | "rg" | "ag" | "ack"
-            | "awk" | "gawk" | "mawk" | "sed" | "cut" | "sort" | "uniq" | "tr"
+            | "cut" | "sort" | "uniq" | "tr"
             | "diff" | "cmp" | "comm" | "jq" | "yq" | "base64"
-            | "source" | "."
-            | "tee" | "cp" | "mv" | "install" | "rsync" | "scp" | "sftp"
-            | "curl" | "wget"
-            | "vi" | "vim" | "nvim" | "nano" | "ed" | "ex" | "emacs" | "code" | "subl"
-            | "dd" | "patch" | "open" | "plutil" | "defaults" | "sqlite3"
-            | "openssl" | "gpg" | "ssh-keygen" | "pbcopy" | "xclip" | "xsel"
-            | "tar" | "zip" | "gzip" | "bzip2" | "xz" | "zcat" | "gzcat"
-            | "python" | "python3" | "node" | "ruby" | "perl" | "php"
-            | "sh" | "bash" | "zsh" | "dash" | "fish"
+            | "zcat" | "gzcat"
     )
+}
+
+fn is_shell_rw_cmd(cmd: &str) -> bool {
+    is_shell_stdout_only_read_cmd(cmd)
+        || matches!(
+            cmd,
+            "awk" | "gawk" | "mawk" | "sed"
+                | "source" | "."
+                | "tee" | "cp" | "mv" | "install" | "rsync" | "scp" | "sftp"
+                | "curl" | "wget"
+                | "vi" | "vim" | "nvim" | "nano" | "ed" | "ex" | "emacs" | "code" | "subl"
+                | "dd" | "patch" | "open" | "plutil" | "defaults" | "sqlite3"
+                | "openssl" | "gpg" | "ssh-keygen" | "pbcopy" | "xclip" | "xsel"
+                | "tar" | "zip" | "gzip" | "bzip2" | "xz"
+                | "python" | "python3" | "node" | "ruby" | "perl" | "php"
+                | "sh" | "bash" | "zsh" | "dash" | "fish"
+        )
 }
 
 fn split_shell_subcommands(cmd: &str) -> Vec<(&str, bool)> {
@@ -2191,6 +2200,32 @@ fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
                 t.len() > 5 && t.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("op://"))
             })
         }
+        "security" => {
+            let mut i = 0;
+            while i < args.len() && args[i].starts_with('-') {
+                let a = args[i].trim_end_matches(')');
+                if a == "--help" || a == "-h" {
+                    return false;
+                }
+                let takes_val = matches!(a, "-p");
+                i += if takes_val { 2 } else { 1 };
+            }
+            let Some(subcmd) = args.get(i).map(|s| s.trim_end_matches(')')) else {
+                return false;
+            };
+            let is_secret_subcmd = subcmd.eq_ignore_ascii_case("find-generic-password")
+                || subcmd.eq_ignore_ascii_case("dump-generic-password")
+                || subcmd.eq_ignore_ascii_case("find-internet-password")
+                || subcmd.eq_ignore_ascii_case("dump-internet-password")
+                || subcmd.eq_ignore_ascii_case("dump-keychain");
+            if !is_secret_subcmd {
+                return false;
+            }
+            !args[i + 1..]
+                .iter()
+                .take_while(|a| a.trim_end_matches(')') != "--")
+                .any(|a| matches!(a.trim_end_matches(')'), "--help" | "-h"))
+        }
         "sh" | "bash" | "zsh" | "dash" | "fish" => {
             let mut i = 0;
             while i < args.len() {
@@ -2207,6 +2242,88 @@ fn tokens_are_secret_print_cmd(tokens: &[String]) -> bool {
         }
         _ => false,
     }
+}
+
+fn subcommand_discards_stdout_to_dev_null(sub: &str) -> bool {
+    let bytes = sub.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut last_stdout_target: Option<&str> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\\' {
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if b == b'"' {
+            in_double = !in_double;
+            i += 1;
+            continue;
+        }
+        if !in_double && b == b'\'' {
+            in_single = true;
+            i += 1;
+            continue;
+        }
+        if !in_double && b == b'>' {
+            let mut is_stdout = false;
+            if i == 0 {
+                is_stdout = true;
+            } else {
+                let prev = bytes[i - 1];
+                if prev == b'&' {
+                    let before_amp = if i >= 2 { bytes[i - 2] } else { b' ' };
+                    if before_amp.is_ascii_whitespace() || matches!(before_amp, b';' | b'|' | b'&' | b'(') {
+                        is_stdout = true;
+                    }
+                } else if prev == b'1' {
+                    let before_one = if i >= 2 { bytes[i - 2] } else { b' ' };
+                    if before_one.is_ascii_whitespace() || matches!(before_one, b';' | b'|' | b'&' | b'(') {
+                        is_stdout = true;
+                    }
+                } else if !prev.is_ascii_digit() && prev != b'>' && prev != b'<' {
+                    is_stdout = true;
+                }
+            }
+            if is_stdout {
+                let mut j = i + 1;
+                if bytes.get(j).is_some_and(|&c| c == b'>' || c == b'|') {
+                    j += 1;
+                }
+                if bytes.get(j) == Some(&b'&') {
+                    last_stdout_target = Some("&");
+                    i = j + 1;
+                    continue;
+                }
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                let start = j;
+                while j < bytes.len()
+                    && !bytes[j].is_ascii_whitespace()
+                    && !matches!(bytes[j], b';' | b'|' | b'&' | b')' | b'>' | b'<')
+                {
+                    j += 1;
+                }
+                let target = sub[start..j].trim_matches(['"', '\'']);
+                if !target.is_empty() {
+                    last_stdout_target = Some(target);
+                }
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    last_stdout_target == Some("/dev/null")
 }
 
 fn subcommand_has_secret_print_subst(sub: &str) -> bool {
@@ -2305,8 +2422,9 @@ fn shell_has_secret_print_cmd(cmd: &str) -> bool {
         if sub.is_empty() {
             continue;
         }
+        let discards_stdout = subcommand_discards_stdout_to_dev_null(sub);
         let tokens = split_shell_tokens(sub);
-        if tokens_are_secret_print_cmd(&tokens) || subcommand_has_secret_print_subst(sub) {
+        if (!discards_stdout && tokens_are_secret_print_cmd(&tokens)) || subcommand_has_secret_print_subst(sub) {
             return true;
         }
     }
@@ -2320,14 +2438,12 @@ fn shell_reads_or_writes_secret_file(cmd: &str) -> Option<String> {
             continue;
         }
         let cleaned = not_secret_path().replace_all(sub, "");
-        if keychain_cmd().is_match(&cleaned) {
-            return Some(sub.to_string());
-        }
         if redir_target().captures_iter(&cleaned).any(|c| secret_path().is_match(&c[1])) {
             return Some(sub.to_string());
         }
+        let discards_stdout = subcommand_discards_stdout_to_dev_null(sub);
         let tokens = split_shell_tokens(&cleaned);
-        if tokens_are_secret_print_cmd(&tokens) || subcommand_has_secret_print_subst(sub) {
+        if (!discards_stdout && tokens_are_secret_print_cmd(&tokens)) || subcommand_has_secret_print_subst(sub) {
             return Some(sub.to_string());
         }
         let mut idx = 0;
@@ -2356,6 +2472,9 @@ fn shell_reads_or_writes_secret_file(cmd: &str) -> Option<String> {
         }
         if let Some(base) = cmd_tok {
             if is_shell_rw_cmd(base) {
+                if discards_stdout && is_shell_stdout_only_read_cmd(base) {
+                    continue;
+                }
                 let rest_tokens = &tokens[idx..];
                 if is_piped && is_pattern_only_piped_filter(base, rest_tokens) {
                     continue;
@@ -5948,6 +6067,53 @@ mod tests {
             assert!(kinds(tool, input).contains(&Kind::SecretFile), "expected SecretFile for ({tool}, {input})");
         }
         assert!(Kind::SecretFile.label().contains("secret file"));
+    }
+
+    #[test]
+    fn secret_file_ignores_inert_strings_and_dev_null_existence_checks() {
+        // Inert strings and stdout-discarded existence checks must NOT trigger SecretFile.
+        for cmd in [
+            "printf '%s\\n' 'security find-generic-password -s demo'",
+            "printf 'security find-generic-password -s demo\\n'",
+            "echo 'security find-generic-password -s demo'",
+            "echo \"security dump-keychain\"",
+            "rg 'security find-generic-password' src/main.rs",
+            "security find-generic-password -s demo >/dev/null 2>&1",
+            "security find-generic-password -s demo > /dev/null 2>&1",
+            "security find-generic-password -s demo 1>/dev/null 2>&1",
+            "security find-generic-password -s demo &>/dev/null",
+            "security find-internet-password -s demo >/dev/null 2>&1",
+            "security find-generic-password --help",
+            "grep -q API_KEY .env >/dev/null 2>&1",
+            "cat .env >/dev/null 2>&1",
+            "sh -c 'security find-generic-password -s demo >/dev/null 2>&1'",
+        ] {
+            assert!(
+                !kinds("Bash", cmd).contains(&Kind::SecretFile),
+                "unexpected SecretFile false positive for: {cmd}"
+            );
+        }
+
+        // Real keychain reads, stderr-only redirects, command substitutions, and writes must still trigger SecretFile.
+        for cmd in [
+            "security find-generic-password -s demo",
+            "security find-generic-password -s demo -w",
+            "/usr/bin/security find-generic-password -s demo -w",
+            "security find-generic-password -s demo 2>/dev/null",
+            "security find-generic-password -s \">/dev/null\" -w",
+            "security find-generic-password -s demo -w >/dev/null >/tmp/out.txt",
+            "security dump-keychain",
+            "sh -c 'security find-generic-password -s demo -w'",
+            "echo \"$(security find-generic-password -s demo -w)\"",
+            "cp .env /tmp/copied >/dev/null 2>&1",
+            "sed -i '' 's/a/b/' .env >/dev/null 2>&1",
+            "source .env >/dev/null 2>&1",
+        ] {
+            assert!(
+                kinds("Bash", cmd).contains(&Kind::SecretFile),
+                "expected SecretFile detection for: {cmd}"
+            );
+        }
     }
 
     #[test]
