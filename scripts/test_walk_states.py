@@ -43,7 +43,10 @@ args = sys.argv[1:]
 if "--version" in args:
     print("ward 0.1.11-test")
 elif not args or args[0] != "audit":
+    cmd = args[0] if args else ""
+    print(f"ward: unknown command '{cmd}'", file=sys.stderr)
     print("Usage: ward audit [--days N] [--since-last] [--share] [--json]")
+    sys.exit(2)
 elif "--json" in args and "--since-last" in args:
     home = pathlib.Path(os.environ["HOME"])
     cp = home / ".local/state/ward/last-audit.json"
@@ -68,10 +71,25 @@ elif "--json" in args:
     print(json.dumps({"sessions": 1, "counts": {"secret_files": 0, "destructive": 0}}))
 else:
     home = pathlib.Path(os.environ["HOME"])
-    has_any = any((home / rel).is_dir() and any((home / rel).rglob("*.jsonl")) for rel in (".claude/projects", ".codex/sessions"))
-    if not has_any:
+    files = [p for rel in (".claude/projects", ".codex/sessions") if (home / rel).is_dir() for p in (home / rel).rglob("*.jsonl")]
+    if not files:
         print("ward audit · last 7 days · no Claude Code or Codex sessions found")
         print("Older history? Try: ward audit --days 365")
+        sys.exit(0)
+    malformed = 0
+    valid = 0
+    for p in files:
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                json.loads(line)
+                valid += 1
+            except Exception:
+                malformed += 1
+    if malformed and not valid:
+        print("ward audit · last 7 days · no Claude Code or Codex sessions found")
+        print(f"Note: skipped {malformed} malformed JSONL line while reading session logs.")
         sys.exit(0)
     print("Read-only. Nothing left this Mac.")
     print("  x 1 agent actions that named a secret file")
@@ -166,6 +184,59 @@ for a in sys.argv[1:]:
             self.assertNotEqual(res.returncode, 0)
             lines = _extract_step_lines(res.stdout)
             self.assertTrue(lines["error-state"].startswith("FAIL\terror-state\t"))
+
+    def test_error_state_fails_when_human_output_omits_skipped_notice(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-err-no-skip-") as td:
+            bad_err = GOOD_WARD_BODY.replace(
+                'print(f"Note: skipped {malformed} malformed JSONL line while reading session logs.")',
+                'pass',
+            )
+            res = self._run_walk(pathlib.Path(td), bad_err)
+            self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
+            lines = _extract_step_lines(res.stdout)
+            self.assertIn("error-state", lines, msg=f"stdout={res.stdout!r}")
+            self.assertTrue(lines["error-state"].startswith("FAIL\terror-state\t"), msg=lines["error-state"])
+
+    def test_error_state_fails_when_unknown_subcommand_exits_zero_or_lacks_stderr_or_usage(self) -> None:
+        cases = (
+            (
+                "exit-zero",
+                'sys.exit(2)',
+                'sys.exit(0)',
+            ),
+            (
+                "empty-stderr",
+                'print(f"ward: unknown command \'{cmd}\'", file=sys.stderr)',
+                'pass',
+            ),
+            (
+                "missing-usage",
+                'print("Usage: ward audit [--days N] [--since-last] [--share] [--json]")',
+                'pass',
+            ),
+        )
+        for label, old, new in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-err-{label}-") as td:
+                    bad_err = GOOD_WARD_BODY.replace(old, new, 1)
+                    self.assertNotEqual(bad_err, GOOD_WARD_BODY)
+                    res = self._run_walk(pathlib.Path(td), bad_err)
+                    self.assertNotEqual(res.returncode, 0, msg=f"case={label} stdout={res.stdout!r}")
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertIn("error-state", lines, msg=f"stdout={res.stdout!r}")
+                    self.assertTrue(lines["error-state"].startswith("FAIL\terror-state\t"), msg=lines["error-state"])
+
+    def test_error_state_accepts_combined_stderr_error_and_usage(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ward-test-err-stderr-usage-") as td:
+            stderr_usage = GOOD_WARD_BODY.replace(
+                'print(f"ward: unknown command \'{cmd}\'", file=sys.stderr)\n    print("Usage: ward audit [--days N] [--since-last] [--share] [--json]")',
+                'print(f"ward: unknown command \'{cmd}\'. Usage: ward audit [--days N] [--since-last] [--share] [--json]", file=sys.stderr)',
+            )
+            self.assertNotEqual(stderr_usage, GOOD_WARD_BODY)
+            res = self._run_walk(pathlib.Path(td), stderr_usage)
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            self.assertTrue(lines["error-state"].startswith("OK\terror-state\t"), msg=lines["error-state"])
 
     def test_walk_subprocess_receives_env_timeout_table(self) -> None:
         def invoke() -> None:

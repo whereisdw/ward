@@ -42,6 +42,7 @@ DEFAULT_MAX_CHECKOUT_LINK_LINE = 15
 NON_TTY_PROGRESS_INTERVAL_MS = 2000
 DEFAULT_SHOT_TIMEOUT = 30.0
 DEFAULT_AUDIT_TIMEOUT = 120.0
+DEFAULT_BUY_RENDER_TIMEOUT = 8.0
 ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_SHOT_DIR = REPO_ROOT / ".walk-shots"
@@ -198,6 +199,10 @@ def _screenshot_timeout() -> float:
 
 def _audit_timeout() -> float:
     return _positive_float_env("WARD_WALK_AUDIT_TIMEOUT", DEFAULT_AUDIT_TIMEOUT)
+
+
+def _buy_render_timeout() -> float:
+    return _positive_float_env("WARD_WALK_BUY_RENDER_TIMEOUT", DEFAULT_BUY_RENDER_TIMEOUT)
 
 
 def _has_valid_png(path: pathlib.Path) -> bool:
@@ -366,6 +371,20 @@ BUY_CLICK_INTERACTION_JS = (
 PAGE_STATE_JS = (
     "({ url: location.href, title: document.title || '', "
     "text: (document.body && typeof document.body.innerText === 'string') ? document.body.innerText : '' })"
+)
+
+CHECKOUT_RENDER_STATE_JS = (
+    "(() => {"
+    "  const parts = [];"
+    "  if (document.body && typeof document.body.innerText === 'string') parts.push(document.body.innerText);"
+    "  for (const frame of document.querySelectorAll('iframe')) {"
+    "    try {"
+    "      const doc = frame.contentDocument;"
+    "      if (doc && doc.body && typeof doc.body.innerText === 'string') parts.push(doc.body.innerText);"
+    "    } catch (_e) {}"
+    "  }"
+    "  return { url: location.href, title: document.title || '', text: parts.join('\\n') };"
+    "})()"
 )
 
 
@@ -749,13 +768,70 @@ def walk_landing_copy_interaction(url: str, *, timeout: float | None = None) -> 
     return _run_cdp_session(browser, 1280, 900, effective_timeout, _do_copy, op_name="CDP landing copy interaction")
 
 
+def _wait_for_checkout_render(
+    call: Callable[..., dict],
+    session_id: str,
+    fallback_url: str,
+    render_timeout: float,
+) -> tuple[str, dict[str, list[str]], list[str]]:
+    """Poll checkout DOM (and accessible iframes) until price and payment methods render."""
+    deadline = time.monotonic() + render_timeout
+    dest_url = fallback_url
+    last_prices: dict[str, list[str]] = {}
+    last_payments: list[str] = []
+    while True:
+        try:
+            state_res = call(
+                "Runtime.evaluate",
+                {"expression": CHECKOUT_RENDER_STATE_JS, "returnByValue": True},
+                sid=session_id,
+            )
+        except RuntimeError as exc:
+            msg = str(exc).lower()
+            if (
+                "execution context was destroyed" in msg
+                or "cannot find context" in msg
+                or "inspected target navigated" in msg
+            ) and time.monotonic() < deadline:
+                time.sleep(0.05)
+                continue
+            raise
+        state = (state_res.get("result") or {}).get("value") or {}
+        if isinstance(state, dict):
+            dest_url = str(state.get("url") or dest_url)
+            title = str(state.get("title") or "")
+            text = str(state.get("text") or "")
+        else:
+            title = ""
+            text = ""
+        if "/login" in urllib.parse.urlparse(dest_url).path.lower() or GATE_RE.search(f"{title} {text}"):
+            raise RuntimeError(f"stopped: login or human verification gate at {dest_url}")
+        last_prices = extract_prices_by_currency(text)
+        last_payments = extract_payment_methods(text)
+        if last_prices and last_payments:
+            return dest_url, last_prices, last_payments
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            missing: list[str] = []
+            if not last_prices:
+                missing.append("price")
+            if not last_payments:
+                missing.append("payment methods")
+            raise RuntimeError(
+                f"checkout did not finish rendering {' and '.join(missing)} within {render_timeout:g}s at {dest_url}"
+            )
+        time.sleep(min(0.05, remaining))
+
+
 def walk_pre_checkout_buy_interaction(url: str, *, timeout: float | None = None) -> dict[str, Any] | None:
     """Click Buy button on pre-checkout page via CDP, verify checkout transition, stop before payment."""
     browser = find_browser()
     if not browser or not _use_cdp_for_interactions(browser) or _is_missing_synthetic_file_url(url):
         return None
     shot_path = _shot_path_for("pre-checkout-buy")
-    effective_timeout = _screenshot_timeout() if timeout is None else timeout
+    render_timeout = _buy_render_timeout()
+    base_timeout = _screenshot_timeout() if timeout is None else timeout
+    effective_timeout = max(base_timeout, render_timeout + 5.0) if timeout is None else timeout
 
     def _do_buy(call: Callable[..., dict], wait_for_load: Callable[[], None], session_id: str) -> dict[str, Any]:
         nav = call("Page.navigate", {"url": url}, sid=session_id)
@@ -783,17 +859,7 @@ def walk_pre_checkout_buy_interaction(url: str, *, timeout: float | None = None)
             ):
                 wait_for_load()
                 react_ms = int((time.monotonic() - t_click) * 1000)
-                state_res = call(
-                    "Runtime.evaluate",
-                    {"expression": PAGE_STATE_JS, "returnByValue": True},
-                    sid=session_id,
-                )
-                state = (state_res.get("result") or {}).get("value") or {}
-                dest_url = str(state.get("url") or url) if isinstance(state, dict) else url
-                title = str(state.get("title") or "") if isinstance(state, dict) else ""
-                text = str(state.get("text") or "") if isinstance(state, dict) else ""
-                if "/login" in urllib.parse.urlparse(dest_url).path.lower() or GATE_RE.search(f"{title} {text}"):
-                    raise RuntimeError(f"stopped: login or human verification gate at {dest_url}") from exc
+                dest_url, _, _ = _wait_for_checkout_render(call, session_id, url, render_timeout)
                 _save_cdp_screenshot(call, session_id, shot_path)
                 return {
                     "button": "Buy",
@@ -813,11 +879,14 @@ def walk_pre_checkout_buy_interaction(url: str, *, timeout: float | None = None)
         dest_url = str(value.get("url") or url)
         if "/login" in urllib.parse.urlparse(dest_url).path.lower():
             raise RuntimeError(f"stopped: login or human verification gate at {dest_url}")
+        rendered_url, _, _ = _wait_for_checkout_render(call, session_id, dest_url, render_timeout)
+        mode = str(value.get("mode") or "modal")
+        final_url = rendered_url if mode == "redirect" else dest_url
         _save_cdp_screenshot(call, session_id, shot_path)
         return {
             "button": str(value.get("button") or "Buy"),
-            "mode": str(value.get("mode") or "modal"),
-            "url": dest_url,
+            "mode": mode,
+            "url": final_url,
             "react_ms": int(value.get("react_ms") or 0),
             "shot": shot_path,
         }
@@ -1837,7 +1906,7 @@ def main() -> None:
             shot_ms = int((time.monotonic() - t_shot) * 1000)
             emit("empty-state", ms, 1, f"clean empty-state guidance shown for 0 sessions (rc=0), shot_ms={shot_ms}ms, shot={empty_shot}")
 
-        # 7. Error-state (malformed JSONL + unknown subcommand -> no panic, clear usage)
+        # 7. Error-state (malformed JSONL + unknown subcommand -> no panic, skipped notice, non-zero + usage)
         t0 = time.monotonic()
         with tempfile.TemporaryDirectory(prefix="ward-err-") as err_home:
             err_env = dict(env)
@@ -1852,6 +1921,13 @@ def main() -> None:
                 text=True,
                 timeout=15,
             )
+            bad_human_run = subprocess.run(
+                [str(ward_bin), "audit", "--days", "7"],
+                env=err_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
             unk_run = subprocess.run(
                 [str(ward_bin), "not-a-command"],
                 env=err_env,
@@ -1860,15 +1936,39 @@ def main() -> None:
                 timeout=15,
             )
             ms = int((time.monotonic() - t0) * 1000)
+            bad_human_low = bad_human_run.stdout.lower()
+            has_skipped_notice = "skipped" in bad_human_low and any(
+                tok in bad_human_low for tok in ("malformed", "jsonl", "corrupt")
+            )
+            unk_stderr_low = unk_run.stderr.strip().lower()
+            has_unk_stderr_err = bool(unk_stderr_low) and any(
+                tok in unk_stderr_low for tok in ("unknown", "error", "invalid", "unexpected", "unrecognized", "not-a-command")
+            )
+            has_unk_usage = "Usage: ward audit" in (unk_run.stdout + unk_run.stderr)
             if (
                 bad_run.returncode != 0
-                or "panicked at" in (bad_run.stderr + unk_run.stderr)
-                or "Usage: ward audit" not in unk_run.stdout
+                or bad_human_run.returncode != 0
+                or not has_skipped_notice
+                or "panicked at" in (bad_run.stderr + bad_human_run.stderr + unk_run.stderr)
+                or unk_run.returncode == 0
+                or not has_unk_stderr_err
+                or not has_unk_usage
             ):
-                emit("error-state", ms, 1, f"unexpected error-state behavior (bad_rc={bad_run.returncode}, unk_rc={unk_run.returncode})", ok=False)
+                emit(
+                    "error-state",
+                    ms,
+                    1,
+                    f"unexpected error-state behavior (bad_rc={bad_run.returncode}, bad_human_rc={bad_human_run.returncode}, skipped_notice={has_skipped_notice}, unk_rc={unk_run.returncode}, unk_stderr_err={has_unk_stderr_err}, unk_usage={has_unk_usage})",
+                    ok=False,
+                )
             t_shot = time.monotonic()
             try:
-                err_screen = f"$ ward audit --days 7 --json\n{bad_run.stdout}\n$ ward not-a-command\n{unk_run.stdout}"
+                unk_combined = "\n".join(s for s in (unk_run.stderr.strip(), unk_run.stdout.strip()) if s)
+                err_screen = (
+                    f"$ ward audit --days 7 --json\n{bad_run.stdout}\n"
+                    f"$ ward audit --days 7\n{bad_human_run.stdout}\n"
+                    f"$ ward not-a-command\n{unk_combined}"
+                )
                 err_shot = capture_terminal_screenshot(
                     "error-state",
                     "ward audit error-state (corrupt JSONL + unknown subcommand)",
@@ -1878,7 +1978,12 @@ def main() -> None:
             except Exception as e:
                 emit("error-state", ms, 1, f"screenshot failed: {e}", ok=False)
             shot_ms = int((time.monotonic() - t_shot) * 1000)
-            emit("error-state", ms, 1, f"malformed JSONL skipped cleanly & unknown subcommand prints usage without panic, shot_ms={shot_ms}ms, shot={err_shot}")
+            emit(
+                "error-state",
+                ms,
+                1,
+                f"malformed JSONL skipped cleanly with human notice & unknown subcommand exits {unk_run.returncode} with stderr error + usage without panic, shot_ms={shot_ms}ms, shot={err_shot}",
+            )
 
 
 if __name__ == "__main__":

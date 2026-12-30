@@ -77,7 +77,47 @@ CHECKOUT_DEST_HTML = (
     "<!doctype html><html><head><title>Checkout — Lidnight Pro</title></head><body>"
     "<h1>Complete your purchase</h1>"
     "<p>Lidnight Pro · $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
     "<form><input type='email' name='email'><input name='card' placeholder='Card number'></form>"
+    "</body></html>"
+)
+BUY_DELAYED_REDIRECT_HTML = (
+    "<!doctype html><html><head><title>Buy Lidnight Pro</title></head><body>"
+    "<h1>Buy Lidnight Pro</h1>"
+    "<p>One-time purchase: $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "<a id='buy-btn' href='/checkout-delayed' data-checkout-mode='redirect'>Buy Lidnight Pro</a>"
+    "</body></html>"
+)
+CHECKOUT_DELAYED_HTML = (
+    "<!doctype html><html><head><title>Checkout — Lidnight Pro</title></head>"
+    "<body data-skeleton-polls='3'>"
+    "<h1>Complete your purchase</h1>"
+    "<p>Lidnight Pro · $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "</body></html>"
+)
+BUY_SKELETON_REDIRECT_HTML = (
+    "<!doctype html><html><head><title>Buy Lidnight Pro</title></head><body>"
+    "<h1>Buy Lidnight Pro</h1>"
+    "<p>One-time purchase: $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "<a id='buy-btn' href='/checkout-skeleton' data-checkout-mode='redirect'>Buy Lidnight Pro</a>"
+    "</body></html>"
+)
+CHECKOUT_SKELETON_HTML = (
+    "<!doctype html><html><head><title>Checkout — Lidnight Pro</title></head>"
+    "<body data-stay-skeleton='1'>"
+    "<h1>Loading checkout...</h1>"
+    "<div class='skeleton'></div>"
+    "</body></html>"
+)
+BUY_DELAYED_MODAL_HTML = (
+    "<!doctype html><html><head><title>Buy Lidnight Pro</title></head><body>"
+    "<h1>Buy Lidnight Pro</h1>"
+    "<p>One-time purchase: $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "<button type='button' id='buy-btn' data-checkout-mode='modal' data-modal-skeleton-polls='3'>Buy Lidnight Pro</button>"
     "</body></html>"
 )
 
@@ -144,7 +184,10 @@ args = sys.argv[1:]
 if "--version" in args:
     print("ward 0.1.70-test")
 elif not args or args[0] != "audit":
+    cmd = args[0] if args else ""
+    print(f"ward: unknown command '{{cmd}}'", file=sys.stderr)
     print("Usage: ward audit [--days N] [--since-last] [--share] [--json]")
+    sys.exit(2)
 elif "--json" in args:
     cp = pathlib.Path(os.environ["HOME"]) / ".local/state/ward/last-audit.json"
     prev = json.loads(cp.read_text(encoding="utf-8"))["iso"] if cp.is_file() else None
@@ -162,9 +205,24 @@ elif "--json" in args:
     }}))
 else:
     home = pathlib.Path(os.environ["HOME"])
-    has_any = any((home / rel).is_dir() and any((home / rel).rglob("*.jsonl")) for rel in (".claude/projects", ".codex/sessions"))
-    if not has_any:
+    files = [p for rel in (".claude/projects", ".codex/sessions") if (home / rel).is_dir() for p in (home / rel).rglob("*.jsonl")]
+    if not files:
         print("no Claude Code or Codex sessions found")
+        sys.exit(0)
+    malformed = 0
+    valid = 0
+    for p in files:
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                json.loads(line)
+                valid += 1
+            except Exception:
+                malformed += 1
+    if malformed and not valid:
+        print("ward audit · last 7 days · no Claude Code or Codex sessions found")
+        print(f"Note: skipped {{malformed}} malformed JSONL line while reading session logs.")
         sys.exit(0)
     print("ward audit · last 7 days · 1 sessions · 2 agent actions")
     print("Read-only. Nothing left this Mac.")
@@ -175,11 +233,22 @@ else:
     )
 
 
-def _make_mock_cdp_interaction_browser(tmp: pathlib.Path) -> pathlib.Path:
+def _make_mock_cdp_interaction_browser(
+    tmp: pathlib.Path,
+    *,
+    trace_path: pathlib.Path | None = None,
+) -> pathlib.Path:
+    trace_literal = repr(str(trace_path)) if trace_path is not None else "None"
     return _make_exec(
         tmp / "mock-cdp-interactions.py",
         f"""#!{sys.executable}
 import json, os, pathlib, re, sys, urllib.parse, urllib.request
+
+TRACE_PATH = {trace_literal}
+def log_trace(event):
+    if TRACE_PATH:
+        with open(TRACE_PATH, "a", encoding="utf-8") as f:
+            f.write(event + "\\n")
 
 args = sys.argv[1:]
 if "--remote-debugging-pipe" not in args:
@@ -193,6 +262,8 @@ def send(obj):
 
 current_url = "about:blank"
 current_html = ""
+checkout_polls = 0
+skeleton_polls_needed = 0
 buf = bytearray()
 
 while True:
@@ -220,6 +291,8 @@ while True:
             send({{"id": mid, "sessionId": sid, "result": {{}}}})
         elif method == "Page.navigate":
             current_url = params.get("url") or ""
+            checkout_polls = 0
+            skeleton_polls_needed = 0
             try:
                 with urllib.request.urlopen(current_url, timeout=5) as resp:
                     current_html = resp.read().decode("utf-8", errors="replace")
@@ -242,30 +315,44 @@ while True:
                     val = {{"ok": False, "button": "Buy Lidnight Pro", "react_ms": 45, "error": "Buy button click produced no checkout transition"}}
                     send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "object", "value": val}}}}}})
                 elif "data-checkout-mode='redirect'" in current_html:
-                    dest_url = urllib.parse.urljoin(current_url, "/checkout")
+                    href_m = re.search(r"id='buy-btn'[^>]*href='([^']+)'", current_html)
+                    dest_path = href_m.group(1) if href_m else "/checkout"
+                    dest_url = urllib.parse.urljoin(current_url, dest_path)
                     current_url = dest_url
+                    checkout_polls = 0
                     try:
                         with urllib.request.urlopen(current_url, timeout=5) as resp:
                             current_html = resp.read().decode("utf-8", errors="replace")
                     except Exception:
                         current_html = ""
+                    polls_m = re.search(r"data-skeleton-polls='(\\d+)'", current_html)
+                    skeleton_polls_needed = int(polls_m.group(1)) if polls_m else 0
                     send({{"id": mid, "sessionId": sid, "error": {{"code": -32000, "message": "Execution context was destroyed."}}}})
                     send({{"method": "Page.loadEventFired", "sessionId": sid, "params": {{"timestamp": 2.0}}}})
                 elif "data-checkout-mode='modal'" in current_html:
+                    checkout_polls = 0
+                    polls_m = re.search(r"data-modal-skeleton-polls='(\\d+)'", current_html)
+                    skeleton_polls_needed = int(polls_m.group(1)) if polls_m else 0
                     val = {{"ok": True, "button": "Buy Lidnight Pro", "mode": "modal", "url": current_url, "react_ms": 19}}
                     send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "object", "value": val}}}}}})
                 else:
                     val = {{"ok": False, "error": "missing Buy button on pre-checkout page"}}
                     send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "object", "value": val}}}}}})
             elif "location.href" in expr and "document.title" in expr:
+                checkout_polls += 1
+                log_trace(f"poll:{{checkout_polls}}")
                 title_m = re.search(r"<title>(.*?)</title>", current_html, re.I | re.S)
-                text = " ".join(re.sub(r"<[^>]+>", " ", current_html).split())
+                if "data-stay-skeleton='1'" in current_html or (skeleton_polls_needed > 0 and checkout_polls < skeleton_polls_needed):
+                    text = "Loading checkout..."
+                else:
+                    text = " ".join(re.sub(r"<[^>]+>", " ", current_html).split())
                 val = {{"url": current_url, "title": title_m.group(1) if title_m else "", "text": text}}
                 send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "object", "value": val}}}}}})
             else:
                 text = " ".join(re.sub(r"<[^>]+>", " ", current_html).split())
                 send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "string", "value": text}}}}}})
         elif method == "Page.captureScreenshot":
+            log_trace(f"screenshot:polls={{checkout_polls}}")
             send({{"id": mid, "sessionId": sid, "result": {{"data": {VALID_PNG_B64!r}}}}})
         elif method == "Browser.close":
             send({{"id": mid, "result": {{}}}})
@@ -293,9 +380,11 @@ class WalkInteractionsTests(unittest.TestCase):
         *,
         buy_url: str | None = None,
         landing_only: bool = False,
+        extra_env: dict[str, str] | None = None,
+        trace_path: pathlib.Path | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], pathlib.Path]:
         shot_dir = tmp / "shots"
-        browser = _make_mock_cdp_interaction_browser(tmp)
+        browser = _make_mock_cdp_interaction_browser(tmp, trace_path=trace_path)
         env = dict(os.environ)
         env["WARD_WALK_REPO_URL"] = landing_url
         env["WARD_WALK_BROWSER"] = str(browser)
@@ -311,6 +400,8 @@ class WalkInteractionsTests(unittest.TestCase):
             fake_ward = _make_fake_ward(tmp, buy_url)
             env["WARD_BIN"] = str(fake_ward)
             env.pop("WARD_WALK_LANDING_ONLY", None)
+        if extra_env:
+            env.update(extra_env)
         res = subprocess.run(
             [sys.executable, str(WALK_SCRIPT)],
             env=env,
@@ -441,6 +532,76 @@ class WalkInteractionsTests(unittest.TestCase):
                 os.environ.pop("WARD_WALK_CDP_INTERACTIONS", None)
             else:
                 os.environ["WARD_WALK_CDP_INTERACTIONS"] = old
+
+    def test_pre_checkout_buy_waits_for_delayed_checkout_render_before_screenshot(self) -> None:
+        routes = {
+            "/": LANDING_OK_HTML,
+            "/en/buy-delayed/": BUY_DELAYED_REDIRECT_HTML,
+            "/checkout-delayed": CHECKOUT_DELAYED_HTML,
+            "/en/buy-delayed-modal/": BUY_DELAYED_MODAL_HTML,
+        }
+        cases = (
+            ("redirect", "/en/buy-delayed/?from=ward-audit"),
+            ("modal", "/en/buy-delayed-modal/?from=ward-audit"),
+        )
+        with _LocalWalkServer(routes) as srv:
+            for label, buy_path in cases:
+                with self.subTest(case=label):
+                    with tempfile.TemporaryDirectory(prefix=f"ward-int-buy-wait-{label}-") as td:
+                        tmp = pathlib.Path(td)
+                        trace_path = tmp / "cdp-trace.log"
+                        res, shot_dir = self._run_walk(
+                            tmp,
+                            f"{srv.base_url}/",
+                            buy_url=f"{srv.base_url}{buy_path}",
+                            extra_env={"WARD_WALK_BUY_RENDER_TIMEOUT": "2.0"},
+                            trace_path=trace_path,
+                        )
+                        self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}\nstderr={res.stderr!r}")
+                        lines = _extract_step_lines(res.stdout)
+                        self.assertTrue(lines["pre-checkout-buy"].startswith("OK\tpre-checkout-buy\t"), msg=lines["pre-checkout-buy"])
+                        self._assert_shot(lines["pre-checkout-buy"], shot_dir, "pre-checkout-buy-")
+                        events = trace_path.read_text(encoding="utf-8").splitlines()
+                        self.assertIn("poll:3", events, msg=f"expected polling until checkout rendered, trace={events!r}")
+                        self.assertIn("screenshot:polls=3", events, msg=f"expected screenshot after render, trace={events!r}")
+
+    def test_pre_checkout_buy_fails_when_checkout_stays_skeleton_past_render_timeout(self) -> None:
+        routes = {
+            "/": LANDING_OK_HTML,
+            "/en/buy-skeleton/": BUY_SKELETON_REDIRECT_HTML,
+            "/checkout-skeleton": CHECKOUT_SKELETON_HTML,
+        }
+        with _LocalWalkServer(routes) as srv, tempfile.TemporaryDirectory(prefix="ward-int-buy-skel-") as td:
+            res, shot_dir = self._run_walk(
+                pathlib.Path(td),
+                f"{srv.base_url}/",
+                buy_url=f"{srv.base_url}/en/buy-skeleton/?from=ward-audit",
+                extra_env={"WARD_WALK_BUY_RENDER_TIMEOUT": "0.25"},
+            )
+            self.assertEqual(res.returncode, 1, msg=f"stdout={res.stdout!r}\nstderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            self.assertIn("pre-checkout-buy", lines, msg=f"stdout={res.stdout!r}")
+            self.assertTrue(lines["pre-checkout-buy"].startswith("FAIL\tpre-checkout-buy\t"), msg=lines["pre-checkout-buy"])
+            self.assertFalse(list(shot_dir.glob("pre-checkout-buy-*.png")), msg="skeleton screenshot should not be saved")
+
+    def test_buy_render_timeout_default_and_env_override(self) -> None:
+        mod = load_walk_module()
+        self.assertEqual(mod.DEFAULT_BUY_RENDER_TIMEOUT, 8.0)
+        old = os.environ.get("WARD_WALK_BUY_RENDER_TIMEOUT")
+        try:
+            os.environ.pop("WARD_WALK_BUY_RENDER_TIMEOUT", None)
+            self.assertEqual(mod._buy_render_timeout(), 8.0)
+            os.environ["WARD_WALK_BUY_RENDER_TIMEOUT"] = "1.5"
+            self.assertEqual(mod._buy_render_timeout(), 1.5)
+            os.environ["WARD_WALK_BUY_RENDER_TIMEOUT"] = "0"
+            self.assertEqual(mod._buy_render_timeout(), 8.0)
+            os.environ["WARD_WALK_BUY_RENDER_TIMEOUT"] = "bad"
+            self.assertEqual(mod._buy_render_timeout(), 8.0)
+        finally:
+            if old is None:
+                os.environ.pop("WARD_WALK_BUY_RENDER_TIMEOUT", None)
+            else:
+                os.environ["WARD_WALK_BUY_RENDER_TIMEOUT"] = old
 
     def test_interactions_subprocess_receives_env_timeout(self) -> None:
         def invoke() -> None:
