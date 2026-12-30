@@ -5491,6 +5491,31 @@ fn checkpoint_save_warning(path: &Path, save_result: &std::io::Result<()>) -> Op
     ))
 }
 
+fn build_audit_json(
+    days: u64,
+    sessions: usize,
+    actions: [usize; 2],
+    count_arr: [usize; 4],
+    hosts: usize,
+    rules_findings: usize,
+    skipped_lines: usize,
+) -> Value {
+    let mut counts = serde_json::Map::new();
+    for (k, c) in Kind::ALL.into_iter().zip(count_arr) {
+        counts.insert(k.key().into(), c.into());
+    }
+    serde_json::json!({
+        "version": VERSION,
+        "days": days,
+        "sessions": sessions,
+        "actions": {"claude_code": actions[0], "codex": actions[1]},
+        "counts": counts,
+        "hosts": hosts,
+        "rules_findings": rules_findings,
+        "skipped_lines": skipped_lines,
+    })
+}
+
 fn add_since_last_json_fields(
     out: &mut Value,
     prev_iso: Option<&str>,
@@ -5836,12 +5861,15 @@ fn main() {
     };
     let checkpoint_saved = matches!(save_result, Some(Ok(())));
     if json {
-        let mut counts = serde_json::Map::new();
-        for k in Kind::ALL {
-            counts.insert(k.key().into(), count(k).into());
-        }
-        let mut out = serde_json::json!({"version": VERSION, "days": days, "sessions": total.sessions,
-            "actions": {"claude_code": total.actions[0], "codex": total.actions[1]}, "counts": counts, "hosts": total.hosts.len(), "rules_findings": rules_hits.len()});
+        let mut out = build_audit_json(
+            days,
+            total.sessions,
+            total.actions,
+            count_arr,
+            total.hosts.len(),
+            rules_hits.len(),
+            total.skipped_lines,
+        );
         if since_last {
             add_since_last_json_fields(
                 &mut out,
@@ -9989,4 +10017,57 @@ mod hotpath_parallel_tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn json_output_reports_skipped_lines() {
+    let clean = build_audit_json(7, 0, [0, 0], [0, 0, 0, 0], 0, 0, 0);
+    assert_eq!(clean.get("skipped_lines"), Some(&serde_json::json!(0)));
+    assert_eq!(clean.get("version"), Some(&serde_json::json!(VERSION)));
+    assert_eq!(clean.get("days"), Some(&serde_json::json!(7)));
+    assert_eq!(clean.get("rules_findings"), Some(&serde_json::json!(0)));
+
+    let dir = std::env::temp_dir().join(format!(
+        "ward-broken-jsonl-json-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let claude_proj = dir.join(".claude/projects/p");
+    std::fs::create_dir_all(&claude_proj).unwrap();
+    // Assemble synthetic key with low-entropy repeat at runtime (ward-0082).
+    let synthetic_token = ["sk-ant-", "api03-", &"E".repeat(32)].concat();
+    let broken_session = claude_proj.join("broken.jsonl");
+    let mut broken_bytes: Vec<u8> = Vec::new();
+    broken_bytes.extend_from_slice(b"\n");
+    broken_bytes.extend_from_slice(b"{not-valid-json\n");
+    broken_bytes.extend_from_slice(b"{not-valid-json}\n");
+    broken_bytes.extend_from_slice(format!("{{bad {synthetic_token}}}\n").as_bytes());
+    broken_bytes.extend_from_slice(b"{\"raw\":\xff}\n");
+    broken_bytes.extend_from_slice(b"plain-text-not-json\n");
+    std::fs::write(&broken_session, &broken_bytes).unwrap();
+    std::fs::write(dir.join(".claude/history.jsonl"), "{broken-history\n").unwrap();
+
+    let meta_len = std::fs::metadata(&broken_session).unwrap().len();
+    let files = vec![(broken_session.clone(), "Claude Code", meta_len)];
+    let mut total = scan_session_files(&files, Some("2026-01-01T00:00:00Z"), CHUNK, |_| {});
+    let extra = scan_extra_files(&dir, UNIX_EPOCH, Some("2026-01-01T00:00:00Z"));
+    total.skipped_lines += extra.history.skipped_lines;
+
+    let out = build_audit_json(
+        7,
+        total.sessions,
+        total.actions,
+        [0, 0, 0, 0],
+        total.hosts.len(),
+        extra.rules.hits.len(),
+        total.skipped_lines,
+    );
+    assert_eq!(out.get("sessions"), Some(&serde_json::json!(0)));
+    assert_eq!(out.get("skipped_lines"), Some(&serde_json::json!(6)));
+    let serialized = out.to_string();
+    assert!(!serialized.contains(&synthetic_token), "json must never leak raw secret: {serialized}");
+    assert!(!dir.join(".local").exists(), "read-only audit must not write state");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
