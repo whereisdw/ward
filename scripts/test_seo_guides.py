@@ -1060,6 +1060,23 @@ class SeoGuideTests(unittest.TestCase):
                 f"(got {loc_to_lastmod[LINUX_INTEL_CARGO_GUIDE_URL]!r})"
             ),
         )
+        for synced_url in (
+            PAGES_URL,
+            f"{PAGES_URL}llms.txt",
+            LLMS_FULL_URL,
+            SECRET_LEAK_GUIDE_URL,
+            f"{PAGES_URL}mise-aqua-ai-agent-audit/",
+            f"{PAGES_URL}claude-code-settings-local-audit/",
+        ):
+            with self.subTest(synced_url=synced_url):
+                self.assertGreaterEqual(
+                    datetime.date.fromisoformat(loc_to_lastmod[synced_url]),
+                    datetime.date(2026, 12, 30),
+                    msg=(
+                        f"sitemap.xml <lastmod> for {synced_url} must be >= 2026-12-30 "
+                        f"(got {loc_to_lastmod[synced_url]!r})"
+                    ),
+                )
 
 
 if __name__ == "__main__":
