@@ -757,6 +757,105 @@ set -eu
 
         assert_subprocess_uses_test_timeout(self, invoke)
 
+    def test_real_install_sh_next_share_omitted_on_skip_audit_and_after_audit_by_default(self) -> None:
+        import hashlib
+        import tarfile
+
+        mod = load_walk_module()
+        install_sh = SCRIPTS_DIR.parent / "install.sh"
+        dist_install = SCRIPTS_DIR.parent / "dist" / "install.sh"
+        if dist_install.is_file():
+            self.assertEqual(dist_install.read_bytes(), install_sh.read_bytes())
+
+        with tempfile.TemporaryDirectory(prefix="ward-test-walk-inst-next-") as td:
+            tmp = pathlib.Path(td)
+            home = tmp / "home"
+            home.mkdir()
+            mock_bin = tmp / "mock-bin"
+            mock_bin.mkdir()
+            dist = tmp / "dist"
+            dist.mkdir()
+
+            fake_ward = _make_exec(
+                dist / "ward",
+                '#!/bin/sh\necho "Scanning 1 session logs (0.0 GB)..." >&2\necho "Read-only. Nothing left this Mac."\n',
+            )
+            tarball = dist / "ward-darwin-arm64.tar.gz"
+            with tarfile.open(tarball, "w:gz") as tf:
+                tf.add(fake_ward, arcname="ward")
+            digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
+            sha_file = dist / "ward-darwin-arm64.tar.gz.sha256"
+            sha_file.write_text(f"{digest}  ward-darwin-arm64.tar.gz\n", encoding="utf-8")
+
+            _make_exec(
+                mock_bin / "uname",
+                '#!/bin/sh\nif [ "$1" = "-s" ]; then echo "Darwin"; else echo "arm64"; fi\n',
+            )
+            _make_exec(
+                mock_bin / "curl",
+                f"""#!/bin/sh
+set -eu
+url=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+case "$url" in
+  *.sha256) cp "{sha_file}" "$out" ;;
+  *) cp "{tarball}" "$out" ;;
+esac
+""",
+            )
+
+            base_env = dict(os.environ)
+            base_env["HOME"] = str(home)
+            base_env["SHELL"] = "/bin/zsh"
+            base_env["PATH"] = f"{mock_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}"
+
+            # 1) WARD_SKIP_AUDIT=1 (walk's real-session install step): Next/Share must not leak into wait-screen stderr.
+            skip_env = dict(base_env)
+            skip_env["WARD_SKIP_AUDIT"] = "1"
+            skip_res = subprocess.run(
+                ["/bin/sh", str(install_sh)],
+                env=skip_env,
+                capture_output=True,
+                text=True,
+                timeout=test_timeout(),
+            )
+            self.assertEqual(skip_res.returncode, 0, msg=f"out={skip_res.stdout!r} err={skip_res.stderr!r}")
+            self.assertNotIn("Next — daily delta check", skip_res.stderr)
+            self.assertNotIn("Share — anonymous 5-line summary", skip_res.stderr)
+            combined_stderr = "\n".join(s for s in (skip_res.stderr, "Scanning 1 session logs (0.0 GB)...\n") if s.strip())
+            wait_lines = mod.parse_progress_lines(combined_stderr)
+            for line in wait_lines:
+                self.assertNotIn("Next — daily delta check", line)
+                self.assertNotIn("Share — anonymous 5-line summary", line)
+
+            # 2) Default run: Next/Share appear after ward audit runs.
+            default_env = dict(base_env)
+            default_env.pop("WARD_SKIP_AUDIT", None)
+            def_res = subprocess.run(
+                ["/bin/sh", str(install_sh)],
+                env=default_env,
+                capture_output=True,
+                text=True,
+                timeout=test_timeout(),
+            )
+            self.assertEqual(def_res.returncode, 0, msg=f"out={def_res.stdout!r} err={def_res.stderr!r}")
+            self.assertIn("Read-only. Nothing left this Mac.", def_res.stdout)
+            self.assertLess(
+                def_res.stderr.index("Scanning 1 session logs (0.0 GB)..."),
+                def_res.stderr.index("Next — daily delta check: ward audit --since-last"),
+            )
+            self.assertLess(
+                def_res.stderr.index("Next — daily delta check: ward audit --since-last"),
+                def_res.stderr.index("Share — anonymous 5-line summary (no paths or secrets): ward audit --share | pbcopy"),
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

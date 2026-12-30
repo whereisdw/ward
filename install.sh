@@ -49,10 +49,10 @@ case ":$PATH:" in
 esac
 if [ "${WARD_SKIP_AUDIT:-0}" != "1" ]; then
   "$HOME/.local/bin/ward" audit
+  echo "Next — daily delta check: ward audit --since-last" >&2
+  echo "Share — anonymous 5-line summary (no paths or secrets): ward audit --share | pbcopy" >&2
 fi
 if [ -n "$path_updated_rc" ]; then
   rc_display="~/${path_updated_rc#"$HOME/"}"
   echo "PATH updated in $rc_display — open a new terminal or run: source $rc_display" >&2
 fi
-echo "Next — daily delta check: ward audit --since-last" >&2
-echo "Share — anonymous 5-line summary (no paths or secrets): ward audit --share | pbcopy" >&2

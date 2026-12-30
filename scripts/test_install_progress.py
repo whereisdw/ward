@@ -95,6 +95,7 @@ class InstallProgressTests(unittest.TestCase):
         fake_ward = _make_exec(
             dist / "ward",
             """#!/bin/sh
+echo "Scanning 1 session logs..." >&2
 echo "Read-only. Nothing left this Mac."
 """,
         )
@@ -261,33 +262,60 @@ esac
             env = self._prepare_mock_env(tmp)
             home = pathlib.Path(env["HOME"])
             env["SHELL"] = "/bin/zsh"
-            env["WARD_SKIP_AUDIT"] = "1"
+            env.pop("WARD_SKIP_AUDIT", None)
             path_parts = [p for p in env["PATH"].split(":") if p != str(home / ".local/bin")]
             env["PATH"] = ":".join(path_parts)
 
+            # Default run: ward audit runs first, then Next/Share and PATH hint appear on stderr.
             rc, out, err = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
             self.assertEqual(rc, 0, msg=f"out={out!r} err={err!r}")
+            self.assertIn("Read-only. Nothing left this Mac.", out)
             self.assertIn("PATH updated in ~/.zshrc", err)
             self.assertIn("source ~/.zshrc", err)
-            self.assertIn("ward audit --since-last", err)
-            self.assertIn("ward audit --share | pbcopy", err)
+            self.assertIn("Next — daily delta check: ward audit --since-last", err)
+            self.assertIn("Share — anonymous 5-line summary (no paths or secrets): ward audit --share | pbcopy", err)
             self.assertNotIn("Add to PATH:", err)
             self.assertNotIn("PATH updated", out)
             self.assertNotIn("--since-last", out)
             self.assertNotIn("--share", out)
-            self.assertLess(err.index("Installing"), err.index("ward audit --since-last"))
-            self.assertLess(err.index("ward audit --since-last"), err.index("ward audit --share | pbcopy"))
+            self.assertLess(err.index("Installing"), err.index("Scanning 1 session logs..."))
+            self.assertLess(err.index("Scanning 1 session logs..."), err.index("Next — daily delta check"))
+            self.assertLess(err.index("Next — daily delta check"), err.index("Share — anonymous 5-line summary"))
 
-            # When ~/.local/bin is already in PATH, skip PATH reload hint but keep next-step lines.
+            # When ~/.local/bin is already in PATH (default run), skip PATH reload hint but keep Next/Share after audit.
             env_in_path = dict(env)
             env_in_path["PATH"] = f"{home / '.local/bin'}:{env['PATH']}"
             rc2, out2, err2 = _stream_run(["/bin/sh", str(INSTALL_SH)], env_in_path)
             self.assertEqual(rc2, 0, msg=f"out={out2!r} err={err2!r}")
+            self.assertIn("Read-only. Nothing left this Mac.", out2)
             self.assertNotIn("PATH updated in", err2)
-            self.assertIn("ward audit --since-last", err2)
-            self.assertIn("ward audit --share | pbcopy", err2)
+            self.assertIn("Next — daily delta check: ward audit --since-last", err2)
+            self.assertIn("Share — anonymous 5-line summary (no paths or secrets): ward audit --share | pbcopy", err2)
             self.assertNotIn("--since-last", out2)
             self.assertNotIn("--share", out2)
+            self.assertLess(err2.index("Scanning 1 session logs..."), err2.index("Next — daily delta check"))
+
+            # WARD_SKIP_AUDIT=1: omit Next/Share from stderr so wait-screen progress stays clean.
+            env_skip = dict(env)
+            env_skip["WARD_SKIP_AUDIT"] = "1"
+            rc3, out3, err3 = _stream_run(["/bin/sh", str(INSTALL_SH)], env_skip)
+            self.assertEqual(rc3, 0, msg=f"out={out3!r} err={err3!r}")
+            self.assertIn("PATH updated in ~/.zshrc", err3)
+            self.assertNotIn("Next — daily delta check", err3)
+            self.assertNotIn("ward audit --since-last", err3)
+            self.assertNotIn("Share — anonymous 5-line summary", err3)
+            self.assertNotIn("ward audit --share | pbcopy", err3)
+            self.assertNotIn("--since-last", out3)
+            self.assertNotIn("--share", out3)
+
+    def test_install_sh_matches_dist_copy_when_present(self) -> None:
+        dist_install = ROOT / "dist" / "install.sh"
+        if dist_install.is_file():
+            self.assertEqual(
+                dist_install.read_bytes(),
+                INSTALL_SH.read_bytes(),
+                msg="dist/install.sh must match install.sh",
+            )
 
 
 if __name__ == "__main__":
