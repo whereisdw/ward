@@ -95,6 +95,7 @@ CHECKOUT_DELAYED_HTML = (
     "<h1>Complete your purchase</h1>"
     "<p>Lidnight Pro · $9.99</p>"
     "<p>Pay with Card or Apple Pay</p>"
+    "<form><input type='email' name='email'><input name='card' placeholder='Card number'></form>"
     "</body></html>"
 )
 BUY_SKELETON_REDIRECT_HTML = (
@@ -118,6 +119,48 @@ BUY_DELAYED_MODAL_HTML = (
     "<p>One-time purchase: $9.99</p>"
     "<p>Pay with Card or Apple Pay</p>"
     "<button type='button' id='buy-btn' data-checkout-mode='modal' data-modal-skeleton-polls='3'>Buy Lidnight Pro</button>"
+    "</body></html>"
+)
+BUY_FEEDBACK_DELAYED_INPUTS_HTML = (
+    "<!doctype html><html><head><title>Buy Lidnight Pro</title></head><body>"
+    "<h1>Buy Lidnight Pro</h1>"
+    "<p>One-time purchase: $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "<a id='buy-btn' href='/checkout-delayed-inputs' data-checkout-mode='redirect' data-buy-feedback='1' data-buy-react-ms='18'>Buy Lidnight Pro</a>"
+    "</body></html>"
+)
+CHECKOUT_DELAYED_INPUTS_HTML = (
+    "<!doctype html><html><head><title>Checkout — Lidnight Pro</title></head>"
+    "<body data-input-polls='3'>"
+    "<h1>Complete your purchase</h1>"
+    "<p>Lidnight Pro · $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "<form><input type='email' name='email'><input name='card' placeholder='Card number'></form>"
+    "</body></html>"
+)
+BUY_NO_INPUTS_REDIRECT_HTML = (
+    "<!doctype html><html><head><title>Buy Lidnight Pro</title></head><body>"
+    "<h1>Buy Lidnight Pro</h1>"
+    "<p>One-time purchase: $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "<a id='buy-btn' href='/checkout-no-inputs' data-checkout-mode='redirect' data-buy-feedback='1' data-buy-react-ms='12'>Buy Lidnight Pro</a>"
+    "</body></html>"
+)
+CHECKOUT_NO_INPUTS_HTML = (
+    "<!doctype html><html><head><title>Checkout — Lidnight Pro</title></head>"
+    "<body data-no-inputs='1'>"
+    "<h1>Complete your purchase</h1>"
+    "<p>Lidnight Pro · $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "<div class='skeleton-inputs'></div>"
+    "</body></html>"
+)
+BUY_SLOW_NO_FEEDBACK_HTML = (
+    "<!doctype html><html><head><title>Buy Lidnight Pro</title></head><body>"
+    "<h1>Buy Lidnight Pro</h1>"
+    "<p>One-time purchase: $9.99</p>"
+    "<p>Pay with Card or Apple Pay</p>"
+    "<a id='buy-btn' href='/checkout' data-checkout-mode='redirect' data-buy-react-ms='180'>Buy Lidnight Pro</a>"
     "</body></html>"
 )
 
@@ -264,6 +307,8 @@ current_url = "about:blank"
 current_html = ""
 checkout_polls = 0
 skeleton_polls_needed = 0
+input_polls_needed = 0
+modal_open = False
 buf = bytearray()
 
 while True:
@@ -293,6 +338,8 @@ while True:
             current_url = params.get("url") or ""
             checkout_polls = 0
             skeleton_polls_needed = 0
+            input_polls_needed = 0
+            modal_open = False
             try:
                 with urllib.request.urlopen(current_url, timeout=5) as resp:
                     current_html = resp.read().decode("utf-8", errors="replace")
@@ -315,11 +362,14 @@ while True:
                     val = {{"ok": False, "button": "Buy Lidnight Pro", "react_ms": 45, "error": "Buy button click produced no checkout transition"}}
                     send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "object", "value": val}}}}}})
                 elif "data-checkout-mode='redirect'" in current_html:
+                    react_m = re.search(r"data-buy-react-ms='(\\d+)'", current_html)
+                    has_feedback = "data-buy-feedback='1'" in current_html
                     href_m = re.search(r"id='buy-btn'[^>]*href='([^']+)'", current_html)
                     dest_path = href_m.group(1) if href_m else "/checkout"
                     dest_url = urllib.parse.urljoin(current_url, dest_path)
                     current_url = dest_url
                     checkout_polls = 0
+                    modal_open = False
                     try:
                         with urllib.request.urlopen(current_url, timeout=5) as resp:
                             current_html = resp.read().decode("utf-8", errors="replace")
@@ -327,13 +377,30 @@ while True:
                         current_html = ""
                     polls_m = re.search(r"data-skeleton-polls='(\\d+)'", current_html)
                     skeleton_polls_needed = int(polls_m.group(1)) if polls_m else 0
-                    send({{"id": mid, "sessionId": sid, "error": {{"code": -32000, "message": "Execution context was destroyed."}}}})
-                    send({{"method": "Page.loadEventFired", "sessionId": sid, "params": {{"timestamp": 2.0}}}})
+                    in_polls_m = re.search(r"data-input-polls='(\\d+)'", current_html)
+                    input_polls_needed = int(in_polls_m.group(1)) if in_polls_m else 0
+                    if has_feedback or react_m:
+                        react_val = int(react_m.group(1)) if react_m else 15
+                        val = {{
+                            "ok": True,
+                            "button": "Buy Lidnight Pro",
+                            "mode": "feedback" if has_feedback else "redirect",
+                            "feedback_changed": has_feedback,
+                            "feedback_after": "Redirecting..." if has_feedback else "Buy Lidnight Pro",
+                            "url": dest_url,
+                            "react_ms": react_val,
+                        }}
+                        send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "object", "value": val}}}}}})
+                    else:
+                        send({{"id": mid, "sessionId": sid, "error": {{"code": -32000, "message": "Execution context was destroyed."}}}})
+                        send({{"method": "Page.loadEventFired", "sessionId": sid, "params": {{"timestamp": 2.0}}}})
                 elif "data-checkout-mode='modal'" in current_html:
                     checkout_polls = 0
+                    modal_open = True
                     polls_m = re.search(r"data-modal-skeleton-polls='(\\d+)'", current_html)
                     skeleton_polls_needed = int(polls_m.group(1)) if polls_m else 0
-                    val = {{"ok": True, "button": "Buy Lidnight Pro", "mode": "modal", "url": current_url, "react_ms": 19}}
+                    input_polls_needed = 0
+                    val = {{"ok": True, "button": "Buy Lidnight Pro", "mode": "modal", "feedback_changed": True, "url": current_url, "react_ms": 19}}
                     send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "object", "value": val}}}}}})
                 else:
                     val = {{"ok": False, "error": "missing Buy button on pre-checkout page"}}
@@ -344,9 +411,24 @@ while True:
                 title_m = re.search(r"<title>(.*?)</title>", current_html, re.I | re.S)
                 if "data-stay-skeleton='1'" in current_html or (skeleton_polls_needed > 0 and checkout_polls < skeleton_polls_needed):
                     text = "Loading checkout..."
+                    payment_inputs = 0
+                    payment_iframes = 0
                 else:
                     text = " ".join(re.sub(r"<[^>]+>", " ", current_html).split())
-                val = {{"url": current_url, "title": title_m.group(1) if title_m else "", "text": text}}
+                    if "data-no-inputs='1'" in current_html or (input_polls_needed > 0 and checkout_polls < input_polls_needed):
+                        payment_inputs = 0
+                        payment_iframes = 0
+                    else:
+                        payment_inputs = 2 if ("<input" in current_html or modal_open) else 0
+                        payment_iframes = 1 if "<iframe" in current_html else 0
+                val = {{
+                    "url": current_url,
+                    "title": title_m.group(1) if title_m else "",
+                    "text": text,
+                    "payment_inputs": payment_inputs,
+                    "payment_iframes": payment_iframes,
+                    "has_payment_inputs": (payment_inputs > 0 or payment_iframes > 0),
+                }}
                 send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "object", "value": val}}}}}})
             else:
                 text = " ".join(re.sub(r"<[^>]+>", " ", current_html).split())
@@ -602,6 +684,88 @@ class WalkInteractionsTests(unittest.TestCase):
                 os.environ.pop("WARD_WALK_BUY_RENDER_TIMEOUT", None)
             else:
                 os.environ["WARD_WALK_BUY_RENDER_TIMEOUT"] = old
+
+    def test_pre_checkout_buy_ready_and_100ms_feedback(self) -> None:
+        mod = load_walk_module()
+        self.assertEqual(mod.DEFAULT_MAX_BUY_REACT_MS, 100)
+        self.assertIn("aria-busy", mod.BUY_CLICK_INTERACTION_JS)
+        self.assertIn("disabled", mod.BUY_CLICK_INTERACTION_JS)
+        self.assertIn("has_payment_inputs", mod.CHECKOUT_RENDER_STATE_JS)
+        self.assertIn("creem", mod.CHECKOUT_RENDER_STATE_JS)
+
+        routes = {
+            "/": LANDING_OK_HTML,
+            "/checkout": CHECKOUT_DEST_HTML,
+            "/en/buy-feedback-delayed-inputs/": BUY_FEEDBACK_DELAYED_INPUTS_HTML,
+            "/checkout-delayed-inputs": CHECKOUT_DELAYED_INPUTS_HTML,
+            "/en/buy-no-inputs/": BUY_NO_INPUTS_REDIRECT_HTML,
+            "/checkout-no-inputs": CHECKOUT_NO_INPUTS_HTML,
+            "/en/buy-slow/": BUY_SLOW_NO_FEEDBACK_HTML,
+        }
+        with _LocalWalkServer(routes) as srv:
+            with self.subTest(case="waits-for-payment-inputs-after-immediate-feedback"):
+                with tempfile.TemporaryDirectory(prefix="ward-int-buy-inputs-") as td:
+                    tmp = pathlib.Path(td)
+                    trace_path = tmp / "cdp-trace.log"
+                    res, shot_dir = self._run_walk(
+                        tmp,
+                        f"{srv.base_url}/",
+                        buy_url=f"{srv.base_url}/en/buy-feedback-delayed-inputs/?from=ward-audit",
+                        extra_env={"WARD_WALK_BUY_RENDER_TIMEOUT": "2.0"},
+                        trace_path=trace_path,
+                    )
+                    self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}\nstderr={res.stderr!r}")
+                    lines = _extract_step_lines(res.stdout)
+                    buy_line = lines["pre-checkout-buy"]
+                    self.assertTrue(buy_line.startswith("OK\tpre-checkout-buy\t"), msg=buy_line)
+                    self.assertIn("react_ms=18ms", buy_line)
+                    self._assert_shot(buy_line, shot_dir, "pre-checkout-buy-")
+                    events = trace_path.read_text(encoding="utf-8").splitlines()
+                    self.assertIn("poll:3", events, msg=f"expected polling until payment inputs rendered, trace={events!r}")
+                    self.assertIn("screenshot:polls=3", events, msg=f"expected screenshot after payment inputs rendered, trace={events!r}")
+
+            with self.subTest(case="fails-when-payment-inputs-never-render"):
+                with tempfile.TemporaryDirectory(prefix="ward-int-buy-no-inputs-") as td:
+                    res, shot_dir = self._run_walk(
+                        pathlib.Path(td),
+                        f"{srv.base_url}/",
+                        buy_url=f"{srv.base_url}/en/buy-no-inputs/?from=ward-audit",
+                        extra_env={"WARD_WALK_BUY_RENDER_TIMEOUT": "0.25"},
+                    )
+                    self.assertEqual(res.returncode, 1, msg=f"stdout={res.stdout!r}\nstderr={res.stderr!r}")
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertTrue(lines["pre-checkout-buy"].startswith("FAIL\tpre-checkout-buy\t"), msg=lines["pre-checkout-buy"])
+                    self.assertIn("payment inputs", lines["pre-checkout-buy"])
+                    self.assertFalse(list(shot_dir.glob("pre-checkout-buy-*.png")), msg="screenshot must not be saved without payment inputs")
+
+            with self.subTest(case="fails-when-buy-reaction-exceeds-100ms-budget"):
+                with tempfile.TemporaryDirectory(prefix="ward-int-buy-slow-") as td:
+                    res, shot_dir = self._run_walk(
+                        pathlib.Path(td),
+                        f"{srv.base_url}/",
+                        buy_url=f"{srv.base_url}/en/buy-slow/?from=ward-audit",
+                    )
+                    self.assertEqual(res.returncode, 1, msg=f"stdout={res.stdout!r}\nstderr={res.stderr!r}")
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertTrue(lines["pre-checkout-buy"].startswith("FAIL\tpre-checkout-buy\t"), msg=lines["pre-checkout-buy"])
+                    self.assertIn("100ms", lines["pre-checkout-buy"])
+                    self.assertFalse(list(shot_dir.glob("pre-checkout-buy-*.png")), msg="screenshot must not be saved on slow Buy reaction")
+
+        old = os.environ.get("WARD_WALK_MAX_BUY_REACT_MS")
+        try:
+            os.environ.pop("WARD_WALK_MAX_BUY_REACT_MS", None)
+            self.assertEqual(mod._max_buy_react_ms(), 100)
+            os.environ["WARD_WALK_MAX_BUY_REACT_MS"] = "250"
+            self.assertEqual(mod._max_buy_react_ms(), 250)
+            os.environ["WARD_WALK_MAX_BUY_REACT_MS"] = "0"
+            self.assertEqual(mod._max_buy_react_ms(), 0)
+            os.environ["WARD_WALK_MAX_BUY_REACT_MS"] = "bad"
+            self.assertEqual(mod._max_buy_react_ms(), 100)
+        finally:
+            if old is None:
+                os.environ.pop("WARD_WALK_MAX_BUY_REACT_MS", None)
+            else:
+                os.environ["WARD_WALK_MAX_BUY_REACT_MS"] = old
 
     def test_interactions_subprocess_receives_env_timeout(self) -> None:
         def invoke() -> None:

@@ -43,6 +43,7 @@ NON_TTY_PROGRESS_INTERVAL_MS = 2000
 DEFAULT_SHOT_TIMEOUT = 30.0
 DEFAULT_AUDIT_TIMEOUT = 120.0
 DEFAULT_BUY_RENDER_TIMEOUT = 8.0
+DEFAULT_MAX_BUY_REACT_MS = 100
 ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_SHOT_DIR = REPO_ROOT / ".walk-shots"
@@ -205,6 +206,18 @@ def _buy_render_timeout() -> float:
     return _positive_float_env("WARD_WALK_BUY_RENDER_TIMEOUT", DEFAULT_BUY_RENDER_TIMEOUT)
 
 
+def _max_buy_react_ms(env: Mapping[str, str] | None = None) -> int:
+    env_map = os.environ if env is None else env
+    raw = env_map.get("WARD_WALK_MAX_BUY_REACT_MS", "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            return val if val > 0 else 0
+        except ValueError:
+            pass
+    return DEFAULT_MAX_BUY_REACT_MS
+
+
 def _has_valid_png(path: pathlib.Path) -> bool:
     if not path.is_file():
         return False
@@ -327,41 +340,61 @@ BUY_CLICK_INTERACTION_JS = (
     "    return direct || null;"
     "  };"
     '  const modalSel = \'dialog[open], [role="dialog"], [aria-modal="true"], .paddle-frame, .paddle-overlay, [class*="checkout-modal"], [id*="checkout-modal"]\';'
-    '  const iframeSel = \'iframe[src*="paddle"], iframe[src*="stripe"], iframe[src*="checkout"], iframe[name*="paddle"]\';'
+    '  const iframeSel = \'iframe[src*="creem"], iframe[src*="paddle"], iframe[src*="stripe"], iframe[src*="checkout"], iframe[name*="paddle"]\';'
     "  const run = () => {"
     "    const btn = findBuy();"
     "    if (!btn) { resolve({ ok: false, error: 'missing Buy button on pre-checkout page' }); return; }"
-    "    const label = (btn.innerText || btn.textContent || 'Buy').trim().slice(0, 80) || 'Buy';"
+    "    const readText = () => (btn.innerText || btn.textContent || '').trim();"
+    "    const beforeText = readText();"
+    "    const label = beforeText.slice(0, 80) || 'Buy';"
+    "    const beforeDisabled = Boolean(btn.disabled || btn.getAttribute('aria-disabled') === 'true');"
+    "    const beforeBusy = btn.getAttribute('aria-busy') || '';"
+    "    const beforeClass = btn.className || '';"
     "    const beforeUrl = location.href;"
     "    const beforeIframes = document.querySelectorAll('iframe').length;"
     "    const beforeModals = document.querySelectorAll(modalSel).length;"
+    "    const checkFeedback = () => {"
+    "      const afterText = readText();"
+    "      const afterDisabled = Boolean(btn.disabled || btn.getAttribute('aria-disabled') === 'true');"
+    "      const afterBusy = btn.getAttribute('aria-busy') || '';"
+    "      const afterClass = btn.className || '';"
+    "      if (afterText !== beforeText || afterDisabled !== beforeDisabled || afterBusy !== beforeBusy || afterClass !== beforeClass) {"
+    "        return { changed: true, after: afterText || label };"
+    "      }"
+    "      return { changed: false, after: afterText || label };"
+    "    };"
     "    const t0 = performance.now();"
     "    btn.click();"
     "    const deadline = t0 + 3500;"
     "    const poll = () => {"
     "      const reactMs = Math.max(0, Math.round(performance.now() - t0));"
+    "      const fb = checkFeedback();"
+    "      if (fb.changed) {"
+    "        resolve({ ok: true, button: label, mode: 'feedback', feedback_changed: true, feedback_after: fb.after, url: location.href, react_ms: reactMs });"
+    "        return;"
+    "      }"
     "      if (location.href !== beforeUrl) {"
-    "        resolve({ ok: true, button: label, mode: 'redirect', url: location.href, react_ms: reactMs });"
+    "        resolve({ ok: true, button: label, mode: 'redirect', feedback_changed: false, url: location.href, react_ms: reactMs });"
     "        return;"
     "      }"
     "      const iframes = document.querySelectorAll('iframe');"
     "      const checkoutIframe = document.querySelector(iframeSel);"
     "      if (iframes.length > beforeIframes || (checkoutIframe && isVisible(checkoutIframe))) {"
     "        const src = (checkoutIframe && checkoutIframe.getAttribute('src')) || location.href;"
-    "        resolve({ ok: true, button: label, mode: 'iframe', url: src, react_ms: reactMs });"
+    "        resolve({ ok: true, button: label, mode: 'iframe', feedback_changed: false, url: src, react_ms: reactMs });"
     "        return;"
     "      }"
     "      if (document.querySelectorAll(modalSel).length > beforeModals) {"
-    "        resolve({ ok: true, button: label, mode: 'modal', url: location.href, react_ms: reactMs });"
+    "        resolve({ ok: true, button: label, mode: 'modal', feedback_changed: false, url: location.href, react_ms: reactMs });"
     "        return;"
     "      }"
     "      if (performance.now() >= deadline) {"
     "        resolve({ ok: false, button: label, react_ms: reactMs, error: 'Buy button click produced no checkout transition' });"
     "        return;"
     "      }"
-    "      setTimeout(poll, 25);"
+    "      setTimeout(poll, 10);"
     "    };"
-    "    setTimeout(poll, 20);"
+    "    poll();"
     "  };"
     "  if (document.readyState === 'complete') { setTimeout(run, 0); }"
     "  else { window.addEventListener('load', () => setTimeout(run, 0), { once: true }); }"
@@ -375,15 +408,45 @@ PAGE_STATE_JS = (
 
 CHECKOUT_RENDER_STATE_JS = (
     "(() => {"
+    "  const isVisible = (el) => {"
+    "    if (!el) return false;"
+    "    const st = window.getComputedStyle(el);"
+    "    if (!st || st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;"
+    "    const r = el.getBoundingClientRect();"
+    "    return r.width > 0 && r.height > 0;"
+    "  };"
+    '  const inputSel = \'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])\';'
+    '  const payIframeSel = \'iframe[src*="creem"], iframe[src*="stripe"], iframe[src*="paddle"], iframe[src*="checkout"], iframe[src*="pay"], iframe[name*="__privateStripeFrame"], iframe[title*="card" i], iframe[title*="payment" i]\';'
+    "  const countInputs = (doc) => {"
+    "    let n = 0;"
+    "    for (const el of doc.querySelectorAll(inputSel)) {"
+    "      if (isVisible(el)) n += 1;"
+    "    }"
+    "    return n;"
+    "  };"
     "  const parts = [];"
+    "  let paymentInputs = 0;"
+    "  let paymentIframes = 0;"
     "  if (document.body && typeof document.body.innerText === 'string') parts.push(document.body.innerText);"
+    "  paymentInputs += countInputs(document);"
+    "  for (const frame of document.querySelectorAll(payIframeSel)) {"
+    "    if (isVisible(frame)) paymentIframes += 1;"
+    "  }"
     "  for (const frame of document.querySelectorAll('iframe')) {"
     "    try {"
     "      const doc = frame.contentDocument;"
     "      if (doc && doc.body && typeof doc.body.innerText === 'string') parts.push(doc.body.innerText);"
+    "      if (doc) paymentInputs += countInputs(doc);"
     "    } catch (_e) {}"
     "  }"
-    "  return { url: location.href, title: document.title || '', text: parts.join('\\n') };"
+    "  return {"
+    "    url: location.href,"
+    "    title: document.title || '',"
+    "    text: parts.join('\\n'),"
+    "    payment_inputs: paymentInputs,"
+    "    payment_iframes: paymentIframes,"
+    "    has_payment_inputs: paymentInputs > 0 || paymentIframes > 0,"
+    "  };"
     "})()"
 )
 
@@ -774,11 +837,12 @@ def _wait_for_checkout_render(
     fallback_url: str,
     render_timeout: float,
 ) -> tuple[str, dict[str, list[str]], list[str]]:
-    """Poll checkout DOM (and accessible iframes) until price and payment methods render."""
+    """Poll checkout DOM (and accessible iframes) until price, payment methods, and payment inputs render."""
     deadline = time.monotonic() + render_timeout
     dest_url = fallback_url
     last_prices: dict[str, list[str]] = {}
     last_payments: list[str] = []
+    has_payment_inputs = False
     while True:
         try:
             state_res = call(
@@ -801,14 +865,20 @@ def _wait_for_checkout_render(
             dest_url = str(state.get("url") or dest_url)
             title = str(state.get("title") or "")
             text = str(state.get("text") or "")
+            has_payment_inputs = (
+                bool(state.get("has_payment_inputs"))
+                or int(state.get("payment_inputs") or 0) > 0
+                or int(state.get("payment_iframes") or 0) > 0
+            )
         else:
             title = ""
             text = ""
+            has_payment_inputs = False
         if "/login" in urllib.parse.urlparse(dest_url).path.lower() or GATE_RE.search(f"{title} {text}"):
             raise RuntimeError(f"stopped: login or human verification gate at {dest_url}")
         last_prices = extract_prices_by_currency(text)
         last_payments = extract_payment_methods(text)
-        if last_prices and last_payments:
+        if last_prices and last_payments and has_payment_inputs:
             return dest_url, last_prices, last_payments
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -817,6 +887,8 @@ def _wait_for_checkout_render(
                 missing.append("price")
             if not last_payments:
                 missing.append("payment methods")
+            if not has_payment_inputs:
+                missing.append("payment inputs")
             raise RuntimeError(
                 f"checkout did not finish rendering {' and '.join(missing)} within {render_timeout:g}s at {dest_url}"
             )
@@ -830,8 +902,15 @@ def walk_pre_checkout_buy_interaction(url: str, *, timeout: float | None = None)
         return None
     shot_path = _shot_path_for("pre-checkout-buy")
     render_timeout = _buy_render_timeout()
+    max_react_ms = _max_buy_react_ms()
     base_timeout = _screenshot_timeout() if timeout is None else timeout
     effective_timeout = max(base_timeout, render_timeout + 5.0) if timeout is None else timeout
+
+    def _check_react_budget(react_ms: int) -> None:
+        if max_react_ms > 0 and react_ms > max_react_ms:
+            raise RuntimeError(
+                f"Buy button reaction {react_ms}ms exceeded budget {max_react_ms}ms (add immediate loading feedback on click)"
+            )
 
     def _do_buy(call: Callable[..., dict], wait_for_load: Callable[[], None], session_id: str) -> dict[str, Any]:
         nav = call("Page.navigate", {"url": url}, sid=session_id)
@@ -859,6 +938,7 @@ def walk_pre_checkout_buy_interaction(url: str, *, timeout: float | None = None)
             ):
                 wait_for_load()
                 react_ms = int((time.monotonic() - t_click) * 1000)
+                _check_react_budget(react_ms)
                 dest_url, _, _ = _wait_for_checkout_render(call, session_id, url, render_timeout)
                 _save_cdp_screenshot(call, session_id, shot_path)
                 return {
@@ -876,18 +956,24 @@ def walk_pre_checkout_buy_interaction(url: str, *, timeout: float | None = None)
             raise RuntimeError(f"CDP Buy interaction returned unexpected value: {value!r}")
         if not value.get("ok"):
             raise RuntimeError(str(value.get("error") or "Buy button click produced no checkout transition"))
+        react_ms = int(value.get("react_ms") or 0)
+        _check_react_budget(react_ms)
         dest_url = str(value.get("url") or url)
         if "/login" in urllib.parse.urlparse(dest_url).path.lower():
             raise RuntimeError(f"stopped: login or human verification gate at {dest_url}")
         rendered_url, _, _ = _wait_for_checkout_render(call, session_id, dest_url, render_timeout)
         mode = str(value.get("mode") or "modal")
-        final_url = rendered_url if mode == "redirect" else dest_url
+        if mode == "feedback":
+            final_url = rendered_url
+            mode = "redirect" if rendered_url != url else "feedback"
+        else:
+            final_url = rendered_url if mode == "redirect" else dest_url
         _save_cdp_screenshot(call, session_id, shot_path)
         return {
             "button": str(value.get("button") or "Buy"),
             "mode": mode,
             "url": final_url,
-            "react_ms": int(value.get("react_ms") or 0),
+            "react_ms": react_ms,
             "shot": shot_path,
         }
 
