@@ -81,6 +81,7 @@ for a in sys.argv[1:]:
         env["WARD_WALK_BROWSER"] = str(browser)
         env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
         env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+        env["WARD_WALK_SESSION_HOME"] = str(tmp / "no-real-sessions")
         env["WARD_BIN"] = str(fake_ward)
         env.pop("WARD_WALK_LANDING_ONLY", None)
 

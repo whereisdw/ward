@@ -474,6 +474,7 @@ class WalkInteractionsTests(unittest.TestCase):
         env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
         env["WARD_WALK_CDP_DOM"] = "1"
         env["WARD_WALK_CDP_INTERACTIONS"] = "1"
+        env["WARD_WALK_SESSION_HOME"] = str(tmp / "no-real-sessions")
         if landing_only:
             env["WARD_WALK_LANDING_ONLY"] = "1"
             env.pop("WARD_BIN", None)
