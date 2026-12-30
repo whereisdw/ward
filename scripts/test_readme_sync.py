@@ -76,13 +76,20 @@ def _validate_readme_codex_and_raycast(readme: str) -> list[str]:
 
     raycast_sec = _extract_markdown_subsection(readme, "Raycast extension")
     if raycast_sec:
-        for token in ("mise", "Cargo", "~/.local/bin/ward", "symlink", RAYCAST_STORE_URL):
+        for token in ("mise", "Cargo", "~/.cargo/bin/ward", "~/.local/bin/ward", "symlink", RAYCAST_STORE_URL):
             if token not in raycast_sec:
                 errors.append(f"README.md ### Raycast extension missing {token!r}")
         if "~/.local/bin/ward" in raycast_sec and RAYCAST_STORE_URL in raycast_sec:
             if raycast_sec.index("~/.local/bin/ward") >= raycast_sec.index(RAYCAST_STORE_URL):
                 errors.append("README.md ### Raycast extension must mention ~/.local/bin/ward symlink before the Raycast Store link")
         raycast_lower = raycast_sec.lower()
+        if re.search(r"\bmise\s+or\s+cargo\b|\bcargo\b[^;.)]*\bsymlink\b|symlink[^;.)]*~/\.cargo/bin/ward", raycast_lower):
+            errors.append("README.md ### Raycast extension falsely requires symlinking Cargo")
+        if "~/.cargo/bin/ward" in raycast_lower and (
+            not re.search(r"~/\.cargo/bin/ward[^;.)]*(?:detected automatically|auto-detected)", raycast_lower)
+            or re.search(r"~/\.cargo/bin/ward[^;.)]*\b(?:not|never|aren't|isn't)\s+(?:detected automatically|auto-detected)", raycast_lower)
+        ):
+            errors.append("README.md ### Raycast extension must state ~/.cargo/bin/ward is detected automatically")
         if "guided setup view" not in raycast_lower:
             errors.append("README.md ### Raycast extension missing 'guided setup view'")
         if "enoent" not in raycast_lower:
@@ -591,7 +598,7 @@ class ReadmeSyncTests(unittest.TestCase):
             "or install `skills/ward-audit` (output enters your chat; run `ward audit` in terminal for strictly offline output):\n"
             f"```sh\n{CODEX_SKILL_INSTALL_CMD}\n```\n\n"
             "### Raycast extension\n"
-            "Install the ward CLI first (`brew install whereisdw/ward/ward`, or via mise or Cargo symlink to `~/.local/bin/ward`), "
+            "Install the ward CLI first (`brew install whereisdw/ward/ward`, the `curl` installer, or Cargo at `~/.cargo/bin/ward` — detected automatically; if you installed via `mise`, symlink `ward` to `~/.local/bin/ward` first), "
             f"then install from [Raycast Store]({RAYCAST_STORE_URL}). "
             "If the `ward` CLI is missing on first run, the extension opens a guided setup view instead of a raw `ENOENT` error, "
             "with copyable Homebrew (Apple Silicon) and Cargo (Intel Mac) install commands and a re-check action once installed.\n"
@@ -627,6 +634,21 @@ class ReadmeSyncTests(unittest.TestCase):
                 "missing_raycast_mise_mention",
                 valid_sample.replace("mise", "asdf"),
                 "missing 'mise'",
+            ),
+            (
+                "false_raycast_cargo_symlink",
+                valid_sample.replace("via `mise`, symlink", "via mise or Cargo, symlink"),
+                "falsely requires symlinking Cargo",
+            ),
+            (
+                "missing_raycast_cargo_auto_detect_path",
+                valid_sample.replace(" at `~/.cargo/bin/ward`", ""),
+                "missing '~/.cargo/bin/ward'",
+            ),
+            (
+                "missing_raycast_cargo_auto_detect_phrase",
+                valid_sample.replace(" — detected automatically", ""),
+                "must state ~/.cargo/bin/ward is detected automatically",
             ),
             (
                 "missing_raycast_guided_setup_view",

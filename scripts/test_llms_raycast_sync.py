@@ -28,11 +28,19 @@ def _find_raycast_install_violations(line: str) -> list[str]:
         violations.append("missing_one_click_phrase")
     if not (
         "mise" in before_lower
-        and "cargo" in before_lower
         and "symlink" in before_lower
         and "~/.local/bin/ward" in before_store
     ):
-        violations.append("missing_or_late_mise_cargo_symlink_prereq")
+        violations.append("missing_or_late_mise_symlink_prereq")
+    if re.search(r"\bmise\s+or\s+cargo\b|\bcargo\b[^;.)]*\bsymlink\b|symlink[^;.)]*~/\.cargo/bin/ward", before_lower):
+        violations.append("false_cargo_symlink_prereq")
+    if "~/.cargo/bin/ward" not in before_store:
+        violations.append("missing_cargo_auto_detect_path")
+    elif not re.search(r"~/\.cargo/bin/ward[^;.)]*(?:detected automatically|auto-detected)", before_lower) or re.search(
+        r"~/\.cargo/bin/ward[^;.)]*\b(?:not|never|aren't|isn't)\s+(?:detected automatically|auto-detected)",
+        before_lower,
+    ):
+        violations.append("missing_cargo_auto_detect")
     return violations
 
 
@@ -53,11 +61,19 @@ def _find_guide7_violations(line: str) -> list[str]:
         violations.append("missing_one_click_phrase")
     if not (
         "mise" in before_lower
-        and "cargo" in before_lower
         and "symlink" in before_lower
         and "~/.local/bin/ward" in before_store
     ):
-        violations.append("missing_or_late_mise_cargo_symlink_prereq")
+        violations.append("missing_or_late_mise_symlink_prereq")
+    if re.search(r"\bmise\s+or\s+cargo\b|\bcargo\b[^;.)]*\bsymlink\b|symlink[^;.)]*~/\.cargo/bin/ward", before_lower):
+        violations.append("false_cargo_symlink_prereq")
+    if "~/.cargo/bin/ward" not in before_store:
+        violations.append("missing_cargo_auto_detect_path")
+    elif not re.search(r"~/\.cargo/bin/ward[^;.)]*(?:detected automatically|auto-detected)", before_lower) or re.search(
+        r"~/\.cargo/bin/ward[^;.)]*\b(?:not|never|aren't|isn't)\s+(?:detected automatically|auto-detected)",
+        before_lower,
+    ):
+        violations.append("missing_cargo_auto_detect")
     return violations
 
 
@@ -135,22 +151,37 @@ class LlmsRaycastSyncTests(unittest.TestCase):
         install_cases = (
             (
                 "missing_symlink_guidance",
-                f"- Install the ward CLI first (`brew install whereisdw/ward/ward`), then install in one click from the official Raycast Store: {RAYCAST_STORE_URL}",
-                ["missing_or_late_mise_cargo_symlink_prereq"],
+                f"- Install the ward CLI first (`brew install whereisdw/ward/ward`; Cargo at `~/.cargo/bin/ward` detected automatically), then install in one click from the official Raycast Store: {RAYCAST_STORE_URL}",
+                ["missing_or_late_mise_symlink_prereq"],
             ),
             (
                 "symlink_after_store_url",
-                f"- Install the ward CLI first, then install in one click from {RAYCAST_STORE_URL} (symlink mise or Cargo to ~/.local/bin/ward).",
-                ["missing_or_late_mise_cargo_symlink_prereq"],
+                f"- Install the ward CLI first, then install in one click from {RAYCAST_STORE_URL} (symlink mise to ~/.local/bin/ward; ~/.cargo/bin/ward detected automatically).",
+                ["missing_or_late_mise_symlink_prereq", "missing_cargo_auto_detect_path"],
+            ),
+            (
+                "false_cargo_symlink",
+                f"- Install the ward CLI first (Cargo at `~/.cargo/bin/ward` detected automatically; if installed via mise or Cargo, symlink to ~/.local/bin/ward), then install in one click from {RAYCAST_STORE_URL}",
+                ["false_cargo_symlink_prereq"],
+            ),
+            (
+                "missing_cargo_auto_detect_path",
+                f"- Install the ward CLI first (if installed via mise, symlink to ~/.local/bin/ward), then install in one click from {RAYCAST_STORE_URL}",
+                ["missing_cargo_auto_detect_path"],
+            ),
+            (
+                "missing_cargo_auto_detect_phrase",
+                f"- Install the ward CLI first (`~/.cargo/bin/ward`; if installed via mise, symlink to ~/.local/bin/ward), then install in one click from {RAYCAST_STORE_URL}",
+                ["missing_cargo_auto_detect"],
             ),
             (
                 "missing_cli_prereq",
-                f"- Symlink mise or Cargo to ~/.local/bin/ward, then install in one click from {RAYCAST_STORE_URL}",
+                f"- Cargo at `~/.cargo/bin/ward` is detected automatically; symlink mise to ~/.local/bin/ward, then install in one click from {RAYCAST_STORE_URL}",
                 ["missing_or_late_cli_prereq"],
             ),
             (
                 "missing_store_url",
-                "- Install the ward CLI first (symlink mise or Cargo to ~/.local/bin/ward).",
+                "- Install the ward CLI first (symlink mise to ~/.local/bin/ward).",
                 ["missing_store_url"],
             ),
         )
@@ -166,18 +197,23 @@ class LlmsRaycastSyncTests(unittest.TestCase):
             ),
             (
                 "npm_run_dev_left_alongside_store_url",
-                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Install local `ward` CLI first (mise/Cargo symlink `~/.local/bin/ward`), then one click from {RAYCAST_STORE_URL} (`npm run dev`).",
+                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Install local `ward` CLI first (`~/.cargo/bin/ward` detected automatically; mise symlink `~/.local/bin/ward`), then one click from {RAYCAST_STORE_URL} (`npm run dev`).",
                 ["stale_npm_run_dev_only"],
             ),
             (
                 "missing_local_cli_prereq",
-                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Symlink mise or Cargo to `~/.local/bin/ward` and install in one click from {RAYCAST_STORE_URL}.",
+                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): `~/.cargo/bin/ward` detected automatically; symlink mise to `~/.local/bin/ward` and install in one click from {RAYCAST_STORE_URL}.",
                 ["missing_or_late_local_cli_prereq"],
             ),
             (
                 "missing_symlink_in_guide7",
-                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Installing the local `ward` CLI first and then installing in one click from {RAYCAST_STORE_URL}.",
-                ["missing_or_late_mise_cargo_symlink_prereq"],
+                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Installing the local `ward` CLI first (`~/.cargo/bin/ward` detected automatically) and then installing in one click from {RAYCAST_STORE_URL}.",
+                ["missing_or_late_mise_symlink_prereq"],
+            ),
+            (
+                "false_cargo_symlink_in_guide7",
+                f"7. **Raycast extension AI agent audit guide** (`{RAYCAST_GUIDE_URL}`): Installing the local `ward` CLI first (`~/.cargo/bin/ward` detected automatically; symlink if installed via mise or Cargo to `~/.local/bin/ward`) and then installing in one click from {RAYCAST_STORE_URL}.",
+                ["false_cargo_symlink_prereq"],
             ),
         )
         for name, sample, expected in guide7_cases:
@@ -236,11 +272,17 @@ class LlmsRaycastSyncTests(unittest.TestCase):
         )
         for token in (
             "Intel Mac",
-            "~/.local/bin/ward",
+            "~/.cargo/bin/ward",
+            "detected automatically",
             RAYCAST_STORE_URL,
             "the ward Raycast extension is macOS-only; Linux users remain CLI-only",
         ):
             self.assertIn(token, guide10_line, msg=f"docs/llms-full.txt guide 10 missing {token!r}")
+        self.assertNotRegex(
+            guide10_line,
+            r"symlinking\s+`?~/\.cargo/bin/ward|~/\.local/bin/ward",
+            msg=f"docs/llms-full.txt guide 10 must not require symlinking Cargo: {guide10_line!r}",
+        )
 
     def test_llms_raycast_guided_setup_view_sync_and_regression_table(self) -> None:
         section_match = re.search(

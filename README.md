@@ -97,7 +97,7 @@ tmp="$(mktemp -d)" && git clone --depth 1 https://github.com/whereisdw/ward "$tm
 
 ### Raycast extension
 
-Install the ward CLI first (`brew install whereisdw/ward/ward`, or if you installed via mise or Cargo, symlink `ward` to `~/.local/bin/ward` first so Raycast detects it), then install the extension in one click from the [Raycast Store](https://raycast.com/dawon_lee/ward-audit). If the `ward` CLI is missing on first run, the extension opens a guided setup view instead of a raw `ENOENT` error, with copyable Homebrew (Apple Silicon) and Cargo (Intel Mac) install commands and a re-check action once installed.
+Install the ward CLI first (`brew install whereisdw/ward/ward`, the `curl` installer, or Cargo at `~/.cargo/bin/ward` — detected automatically; if you installed via `mise`, symlink `ward` to `~/.local/bin/ward` first so Raycast detects it), then install the extension in one click from the [Raycast Store](https://raycast.com/dawon_lee/ward-audit). If the `ward` CLI is missing on first run, the extension opens a guided setup view instead of a raw `ENOENT` error, with copyable Homebrew (Apple Silicon) and Cargo (Intel Mac) install commands and a re-check action once installed.
 
 For source or local development ([`whereisdw/raycast-ward`](https://github.com/whereisdw/raycast-ward)):
 ```sh
