@@ -31,6 +31,48 @@ MISE_INSTALL = "mise use -g aqua:whereisdw/ward"
 CARGO_GIT_INSTALL = "cargo install --git https://github.com/whereisdw/ward"
 SCHEME = "https" + "://"
 RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
+CODEX_SKILL_INSTALL_TIMEOUT_SECS = 60
+
+
+def _init_isolated_skill_fixture_repo(fixture_dir: pathlib.Path) -> str:
+    """Create a minimal 1-commit git repo with only skills/ward-audit and return its file:// URI."""
+    import shutil
+    import subprocess
+
+    skill_src = ROOT / "skills" / "ward-audit"
+    skill_dst = fixture_dir / "skills" / "ward-audit"
+    skill_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(skill_src, skill_dst)
+    subprocess.run(["git", "init", "-q", str(fixture_dir)], check=True, capture_output=True, text=True, timeout=30)
+    subprocess.run(
+        ["git", "-C", str(fixture_dir), "add", "skills/ward-audit"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(fixture_dir),
+            "-c",
+            "user.name=ward-test",
+            "-c",
+            "user.email=ward-test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "fixture",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return fixture_dir.resolve().as_uri()
 
 
 def _section_html(html: str, section_id: str) -> str:
@@ -333,7 +375,7 @@ class CodexAuditGuideTests(unittest.TestCase):
             with self.subTest(cmd_token=cmd_token):
                 self.assertIn(cmd_token, cmd)
 
-        # Verify shell syntax and offline execution (first install + idempotent reinstall) against local repo.
+        # Verify shell syntax and offline execution (first install + idempotent reinstall) against an isolated 1-commit fixture repo.
         import os
         import subprocess
         import tempfile
@@ -341,13 +383,20 @@ class CodexAuditGuideTests(unittest.TestCase):
         syntax = subprocess.run(["zsh", "-f", "-n", "-c", cmd], capture_output=True, text=True, timeout=5)
         self.assertEqual(syntax.returncode, 0, msg=f"zsh -f -n failed: {syntax.stderr!r}")
 
-        local_cmd = cmd.replace(repo_url, str(ROOT))
         with tempfile.TemporaryDirectory(prefix="ward-codex-skill-install-") as td:
+            fixture_uri = _init_isolated_skill_fixture_repo(pathlib.Path(td) / "fixture-repo")
+            local_cmd = cmd.replace(repo_url, fixture_uri)
             env = dict(os.environ)
             env["CODEX_HOME"] = str(pathlib.Path(td) / "codex-home")
             for attempt in (1, 2):
                 with self.subTest(install_attempt=attempt):
-                    run = subprocess.run(["sh", "-c", local_cmd], env=env, capture_output=True, text=True, timeout=15)
+                    run = subprocess.run(
+                        ["sh", "-c", local_cmd],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=CODEX_SKILL_INSTALL_TIMEOUT_SECS,
+                    )
                     self.assertEqual(run.returncode, 0, msg=f"stderr={run.stderr!r}")
                     installed_skill = pathlib.Path(env["CODEX_HOME"]) / "skills" / "ward-audit" / "SKILL.md"
                     self.assertTrue(installed_skill.is_file(), msg=f"missing {installed_skill}")
@@ -574,6 +623,67 @@ class CodexAuditGuideTests(unittest.TestCase):
         for label, sample, expected in cases:
             with self.subTest(case=label):
                 self.assertEqual(find_guided_setup_view_violations(sample), expected)
+
+
+    def test_codex_skill_install_uses_isolated_fixture_repo_without_full_root_clone(self) -> None:
+        import inspect
+        import subprocess
+        import tempfile
+        import urllib.parse
+
+        src = inspect.getsource(self.test_codex_plugin_manifest_guidance_in_install_section)
+        self.assertNotIn(
+            "cmd.replace(repo_url, str(ROOT))",
+            src,
+            msg="test_codex_plugin_manifest_guidance_in_install_section must not clone full ROOT repo",
+        )
+        self.assertNotIn(
+            "timeout=15",
+            src,
+            msg="test_codex_plugin_manifest_guidance_in_install_section must not use 15s timeout",
+        )
+        self.assertIn(
+            "CODEX_SKILL_INSTALL_TIMEOUT_SECS",
+            src,
+            msg="test_codex_plugin_manifest_guidance_in_install_section must use CODEX_SKILL_INSTALL_TIMEOUT_SECS",
+        )
+        self.assertGreaterEqual(
+            globals().get("CODEX_SKILL_INSTALL_TIMEOUT_SECS", 0),
+            60,
+            msg="CODEX_SKILL_INSTALL_TIMEOUT_SECS must be >= 60",
+        )
+        init_helper = globals().get("_init_isolated_skill_fixture_repo")
+        self.assertIsNotNone(init_helper, msg="missing _init_isolated_skill_fixture_repo helper")
+        assert callable(init_helper)
+        with tempfile.TemporaryDirectory(prefix="ward-codex-fixture-check-") as td:
+            fixture_dir = pathlib.Path(td) / "fixture-repo"
+            uri = init_helper(fixture_dir)
+            self.assertTrue(uri.startswith("file://"), msg=f"expected file:// URI, got {uri!r}")
+            repo_path = pathlib.Path(urllib.parse.unquote(urllib.parse.urlparse(uri).path))
+            self.assertEqual(repo_path.resolve(), fixture_dir.resolve())
+            count = subprocess.run(
+                ["git", "-C", str(fixture_dir), "rev-list", "--count", "HEAD"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            self.assertEqual(count.stdout.strip(), "1", msg="fixture repo must have exactly 1 commit")
+            tracked = subprocess.run(
+                ["git", "-C", str(fixture_dir), "ls-files"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=15,
+            )
+            files = [ln for ln in tracked.stdout.splitlines() if ln.strip()]
+            self.assertTrue(files, msg="fixture repo must track skills/ward-audit files")
+            self.assertIn("skills/ward-audit/SKILL.md", files)
+            for rel in files:
+                self.assertTrue(
+                    rel.startswith("skills/ward-audit/"),
+                    msg=f"fixture repo must contain only skills/ward-audit, found {rel!r}",
+                )
 
 
 if __name__ == "__main__":
