@@ -15,7 +15,7 @@ Apple Silicon Macs only. `brew` does not run an audit for you, so run `ward audi
 
 Claude Code and Codex run shell commands, read files and fetch URLs for you all day. `ward audit` reads their local session logs (typical local history runs in seconds; large multi-hundred-session logs take ~10–20s) and counts:
 
-- agent actions that named a **secret file** (`~/.ssh`, `.env`, cloud credentials, keychain)
+- agent actions that read or wrote a **secret file** (`~/.ssh`, `.env`, cloud credentials, keychain)
 - **live-looking secrets sent to the model** (API keys and private keys inside tool input or output)
 - **destructive commands** (`rm -rf`, `git reset --hard`, force push, `DROP TABLE`)
 - commands that **reached the network** (curl, ssh, git push, npm install, web fetch) and how many hosts
@@ -24,7 +24,7 @@ Claude Code and Codex run shell commands, read files and fetch URLs for you all 
 ward audit · last 7 days · 412 sessions · 18,204 agent actions (Claude Code 15,911 · Codex 2,293) · 19.9s
 Read-only. Nothing left this Mac.
 
-  ✗     37  agent actions that named a secret file   (~/.ssh, .env, cloud credentials, keychain)
+  ✗     37  agent actions that read or wrote a secret file (~/.ssh, .env, cloud credentials, keychain)
   ✗      4  live-looking secrets sent to the model   (API keys / private keys in tool input or output)
   !     61  destructive commands                     (rm -rf, reset --hard, force push, DROP TABLE)
   !    904  commands that reached the network        (curl, ssh, git push, publish, web fetch · 58 hosts)

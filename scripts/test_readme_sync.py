@@ -763,6 +763,14 @@ class ReadmeSyncTests(unittest.TestCase):
         for line in example_lines:
             self.assertIn("[masked]", line)
 
+    def test_readme_sample_matches_cli_secret_file_label(self) -> None:
+        self.assertTrue(README_MD.is_file(), msg=f"missing file: {README_MD}")
+        readme = README_MD.read_text(encoding="utf-8")
+        self.assertIn("agent actions that read or wrote a secret file", readme)
+        self.assertIn("agent actions that read or wrote a **secret file**", readme)
+        self.assertNotIn("named a secret file", readme)
+        self.assertNotIn("named a **secret file**", readme)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
