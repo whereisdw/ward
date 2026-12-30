@@ -693,6 +693,47 @@ class ReadmeSyncTests(unittest.TestCase):
                         msg=f"expected error containing {expected_err!r}, got {errs}",
                     )
 
+    def test_readme_and_landing_runtime_claims_match_measured_412_session_sample(self) -> None:
+        for path in (README_MD, LANDING_HTML):
+            self.assertTrue(path.is_file(), msg=f"missing file: {path}")
+
+        readme = README_MD.read_text(encoding="utf-8")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+
+        self.assertNotIn(
+            "counts, in seconds",
+            readme.lower(),
+            msg="README.md must not make an unqualified 'counts, in seconds' claim",
+        )
+        self.assertRegex(
+            readme.lower(),
+            r"typical local history[^)\n]*in seconds",
+            msg="README.md must qualify 'in seconds' to typical local history",
+        )
+        self.assertRegex(
+            readme.lower(),
+            r"multi-hundred-session logs[^)\n]*~10[–-]20s",
+            msg="README.md must state ~10-20s for large multi-hundred-session logs",
+        )
+        self.assertNotIn(
+            "· 2.1s",
+            readme,
+            msg="README.md must not show exaggerated 2.1s runtime for 412 sessions",
+        )
+        self.assertIn(
+            "412 sessions · 18,204 agent actions (Claude Code 15,911 · Codex 2,293) · 19.9s",
+            readme,
+            msg="README.md 412-session sample output must reflect measured 19.9s runtime",
+        )
+
+        # Cross-surface consistency: docs/index.html sample also uses 19.9s (not 2.1s) for 412 sessions
+        self.assertNotIn("· 2.1s", html, msg="docs/index.html must not show exaggerated 2.1s runtime")
+        self.assertIn(
+            "412 sessions · 18,204 agent actions · 19.9s",
+            html,
+            msg="docs/index.html 412-session sample must match README.md measured 19.9s runtime",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -13,7 +13,7 @@ ward audit
 
 Apple Silicon Macs only. `brew` does not run an audit for you, so run `ward audit` next. Without Homebrew, run `curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh` (no sudo, runs your first audit right away — [Inspect install.sh](https://github.com/whereisdw/ward/blob/main/install.sh)).
 
-Claude Code and Codex run shell commands, read files and fetch URLs for you all day. `ward audit` reads their local session logs and counts, in seconds:
+Claude Code and Codex run shell commands, read files and fetch URLs for you all day. `ward audit` reads their local session logs (typical local history runs in seconds; large multi-hundred-session logs take ~10–20s) and counts:
 
 - agent actions that named a **secret file** (`~/.ssh`, `.env`, cloud credentials, keychain)
 - **live-looking secrets sent to the model** (API keys and private keys inside tool input or output)
@@ -21,7 +21,7 @@ Claude Code and Codex run shell commands, read files and fetch URLs for you all 
 - commands that **reached the network** (curl, ssh, git push, npm install, web fetch) and how many hosts
 
 ```
-ward audit · last 7 days · 412 sessions · 18,204 agent actions (Claude Code 15,911 · Codex 2,293) · 2.1s
+ward audit · last 7 days · 412 sessions · 18,204 agent actions (Claude Code 15,911 · Codex 2,293) · 19.9s
 Read-only. Nothing left this Mac.
 
   ✗     37  agent actions that named a secret file   (~/.ssh, .env, cloud credentials, keychain)

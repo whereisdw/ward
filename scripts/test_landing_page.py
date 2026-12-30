@@ -1391,6 +1391,77 @@ class LandingPageTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertEqual(find_guided_setup_view_violations(sample), expected)
 
+    def test_landing_page_runtime_claims_match_measured_412_session_sample(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+
+        # 1. Meta, OpenGraph, Twitter, and SoftwareApplication JSON-LD descriptions must not claim unqualified "in seconds"
+        for label, pattern in (
+            ("meta description", r'<meta\s+name="description"\s+content="([^"]+)"'),
+            ("og:description", r'<meta\s+property="og:description"\s+content="([^"]+)"'),
+            ("twitter:description", r'<meta\s+name="twitter:description"\s+content="([^"]+)"'),
+        ):
+            m = re.search(pattern, html)
+            self.assertIsNotNone(m, msg=f"missing {label} in docs/index.html")
+            assert m is not None
+            self.assertNotIn(
+                "in seconds",
+                m.group(1).lower(),
+                msg=f"{label} must not make an unqualified 'in seconds' claim: {m.group(1)!r}",
+            )
+
+        ld_blocks = [
+            json.loads(b)
+            for b in re.findall(
+                r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+                html,
+                flags=re.DOTALL | re.IGNORECASE,
+            )
+        ]
+        software_ld = next(d for d in ld_blocks if isinstance(d, dict) and d.get("@type") == "SoftwareApplication")
+        self.assertNotIn(
+            "in seconds",
+            software_ld.get("description", "").lower(),
+            msg=f"SoftwareApplication description must not make an unqualified 'in seconds' claim: {software_ld.get('description')!r}",
+        )
+
+        # 2. Hero subhead must qualify runtime honestly (typical local history vs. large multi-hundred-session logs ~10-20s)
+        subhead_match = re.search(r'<p\s+class="subhead">(.*?)</p>', html, flags=re.DOTALL)
+        self.assertIsNotNone(subhead_match, msg="missing .subhead paragraph in docs/index.html")
+        assert subhead_match is not None
+        subhead_plain = " ".join(re.sub(r"<[^>]+>", "", subhead_match.group(1)).split())
+        self.assertNotIn(
+            "session logs in seconds",
+            subhead_plain.lower(),
+            msg=f".subhead must not assert 'session logs in seconds' without qualification: {subhead_plain!r}",
+        )
+        self.assertRegex(
+            subhead_plain.lower(),
+            r"typical local history[^.]*in seconds",
+            msg=f".subhead must qualify 'in seconds' to typical local history: {subhead_plain!r}",
+        )
+        self.assertRegex(
+            subhead_plain.lower(),
+            r"multi-hundred-session logs[^.]*~10[–-]20s",
+            msg=f".subhead must state ~10-20s for large multi-hundred-session logs: {subhead_plain!r}",
+        )
+
+        # 3. Sample output for 412 sessions must match measured ~19.9s (never 2.1s)
+        sample_match = re.search(
+            r'<div\b[^>]*\bid="hero-sample"[^>]*>.*?<pre>(.*?)</pre>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(sample_match, msg="missing #hero-sample <pre> block in docs/index.html")
+        assert sample_match is not None
+        sample_plain = " ".join(re.sub(r"<[^>]+>", "", sample_match.group(1)).split())
+        self.assertNotIn("2.1s", sample_plain, msg=f"#hero-sample must not contain exaggerated 2.1s duration: {sample_plain!r}")
+        self.assertIn(
+            "412 sessions · 18,204 agent actions · 19.9s",
+            sample_plain,
+            msg=f"#hero-sample 412-session sample must reflect measured 19.9s runtime: {sample_plain!r}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
