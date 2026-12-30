@@ -111,6 +111,7 @@ class LandingInstallFocusTest(unittest.TestCase):
         for folded_only in (
             "copy-share-btn",
             "Copy share line",
+            "Copy link blurb",
             "curl -fsSL",
             "releases/latest/download/install.sh",
             "inspect-install-link",
@@ -200,7 +201,7 @@ class LandingInstallFocusTest(unittest.TestCase):
             'id="share-cmd"',
             'id="share-markdown-cmd"',
             'id="copy-share-btn"',
-            "Copy share line",
+            "Copy link blurb",
             'id="detection-scope"',
         ):
             self.assertIn(

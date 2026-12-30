@@ -331,7 +331,7 @@
       border-radius: 12px;
       padding: 14px 16px;
       font-family: var(--mono);
-      font-size: 11.6px;
+      font-size: 11.2px;
       line-height: 1.5;
       overflow-x: auto;
     }
@@ -558,7 +558,7 @@ ward audit</code>
           <li><span class="dot-r">✗</span><span>Reads or edits that touched <code>~/.ssh</code>, <code>.env</code>, cloud credentials, or keychain.</span></li>
           <li><span class="dot-r">✗</span><span>API keys and private keys in tool input or output, always printed as <code>[masked]</code>.</span></li>
           <li><span class="dot-a">!</span><span>Destructive commands (<code>rm <span class="flag">-rf</span></code>, <code>git reset <span class="flag">--hard</span></code>, force push) and network calls with host counts.</span></li>
-          <li><span class="dot-g">✓</span><span><code>ward audit</code> is read-only with no network or telemetry; <code>curl</code> install adds <code>PATH</code> to <code>~/.zshrc</code>, <code>mise use <span class="flag">-g</span></code> updates <code>~/.config/mise/config.toml</code>, and <code><span class="flag">--since-last</span></code> writes <code>last-audit.json</code>.</span></li>
+          <li><span class="dot-g">✓</span><span>Read-only · nothing leaves your Mac.</span></li>
         </ul>
       </div>
 
@@ -570,13 +570,16 @@ ward audit</code>
         <pre><span class="c-dim">ward audit · last 7 days · 412 sessions · 18,204 agent actions · 19.9s</span>
 <span class="c-grn">Read-only. Nothing left this Mac.</span>
 
-  <span class="c-red">✗</span>     37  agent actions that named a secret file   (~/.ssh, .env, keychain)
+  <span class="c-red">✗</span>     37  agent actions that read or wrote a secret file (~/.ssh, .env, keychain)
   <span class="c-red">✗</span>      4  live-looking secrets sent to the model   (API / private keys)
   <span class="c-amb">!</span>     61  destructive commands                     (rm -rf, reset --hard)
   <span class="c-amb">!</span>    904  commands that reached the network        (curl, ssh · 58 hosts)
 
   <span class="c-dim">live-looking secrets sent to the model — latest 4:</span>
-    2026-12-17  Claude Code  AWS key appeared in tool output [masked]</pre>
+    2026-12-17  Claude Code  AWS key appeared in tool output [masked]
+    2026-12-16  Codex        GitHub token appeared in tool output [masked]
+    2026-12-15  Claude Code  Anthropic key appeared in tool output [masked]
+    2026-12-14  Codex        private key appeared in tool output [masked]</pre>
       </div>
     </section>
 
@@ -591,7 +594,7 @@ ward audit</code>
         <code id="share-cmd">ward audit <span class="flag">--share</span> <span class="flag">--since-last</span> | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-cmd-btn" data-copy-target="share-cmd" aria-label="Copy 5-line share command">Copy</button><br>
         <code id="share-markdown-cmd">ward audit <span class="flag">--share</span> <span class="flag">--markdown</span> | pbcopy</code><button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-markdown-btn" data-copy-target="share-markdown-cmd" aria-label="Copy Markdown table share command">Copy</button><br>
         5-line summary or <code><span class="flag">--markdown</span></code> table with zero paths or secrets.
-        <button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-btn" data-copy-text="ward — read-only local audit for Claude Code &amp; Codex on macOS (secret files, masked keys, destructive &amp; network calls): https://github.com/whereisdw/ward">Copy share line</button>
+        <button type="button" class="copy-btn copy-btn-secondary copy-btn-sm" id="copy-share-btn" data-copy-text="ward — read-only local audit for Claude Code &amp; Codex on macOS (secret files, masked keys, destructive &amp; network calls): https://github.com/whereisdw/ward" aria-label="Copy ward link and one-line blurb">Copy link blurb</button>
       </div>
       <div id="detection-scope" class="scope-note">
         <strong>Chained shell commands &amp; static scope</strong><br>

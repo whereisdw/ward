@@ -555,13 +555,21 @@ class ReadmeSyncTests(unittest.TestCase):
         self.assertIsNotNone(llms_full_ro_match, msg="docs/llms-full.txt missing ## Read-only guarantee section")
         assert llms_full_ro_match is not None
 
+        hero_benefits_plain = " ".join(re.sub(r"<[^>]+>", " ", hero_benefits_match.group(1)).split())
+        self.assertIn("Read-only · nothing leaves your Mac.", hero_benefits_plain)
+        for dup_token in ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json"):
+            self.assertNotIn(
+                dup_token,
+                hero_benefits_plain,
+                msg=f"docs/index.html #hero-benefits should keep concise read-only line without duplicating {dup_token!r}",
+            )
+
         write_disclosure_surfaces = (
             ("README.md intro", readme.split("## Install", 1)[0], ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
             ("README.md ## Install", readme_install, ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
             ("README.md ## FAQ", _extract_markdown_section(readme, "FAQ"), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
             ("docs/index.html SoftwareApplication JSON-LD", " ".join(software_ld.get("featureList", [])), ("~/.zshrc", MISE_GLOBAL_CONFIG, "--since-last")),
             ("docs/index.html FAQPage JSON-LD", " ".join(e["acceptedAnswer"]["text"] for e in faq_ld["mainEntity"]), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
-            ("docs/index.html #hero-benefits", hero_benefits_match.group(1), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
             ("docs/index.html #faq", faq_match.group(1), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
             ("docs/llms.txt ## Read-only guarantee", _extract_markdown_section(llms, "Read-only guarantee"), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
             ("docs/llms.txt ## FAQ", _extract_markdown_section(llms, "FAQ"), ("~/.zshrc", MISE_GLOBAL_CONFIG, "last-audit.json")),
@@ -733,6 +741,27 @@ class ReadmeSyncTests(unittest.TestCase):
             html,
             msg="docs/index.html 412-session sample must match README.md measured 19.9s runtime",
         )
+
+
+    def test_landing_sample_matches_cli_secret_file_label_and_four_masked_examples(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing file: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        sample_match = re.search(
+            r'<div\b[^>]*\bid="hero-sample"[^>]*>.*?<pre>(.*?)</pre>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(sample_match, msg="docs/index.html missing #hero-sample <pre>")
+        assert sample_match is not None
+        sample_text = re.sub(r"<[^>]+>", "", sample_match.group(1))
+        self.assertIn("agent actions that read or wrote a secret file", sample_text)
+        self.assertNotIn("agent actions that named a secret file", sample_text)
+        latest_marker = "live-looking secrets sent to the model — latest 4:"
+        self.assertIn(latest_marker, sample_text)
+        example_lines = [line for line in sample_text.split(latest_marker, 1)[1].splitlines() if line.strip()]
+        self.assertEqual(len(example_lines), 4, msg=f"expected 4 masked examples under latest 4:, got {example_lines!r}")
+        for line in example_lines:
+            self.assertIn("[masked]", line)
 
 
 if __name__ == "__main__":

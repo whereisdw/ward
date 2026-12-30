@@ -1463,5 +1463,85 @@ class LandingPageTests(unittest.TestCase):
         )
 
 
+    def test_hero_sample_benefits_and_share_button_match_cli_output(self) -> None:
+        self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")
+        html = LANDING_HTML.read_text(encoding="utf-8")
+
+        # 1. Sample output matches real CLI wording ("read or wrote a secret file", not "named a secret file")
+        sample_match = re.search(
+            r'<div\b[^>]*\bid="hero-sample"[^>]*>.*?<pre>(.*?)</pre>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(sample_match, msg="missing #hero-sample <pre> block in docs/index.html")
+        assert sample_match is not None
+        sample_text = re.sub(r"<[^>]+>", "", sample_match.group(1))
+        self.assertIn(
+            "agent actions that read or wrote a secret file",
+            sample_text,
+            msg="#hero-sample must use the real CLI phrase 'agent actions that read or wrote a secret file'",
+        )
+        self.assertNotIn(
+            "agent actions that named a secret file",
+            sample_text,
+            msg="#hero-sample must not use outdated 'named a secret file' phrasing",
+        )
+
+        # 2. "latest 4:" must show 4 real-format masked lines and zero fake key strings (ward-0082)
+        latest_marker = "live-looking secrets sent to the model — latest 4:"
+        self.assertIn(latest_marker, sample_text, msg=f"#hero-sample missing {latest_marker!r}")
+        after_latest = sample_text.split(latest_marker, 1)[1]
+        example_lines = [line for line in after_latest.splitlines() if line.strip()]
+        self.assertEqual(
+            len(example_lines),
+            4,
+            msg=f"expected 4 example lines under 'latest 4:', got {len(example_lines)}: {example_lines!r}",
+        )
+        line_re = re.compile(
+            r"^    \d{4}-\d{2}-\d{2}  (?:Claude Code|Codex      )  .+appeared in tool output \[masked\]$"
+        )
+        for line in example_lines:
+            with self.subTest(example_line=line):
+                self.assertRegex(line, line_re, msg=f"example line does not match CLI format: {line!r}")
+        for forbidden_key in ("sk-ant-", "AKIA", "ghp_", "AIza", "sk_live_", "glpat-", "npm_"):
+            self.assertNotIn(
+                forbidden_key,
+                sample_text,
+                msg=f"ward-0082: #hero-sample must not contain fake key prefix {forbidden_key!r}",
+            )
+
+        # 3. #hero-benefits 4th check item is concise single-line read-only statement (no FAQ duplication)
+        benefits_match = re.search(
+            r'<div\b[^>]*\bid="hero-benefits"[^>]*>(.*?)</div>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(benefits_match, msg="missing #hero-benefits in docs/index.html")
+        assert benefits_match is not None
+        benefit_items = re.findall(r"<li>(.*?)</li>", benefits_match.group(1), flags=re.DOTALL)
+        self.assertEqual(len(benefit_items), 4, msg=f"expected 4 items in #hero-benefits, found {len(benefit_items)}")
+        fourth_plain = " ".join(re.sub(r"<[^>]+>", " ", benefit_items[3]).split())
+        self.assertEqual(
+            fourth_plain,
+            "✓ Read-only · nothing leaves your Mac.",
+            msg=f"#hero-benefits 4th item must be concise single line, got: {fourth_plain!r}",
+        )
+
+        # 4. #copy-share-btn label is clearly distinct from install/CLI Copy buttons
+        share_btn_match = re.search(
+            r'<button\b[^>]*\bid="copy-share-btn"[^>]*>(.*?)</button>',
+            html,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(share_btn_match, msg="missing #copy-share-btn in docs/index.html")
+        assert share_btn_match is not None
+        share_label = " ".join(re.sub(r"<[^>]+>", "", share_btn_match.group(1)).split())
+        self.assertEqual(
+            share_label,
+            "Copy link blurb",
+            msg=f"#copy-share-btn label should be 'Copy link blurb' (not 'Copy share line'), got: {share_label!r}",
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

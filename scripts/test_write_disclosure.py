@@ -28,8 +28,16 @@ class WriteDisclosureTests(unittest.TestCase):
         self.assertIsNotNone(benefits_match, msg="docs/index.html missing #hero-benefits card")
         assert benefits_match is not None
         benefits_text = " ".join(re.sub(r"<[^>]+>", " ", benefits_match.group(1)).split())
-        for token in ("ward audit", "read-only", "PATH", "~/.zshrc", "--since-last", "last-audit.json"):
-            self.assertIn(token, benefits_text, msg=f"#hero-benefits card missing {token!r}")
+        self.assertIn("Read-only · nothing leaves your Mac.", benefits_text, msg="#hero-benefits missing concise read-only line")
+        for dup_token in ("~/.zshrc", "~/.config/mise/config.toml", "last-audit.json"):
+            self.assertNotIn(dup_token, benefits_text, msg=f"#hero-benefits should not duplicate FAQ write disclosure {dup_token!r}")
+
+        faq_match = re.search(r'<section\b[^>]*\bid="faq"[^>]*>(.*?)</section>', html, flags=re.DOTALL)
+        self.assertIsNotNone(faq_match, msg="docs/index.html missing #faq section")
+        assert faq_match is not None
+        faq_text = " ".join(re.sub(r"<[^>]+>", " ", faq_match.group(1)).split())
+        for token in ("ward audit", "read-only", "PATH", "~/.zshrc", "~/.config/mise/config.toml", "--since-last", "last-audit.json"):
+            self.assertIn(token, faq_text, msg=f"#faq missing write disclosure token {token!r}")
 
         blocks = re.findall(
             r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
