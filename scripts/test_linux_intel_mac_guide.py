@@ -726,14 +726,36 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
                 violations.append("false-copyable-curl")
             if "re-check" not in lower:
                 violations.append("missing-recheck")
+            sentences = re.split(r"\.\s+", lower)
             if not any(
                 re.search(
-                    r"(?:\bmise\b.*\bcargo\b|\bcargo\b.*\bmise\b).*symlink.*~/\.local/bin/ward",
+                    r"(?<!not\s)(?<!never\s)(?:detects?\s+~/\.cargo/bin/ward\s+automatically"
+                    r"|~/\.cargo/bin/ward[^;()]*\b(?<!not\s)(?:detected\s+automatically|auto-?detected)\b)",
                     sentence,
                 )
-                for sentence in re.split(r"\.\s+", lower)
+                for sentence in sentences
             ):
-                violations.append("missing-mise-cargo-symlink")
+                violations.append("missing-cargo-auto-detect")
+            if not any(
+                re.search(
+                    r"\bmise\b[^;)]*\bsymlink(?:ing)?\b[^;)]*~/\.local/bin/ward",
+                    sentence,
+                )
+                for sentence in sentences
+            ):
+                violations.append("missing-mise-symlink")
+            if any(
+                re.search(
+                    r"\bmise\s+or\s+cargo\b"
+                    r"|\bcargo\s+or\s+mise\b"
+                    r"|\bsymlink(?:ing)?\s+~/\.cargo/bin/ward\b"
+                    r"|\bln\s+-sf\s+~/\.cargo/bin/ward\b"
+                    r"|\bcargo\b[^;()]*\b(?<!no\s)symlink(?:ing)?\b[^;()]*~/\.local/bin/ward",
+                    sentence,
+                )
+                for sentence in sentences
+            ):
+                violations.append("false-cargo-symlink")
             return violations
 
         store_url = "https" + "://raycast.com/dawon_lee/ward-audit"
@@ -751,10 +773,10 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
 
         valid_sample = (
             "Raycast extension on Intel Mac (macOS only): After building with cargo install --git "
-            "above (or installing via mise), symlink ~/.cargo/bin/ward (or your mise ward binary) "
-            "to ~/.local/bin/ward (mkdir -p ~/.local/bin && ln -sf ~/.cargo/bin/ward ~/.local/bin/ward) "
-            "so Raycast detects the local CLI, then install the official extension in one click from "
-            "the Raycast Store (see the Raycast guide). If the ward CLI is missing on first run, "
+            "above, the Raycast extension detects ~/.cargo/bin/ward automatically (only mise installs "
+            'need to symlink ward to ~/.local/bin/ward via mkdir -p ~/.local/bin && ln -sf "$(mise which ward)" '
+            "~/.local/bin/ward), so you can install the official extension in one click from the "
+            "Raycast Store (see the Raycast guide). If the ward CLI is missing on first run, "
             "the extension opens a guided setup view instead of a raw ENOENT error, with copyable "
             "Homebrew (Apple Silicon) and Cargo (Intel Mac) install commands and a re-check action "
             "once installed. The ward Raycast extension is macOS-only; Linux users remain CLI-only."
@@ -801,12 +823,49 @@ class LinuxIntelMacGuideTest(unittest.TestCase):
                 ["missing-recheck"],
             ),
             (
-                "missing_mise_cargo_symlink",
+                "missing_cargo_auto_detect",
                 valid_sample.replace(
-                    " (or installing via mise), symlink ~/.cargo/bin/ward (or your mise ward binary) to ~/.local/bin/ward",
+                    "detects ~/.cargo/bin/ward automatically",
+                    "reads ~/.cargo/bin/ward after setup",
+                ),
+                ["missing-cargo-auto-detect"],
+            ),
+            (
+                "negated_cargo_auto_detect",
+                valid_sample.replace(
+                    "detects ~/.cargo/bin/ward automatically",
+                    "does not detect ~/.cargo/bin/ward automatically",
+                ),
+                ["missing-cargo-auto-detect"],
+            ),
+            (
+                "missing_mise_symlink",
+                valid_sample.replace(
+                    ' (only mise installs need to symlink ward to ~/.local/bin/ward via mkdir -p ~/.local/bin && ln -sf "$(mise which ward)" ~/.local/bin/ward)',
                     "",
                 ),
-                ["missing-mise-cargo-symlink"],
+                ["missing-mise-symlink"],
+            ),
+            (
+                "false_cargo_symlink_mise_or_cargo",
+                valid_sample.replace("only mise installs", "mise or cargo installs"),
+                ["false-cargo-symlink"],
+            ),
+            (
+                "false_cargo_symlink_path",
+                valid_sample.replace(
+                    'ln -sf "$(mise which ward)" ~/.local/bin/ward',
+                    "ln -sf ~/.cargo/bin/ward ~/.local/bin/ward",
+                ),
+                ["false-cargo-symlink"],
+            ),
+            (
+                "false_cargo_symlink_verb",
+                valid_sample.replace(
+                    "symlink ward to ~/.local/bin/ward",
+                    "symlink ~/.cargo/bin/ward to ~/.local/bin/ward",
+                ),
+                ["false-cargo-symlink"],
             ),
         )
         for label, sample, expected in cases:
