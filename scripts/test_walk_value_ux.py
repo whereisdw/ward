@@ -123,7 +123,9 @@ case "$*" in
     echo "ward 0.1.69-test"
     ;;
   *not-a-command*)
+    echo "ward: unknown command 'not-a-command'" >&2
     echo "Usage: ward audit [--days N] [--since-last] [--share] [--json]"
+    exit 2
     ;;
   *--since-last*--json*)
     cp="$HOME/.local/state/ward/last-audit.json"
@@ -143,6 +145,9 @@ case "$*" in
     ;;
   *--days*)
     echo "ward audit · last 7 days · no Claude Code or Codex sessions found"
+    if [ -f "$HOME/.claude/projects/bad/broken.jsonl" ]; then
+      echo "Note: skipped 1 malformed JSONL line while reading session logs."
+    fi
     ;;
   *)
 {rendered_audit_body}

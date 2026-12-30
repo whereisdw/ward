@@ -324,7 +324,10 @@ args = sys.argv[1:]
 if "--version" in args:
     print("ward 0.1.9-test")
 elif not args or args[0] != "audit":
+    cmd = args[0] if args else ""
+    print(f"ward: unknown command '{{cmd}}'", file=sys.stderr)
     print("Usage: ward audit [--days N] [--since-last] [--share] [--json]")
+    sys.exit(2)
 elif "--json" in args:
     cp = pathlib.Path(os.environ["HOME"]) / ".local/state/ward/last-audit.json"
     prev = json.loads(cp.read_text(encoding="utf-8"))["iso"] if cp.is_file() else None
@@ -342,6 +345,10 @@ elif "--json" in args:
     }}))
 else:
     home = pathlib.Path(os.environ["HOME"])
+    if (home / ".claude/projects/bad/broken.jsonl").is_file():
+        print("ward audit · last 7 days · no Claude Code or Codex sessions found")
+        print("Note: skipped 1 malformed JSONL line while reading session logs.")
+        sys.exit(0)
     has_any = any((home / rel).is_dir() and any((home / rel).rglob("*.jsonl")) for rel in (".claude/projects", ".codex/sessions"))
     if not has_any:
         print("no Claude Code or Codex sessions found")
@@ -546,7 +553,9 @@ case "$*" in
     echo "ward 0.1.20-test"
     ;;
   *not-a-command*)
+    echo "ward: unknown command 'not-a-command'" >&2
     echo "Usage: ward audit [--days N] [--since-last] [--share] [--json]"
+    exit 2
     ;;
   *--since-last*--json*)
     cp="$HOME/.local/state/ward/last-audit.json"
@@ -566,6 +575,9 @@ case "$*" in
     ;;
   *--days*)
     echo "ward audit · last 7 days · no Claude Code or Codex sessions found"
+    if [ -f "$HOME/.claude/projects/bad/broken.jsonl" ]; then
+      echo "Note: skipped 1 malformed JSONL line while reading session logs."
+    fi
     ;;
   *)
     if [ -f "$HOME/.claude/projects/walk/session.jsonl" ]; then

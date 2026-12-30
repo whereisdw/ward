@@ -210,9 +210,29 @@ for a in sys.argv[1:]:
                 'pass',
             ),
             (
+                "stderr-without-error-keyword",
+                'print(f"ward: unknown command \'{cmd}\'", file=sys.stderr)',
+                'print("hello", file=sys.stderr)',
+            ),
+            (
                 "missing-usage",
                 'print("Usage: ward audit [--days N] [--since-last] [--share] [--json]")',
                 'pass',
+            ),
+            (
+                "human-missing-skipped-notice",
+                'print(f"Note: skipped {malformed} malformed JSONL line while reading session logs.")',
+                'pass',
+            ),
+            (
+                "human-nonzero-exit",
+                'print(f"Note: skipped {malformed} malformed JSONL line while reading session logs.")\n        sys.exit(0)',
+                'print(f"Note: skipped {malformed} malformed JSONL line while reading session logs.")\n        sys.exit(1)',
+            ),
+            (
+                "human-panic-stderr",
+                'print(f"Note: skipped {malformed} malformed JSONL line while reading session logs.")',
+                'print("thread main panicked at src/main.rs:9", file=sys.stderr)',
             ),
         )
         for label, old, new in cases:

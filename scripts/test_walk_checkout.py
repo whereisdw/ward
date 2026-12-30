@@ -46,7 +46,10 @@ args = sys.argv[1:]
 if "--version" in args:
     print("ward 0.1.7-test")
 elif not args or args[0] != "audit":
+    cmd = args[0] if args else ""
+    print(f"ward: unknown command '{{cmd}}'", file=sys.stderr)
     print("Usage: ward audit [--days N] [--since-last] [--share] [--json]")
+    sys.exit(2)
 elif "--json" in args:
     cp = pathlib.Path(os.environ["HOME"]) / ".local/state/ward/last-audit.json"
     prev = json.loads(cp.read_text(encoding="utf-8"))["iso"] if cp.is_file() else None
@@ -57,6 +60,10 @@ elif "--json" in args:
     print(json.dumps({{"sessions": 1, "counts": {{"secret_files": 1, "destructive": 1}}, "since_last": "--since-last" in args, "previous_check": prev, "new_risks": 2, "days_checked_7d": 1}}))
 else:
     home = pathlib.Path(os.environ["HOME"])
+    if (home / ".claude/projects/bad/broken.jsonl").is_file():
+        print("ward audit · last 7 days · no Claude Code or Codex sessions found")
+        print("Note: skipped 1 malformed JSONL line while reading session logs.")
+        sys.exit(0)
     has_any = any((home / rel).is_dir() and any((home / rel).rglob("*.jsonl")) for rel in (".claude/projects", ".codex/sessions"))
     if not has_any:
         print("no Claude Code or Codex sessions found")
