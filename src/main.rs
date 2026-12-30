@@ -5786,7 +5786,7 @@ fn format_audit_body(hits: &[Hit], total_hosts: usize, rules_hits: &[Hit], days:
         let _ = writeln!(out, "  {mark} {:>6}  {:<40} ({}{extra})", thousands(c), k.label(), k.hint());
     }
     let _ = writeln!(out, "\nDaily check: run `ward audit --since-last` tomorrow to see only new risks since today.");
-    let _ = writeln!(out, "ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase): https://lidnight.app/en/buy/?from=ward-audit");
+    let _ = writeln!(out, "ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed ($9.99 one-time purchase): https://lidnight.app/en/buy/?from=ward-audit");
     for k in Kind::ALL {
         let mut grouped: Vec<(&Hit, usize)> = Vec::new();
         let mut index_by_key: HashMap<(&str, &str), usize> = HashMap::new();
@@ -7826,6 +7826,11 @@ mod tests {
         assert!(
             lines[checkout_idx].contains("separate Mac app Lidnight Pro"),
             "ward-0088 wording must stay intact: {}",
+            lines[checkout_idx]
+        );
+        assert!(
+            lines[checkout_idx].contains("($9.99 one-time purchase)"),
+            "ward-0376 checkout price disclosure must show ($9.99 one-time purchase): {}",
             lines[checkout_idx]
         );
     }

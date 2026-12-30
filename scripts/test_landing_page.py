@@ -1231,11 +1231,16 @@ class LandingPageTests(unittest.TestCase):
         for token in (
             "free (MIT)",
             "separate Mac app",
-            "one-time purchase",
+            "($9.99 one-time purchase)",
             "lid closed",
         ):
             with self.subTest(file="docs/index.html", l2_token=token):
                 self.assertIn(token.lower(), note_plain.lower())
+        self.assertIn(
+            "($9.99 one-time purchase)",
+            note_plain,
+            msg="docs/index.html #overnight-note must show ($9.99 one-time purchase) (ward-0376)",
+        )
         self.assertIn(
             'ward audit <span class="flag">--since-last</span>',
             note_html,
