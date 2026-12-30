@@ -18,19 +18,19 @@ Audit recorded local AI coding agent session logs (`~/.claude/projects/**/*.json
 
 Check `command -v ward` first. If `ward` is not installed, **do not install it automatically** — stop and ask for explicit **user confirmation** before running any install command (or let the user run their chosen command manually).
 
-All install paths below verify integrity before installation (never pipe a mutable `latest` script to a shell); the release archive and Cargo build are pinned to `v0.1.71`:
+All install paths below verify integrity before installation (never pipe a mutable `latest` script to a shell); the release archive and Cargo build are pinned to `v0.1.72`:
 
 - **Apple Silicon macOS — Homebrew (latest release; formula verifies SHA-256)**:
   ```sh
   brew install whereisdw/ward/ward
   ```
-- **Apple Silicon macOS — pinned release archive (`v0.1.71`, SHA-256 verified before extraction, no sudo)**:
+- **Apple Silicon macOS — pinned release archive (`v0.1.72`, SHA-256 verified before extraction, no sudo)**:
   ```sh
   base="https://github.com/whereisdw/ward"
   tmp="$(mktemp -d)" && (
     cd "$tmp" &&
-    curl -fsSLO "$base/releases/download/v0.1.71/ward-darwin-arm64.tar.gz" &&
-    curl -fsSLO "$base/releases/download/v0.1.71/ward-darwin-arm64.tar.gz.sha256" &&
+    curl -fsSLO "$base/releases/download/v0.1.72/ward-darwin-arm64.tar.gz" &&
+    curl -fsSLO "$base/releases/download/v0.1.72/ward-darwin-arm64.tar.gz.sha256" &&
     shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256 &&
     tar -xzf ward-darwin-arm64.tar.gz &&
     mkdir -p "$HOME/.local/bin" &&
@@ -40,7 +40,7 @@ All install paths below verify integrity before installation (never pipe a mutab
   If `~/.local/bin` is not on your `PATH` (the default on macOS), run `export PATH="$HOME/.local/bin:$PATH"` before `ward audit` (or invoke `~/.local/bin/ward audit` directly).
 - **Intel Mac, Linux, or other platforms — build from source with Rust (pinned tag + lockfile)**:
   ```sh
-  cargo install --git https://github.com/whereisdw/ward --tag v0.1.71 --locked
+  cargo install --git https://github.com/whereisdw/ward --tag v0.1.72 --locked
   ```
 
 ## How to Run

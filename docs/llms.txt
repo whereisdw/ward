@@ -59,7 +59,7 @@ Claude Code plugin:
 Codex plugin (`.codex-plugin/plugin.json` at repository root):
 
 - Install the local `ward` CLI first, then use the repository root `.codex-plugin/plugin.json` (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`; read-only, zero network calls, `[masked]` secrets; see https://whereisdw.github.io/ward/codex-audit/)
-- If `ward` is missing, `skills/ward-audit/SKILL.md` does not auto-install it — it requires explicit user confirmation first and avoids mutable `latest` `curl | sh` pipes in favor of Homebrew (SHA-256 verified formula), a `v0.1.71`-pinned SHA-256 verified release archive, or a pinned `cargo install --git https://github.com/whereisdw/ward --tag v0.1.71 --locked` build.
+- If `ward` is missing, `skills/ward-audit/SKILL.md` does not auto-install it — it requires explicit user confirmation first and avoids mutable `latest` `curl | sh` pipes in favor of Homebrew (SHA-256 verified formula), a `v0.1.72`-pinned SHA-256 verified release archive, or a pinned `cargo install --git https://github.com/whereisdw/ward --tag v0.1.72 --locked` build.
 - Note: running `ward` inside a Codex conversation returns the local scan output into your chat (sent to OpenAI); run `ward audit` directly in your terminal for strictly offline output.
 
 Raycast extension (macOS):
