@@ -36,6 +36,7 @@ VALID_INSTALL_METHODS = ("curl", "brew", "both")
 UA = "ward-walk/1.0"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS = 2000
+DEFAULT_MAX_BREW_INSTALL_FIRST_OUTPUT_MS = 10000
 DEFAULT_MAX_AUDIT_FIRST_OUTPUT_MS = 100
 DEFAULT_MAX_CHECKOUT_LINK_LINE = 15
 # Must equal NON_TTY_PROGRESS_INTERVAL_MS in src/main.rs (checked by test_walk_scan_rate.py).
@@ -1363,12 +1364,21 @@ def evaluate_first_output_budgets(
     audit_first_output_ms: int | None,
     *,
     has_candidate: bool = False,
+    install_method: str = "curl",
     env: Mapping[str, str] | None = None,
 ) -> str | None:
     """Return a failure detail if install or audit first_output_ms exceeds its budget, else None."""
     env_map = os.environ if env is None else env
-    max_install_raw = env_map.get("WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS")
-    max_install_ms = int(max_install_raw) if max_install_raw else DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS
+    if install_method == "brew":
+        max_install_raw = (
+            env_map.get("WARD_WALK_MAX_BREW_INSTALL_FIRST_OUTPUT_MS")
+            or env_map.get("WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS")
+        )
+        default_install_ms = DEFAULT_MAX_BREW_INSTALL_FIRST_OUTPUT_MS
+    else:
+        max_install_raw = env_map.get("WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS")
+        default_install_ms = DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS
+    max_install_ms = int(max_install_raw) if max_install_raw else default_install_ms
     if install_first_output_ms is not None and max_install_ms > 0 and install_first_output_ms > max_install_ms:
         return f"install_first_output_ms={install_first_output_ms}ms exceeded budget {max_install_ms}ms"
 
@@ -1598,6 +1608,7 @@ def main() -> None:
                     [brew_bin, "install", BREW_FORMULA],
                     env,
                     120,
+                    stderr_pty=True,
                 )
             except subprocess.TimeoutExpired:
                 emit(
@@ -1774,6 +1785,7 @@ def main() -> None:
             install_first_output_ms,
             audit_first_output_ms,
             has_candidate=bool(candidate),
+            install_method=install_method,
             env=os.environ,
         )
         if budget_error is not None:

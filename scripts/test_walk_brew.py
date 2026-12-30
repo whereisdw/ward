@@ -379,6 +379,76 @@ fi
             self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"))
             self.assertIn("WARD_WALK_INSTALL_METHOD", lines["value"])
 
+    def test_brew_install_first_output_budget_allows_homebrew_startup(self) -> None:
+        mod = load_walk_module()
+        self.assertEqual(mod.DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS, 2000)
+        self.assertEqual(mod.DEFAULT_MAX_BREW_INSTALL_FIRST_OUTPUT_MS, 10000)
+
+        # Brew path allows Homebrew Ruby startup (e.g. 2746ms) up to 10000ms.
+        self.assertIsNone(mod.evaluate_first_output_budgets(2746, 50, install_method="brew", env={}))
+        self.assertIsNone(mod.evaluate_first_output_budgets(10000, 50, install_method="brew", env={}))
+        self.assertEqual(
+            mod.evaluate_first_output_budgets(10001, 50, install_method="brew", env={}),
+            "install_first_output_ms=10001ms exceeded budget 10000ms",
+        )
+
+        # Curl and default callers retain the strict 2000ms budget.
+        self.assertEqual(
+            mod.evaluate_first_output_budgets(2001, 50, install_method="curl", env={}),
+            "install_first_output_ms=2001ms exceeded budget 2000ms",
+        )
+        self.assertEqual(
+            mod.evaluate_first_output_budgets(2001, 50, env={}),
+            "install_first_output_ms=2001ms exceeded budget 2000ms",
+        )
+
+        # Env overrides: brew-specific takes precedence, generic falls back, 0 disables.
+        self.assertEqual(
+            mod.evaluate_first_output_budgets(
+                3501,
+                50,
+                install_method="brew",
+                env={
+                    "WARD_WALK_MAX_BREW_INSTALL_FIRST_OUTPUT_MS": "3500",
+                    "WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS": "8000",
+                },
+            ),
+            "install_first_output_ms=3501ms exceeded budget 3500ms",
+        )
+        self.assertIsNone(
+            mod.evaluate_first_output_budgets(
+                3500,
+                50,
+                install_method="brew",
+                env={"WARD_WALK_MAX_BREW_INSTALL_FIRST_OUTPUT_MS": "3500"},
+            )
+        )
+        self.assertEqual(
+            mod.evaluate_first_output_budgets(
+                4001,
+                50,
+                install_method="brew",
+                env={"WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS": "4000"},
+            ),
+            "install_first_output_ms=4001ms exceeded budget 4000ms",
+        )
+        self.assertIsNone(
+            mod.evaluate_first_output_budgets(
+                20000,
+                50,
+                install_method="brew",
+                env={"WARD_WALK_MAX_BREW_INSTALL_FIRST_OUTPUT_MS": "0"},
+            )
+        )
+
+        # run_brew_path must attach stderr_pty=True so Homebrew flushes progress like a real terminal.
+        src = WALK_SCRIPT.read_text(encoding="utf-8")
+        brew_call = re.search(
+            r"run_with_first_output\(\s*\[brew_bin,\s*\"install\",\s*BREW_FORMULA\],\s*env,\s*120,\s*stderr_pty=True,",
+            src,
+        )
+        self.assertIsNotNone(brew_call, "run_brew_path must pass stderr_pty=True to run_with_first_output")
+
     def test_brew_subprocess_receives_env_timeout(self) -> None:
         def invoke() -> None:
             with tempfile.TemporaryDirectory(prefix="ward-test-brew-to-") as td:
