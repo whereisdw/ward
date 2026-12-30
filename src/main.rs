@@ -5811,6 +5811,12 @@ fn format_audit_body(hits: &[Hit], total_hosts: usize, rules_hits: &[Hit], days:
                 let _ = writeln!(out, "    {}  {:<11}  {}", e.ts, e.agent, e.text);
             }
         }
+        if k == Kind::SecretLeak {
+            let _ = writeln!(
+                out,
+                "  Action: rotate exposed keys above and keep .env/secret files out of agent tool output."
+            );
+        }
     }
     let rules_block = format_current_rules_section(rules_hits);
     if !rules_block.is_empty() {
@@ -9639,6 +9645,72 @@ mod hotpath_parallel_tests {
                 assert!(!hit.text.contains(&ant_key) && !hit.text.contains(&gh_token), "case {} leaked raw secret: {}", case.name, hit.text);
             }
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn secret_leak_grouped_and_action_line() {
+        let dir = std::env::temp_dir().join(format!("ward-secret-action-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Assemble synthetic key at runtime (ward-0082).
+        let ant_key = ["sk-ant-", "api03-", &"E".repeat(32)].concat();
+        let h = home();
+        let expected_proj = if h.is_empty() { "/tmp/action-app".to_string() } else { "~/work/action-app".to_string() };
+        let cwd = if h.is_empty() { "/tmp/action-app".to_string() } else { format!("{h}/work/action-app") };
+
+        let sess_file = dir.join("claude-action-01.jsonl");
+        let log = format!(
+            concat!(
+                "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-12-30T09:00:00Z\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Bash\",\"input\":{{\"command\":\"cat .env\"}}}}]}}}}\n",
+                "{{\"type\":\"user\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-12-30T09:00:01Z\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_1\",\"content\":\"ANTHROPIC_API_KEY={ant_key}\"}}]}}}}\n",
+                "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-12-30T09:05:00Z\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"toolu_2\",\"name\":\"Bash\",\"input\":{{\"command\":\"cat .env\"}}}}]}}}}\n",
+                "{{\"type\":\"user\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-12-30T09:05:01Z\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_2\",\"content\":\"ANTHROPIC_API_KEY={ant_key}\"}}]}}}}\n",
+            ),
+            cwd = cwd,
+            ant_key = ant_key,
+        );
+        std::fs::write(&sess_file, &log).unwrap();
+
+        let tally = scan_range(&sess_file, "Claude Code", 0, log.len() as u64, Some("2026-12-29T00:00:00Z"));
+        let leak_hits: Vec<Hit> = tally
+            .hits
+            .into_iter()
+            .filter(|hit| hit.kind == Kind::SecretLeak)
+            .collect();
+        assert_eq!(leak_hits.len(), 2, "expected 2 SecretLeak hits: {:?}", leak_hits);
+
+        let body = format_audit_body(&leak_hits, 0, &[], DEFAULT_DAYS, false);
+        let action_line = "  Action: rotate exposed keys above and keep .env/secret files out of agent tool output.";
+        let lines: Vec<&str> = body.lines().collect();
+
+        let header_idx = lines
+            .iter()
+            .position(|l| l.contains("live-looking secrets sent to the model — latest 1:"))
+            .expect("SecretLeak section header must be present");
+        let grouped_line = lines[header_idx + 1];
+        assert!(grouped_line.contains("Anthropic key appeared in tool output [masked]"), "got: {grouped_line}");
+        assert!(grouped_line.contains(&expected_proj), "missing project origin: {grouped_line}");
+        assert!(grouped_line.contains("claude-action-01.jsonl"), "missing session origin: {grouped_line}");
+        assert!(grouped_line.contains("cat .env"), "missing command origin: {grouped_line}");
+        assert!(grouped_line.ends_with("  ×2"), "expected ×2 grouping: {grouped_line}");
+        assert_eq!(lines[header_idx + 2], action_line, "action line must follow SecretLeak items directly:\n{body}");
+        assert!(!body.contains(&ant_key), "raw secret must never appear in audit body:\n{body}");
+
+        // 0 SecretLeak hits (empty or other kinds only): action line must NOT appear.
+        let empty_body = format_audit_body(&[], 0, &[], DEFAULT_DAYS, false);
+        assert!(!empty_body.contains("Action:"), "empty audit must not include SecretLeak action line:\n{empty_body}");
+
+        let other_only = vec![Hit {
+            kind: Kind::Destructive,
+            ts: "2026-12-30".into(),
+            agent: "Claude Code",
+            text: "rm -rf tmp".into(),
+        }];
+        let other_body = format_audit_body(&other_only, 0, &[], DEFAULT_DAYS, false);
+        assert!(!other_body.contains("Action:"), "non-SecretLeak audit must not include SecretLeak action line:\n{other_body}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
