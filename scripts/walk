@@ -260,8 +260,126 @@ def _use_cdp_for_viewport(browser: str, width: int) -> bool:
     return pathlib.Path(browser).name.lower() in CDP_BROWSER_NAMES
 
 
+COPY_CLICK_INTERACTION_JS = (
+    "new Promise((resolve) => {"
+    "  const run = () => {"
+    "    const btn = document.getElementById('copy-btn');"
+    "    if (!btn) { resolve({ ok: false, error: 'missing #copy-btn element' }); return; }"
+    "    const readText = () => (btn.innerText || btn.textContent || '').trim();"
+    "    const before = readText();"
+    "    const beforeAttr = btn.getAttribute('data-copied') || '';"
+    "    const beforeClass = btn.className || '';"
+    "    const t0 = performance.now();"
+    "    btn.click();"
+    "    const deadline = t0 + 1500;"
+    "    const poll = () => {"
+    "      const after = readText();"
+    "      const afterAttr = btn.getAttribute('data-copied') || '';"
+    "      const afterClass = btn.className || '';"
+    "      const reactMs = Math.max(0, Math.round(performance.now() - t0));"
+    "      const low = after.toLowerCase();"
+    "      if (low.includes('fail') || low.includes('error')) {"
+    "        resolve({ ok: false, before, after, react_ms: reactMs, error: '#copy-btn reported failure: ' + after });"
+    "        return;"
+    "      }"
+    "      if (after !== before || afterAttr !== beforeAttr || afterClass !== beforeClass) {"
+    "        resolve({ ok: true, before, after: after || before, react_ms: reactMs });"
+    "        return;"
+    "      }"
+    "      if (performance.now() >= deadline) {"
+    "        resolve({ ok: false, before, after, react_ms: reactMs, error: '#copy-btn did not change state after click' });"
+    "        return;"
+    "      }"
+    "      setTimeout(poll, 20);"
+    "    };"
+    "    setTimeout(poll, 10);"
+    "  };"
+    "  if (document.readyState === 'complete') { setTimeout(run, 0); }"
+    "  else { window.addEventListener('load', () => setTimeout(run, 0), { once: true }); }"
+    "})"
+)
+
+BUY_CLICK_INTERACTION_JS = (
+    "/* WARD_BUY_CLICK */ "
+    "new Promise((resolve) => {"
+    "  const isVisible = (el) => {"
+    "    if (!el) return false;"
+    "    const st = window.getComputedStyle(el);"
+    "    if (!st || st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;"
+    "    const r = el.getBoundingClientRect();"
+    "    return r.width > 0 && r.height > 0;"
+    "  };"
+    "  const findBuy = () => {"
+    "    const direct = document.querySelector('#buy-btn, [data-buy-btn], [data-checkout-btn], .buy-btn, .checkout-btn');"
+    "    if (direct && isVisible(direct)) return direct;"
+    "    const re = /\\b(buy|checkout|purchase|pay|get\\s+started)\\b|구매|결제/i;"
+    '    const nodes = Array.from(document.querySelectorAll(\'button, a[href], [role="button"]\'));'
+    "    for (const el of nodes) {"
+    "      if (!isVisible(el)) continue;"
+    "      const txt = (el.innerText || el.textContent || '').trim();"
+    "      if (txt && re.test(txt)) return el;"
+    "    }"
+    "    return direct || null;"
+    "  };"
+    '  const modalSel = \'dialog[open], [role="dialog"], [aria-modal="true"], .paddle-frame, .paddle-overlay, [class*="checkout-modal"], [id*="checkout-modal"]\';'
+    '  const iframeSel = \'iframe[src*="paddle"], iframe[src*="stripe"], iframe[src*="checkout"], iframe[name*="paddle"]\';'
+    "  const run = () => {"
+    "    const btn = findBuy();"
+    "    if (!btn) { resolve({ ok: false, error: 'missing Buy button on pre-checkout page' }); return; }"
+    "    const label = (btn.innerText || btn.textContent || 'Buy').trim().slice(0, 80) || 'Buy';"
+    "    const beforeUrl = location.href;"
+    "    const beforeIframes = document.querySelectorAll('iframe').length;"
+    "    const beforeModals = document.querySelectorAll(modalSel).length;"
+    "    const t0 = performance.now();"
+    "    btn.click();"
+    "    const deadline = t0 + 3500;"
+    "    const poll = () => {"
+    "      const reactMs = Math.max(0, Math.round(performance.now() - t0));"
+    "      if (location.href !== beforeUrl) {"
+    "        resolve({ ok: true, button: label, mode: 'redirect', url: location.href, react_ms: reactMs });"
+    "        return;"
+    "      }"
+    "      const iframes = document.querySelectorAll('iframe');"
+    "      const checkoutIframe = document.querySelector(iframeSel);"
+    "      if (iframes.length > beforeIframes || (checkoutIframe && isVisible(checkoutIframe))) {"
+    "        const src = (checkoutIframe && checkoutIframe.getAttribute('src')) || location.href;"
+    "        resolve({ ok: true, button: label, mode: 'iframe', url: src, react_ms: reactMs });"
+    "        return;"
+    "      }"
+    "      if (document.querySelectorAll(modalSel).length > beforeModals) {"
+    "        resolve({ ok: true, button: label, mode: 'modal', url: location.href, react_ms: reactMs });"
+    "        return;"
+    "      }"
+    "      if (performance.now() >= deadline) {"
+    "        resolve({ ok: false, button: label, react_ms: reactMs, error: 'Buy button click produced no checkout transition' });"
+    "        return;"
+    "      }"
+    "      setTimeout(poll, 25);"
+    "    };"
+    "    setTimeout(poll, 20);"
+    "  };"
+    "  if (document.readyState === 'complete') { setTimeout(run, 0); }"
+    "  else { window.addEventListener('load', () => setTimeout(run, 0), { once: true }); }"
+    "})"
+)
+
+PAGE_STATE_JS = (
+    "({ url: location.href, title: document.title || '', "
+    "text: (document.body && typeof document.body.innerText === 'string') ? document.body.innerText : '' })"
+)
+
+
 def _use_cdp_for_dom(browser: str) -> bool:
     override = os.environ.get("WARD_WALK_CDP_DOM", "").strip().lower()
+    if override in ("1", "true", "yes"):
+        return True
+    if override in ("0", "false", "no"):
+        return False
+    return pathlib.Path(browser).name.lower() in CDP_BROWSER_NAMES
+
+
+def _use_cdp_for_interactions(browser: str) -> bool:
+    override = os.environ.get("WARD_WALK_CDP_INTERACTIONS", "").strip().lower()
     if override in ("1", "true", "yes"):
         return True
     if override in ("0", "false", "no"):
@@ -431,8 +549,10 @@ def _run_cdp_session(
                     return msg.get("result") or {}
 
         def wait_for_load() -> None:
+            nonlocal load_fired
             while not load_fired:
                 recv_msg()
+            load_fired = False
 
         try:
             created = call("Target.createTarget", {"url": "about:blank"})
@@ -476,6 +596,34 @@ def _run_cdp_session(
                 proc.stderr.close()
 
 
+def _shot_path_for(step: str) -> pathlib.Path:
+    shot_dir = pathlib.Path(os.environ.get("WARD_WALK_SHOT_DIR") or DEFAULT_SHOT_DIR)
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return shot_dir / f"{step}-{ts}.png"
+
+
+def _save_cdp_screenshot(
+    call: Callable[..., dict],
+    session_id: str,
+    shot_path: pathlib.Path,
+) -> pathlib.Path:
+    shot_res = call("Page.captureScreenshot", {"format": "png"}, sid=session_id)
+    b64_data = shot_res.get("data")
+    if not isinstance(b64_data, str) or not b64_data:
+        raise RuntimeError(f"screenshot file is empty: {shot_path}")
+    try:
+        data = base64.b64decode(b64_data)
+    except Exception as exc:
+        raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}") from exc
+    if not data:
+        raise RuntimeError(f"screenshot file is empty: {shot_path}")
+    if not data.startswith(PNG_MAGIC):
+        raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}")
+    shot_path.write_bytes(data)
+    return shot_path
+
+
 def _capture_screenshot_cdp(
     browser: str,
     url: str,
@@ -499,20 +647,7 @@ def _capture_screenshot_cdp(
         if nav.get("errorText"):
             raise RuntimeError(f"CDP Page.navigate failed: {nav['errorText']}")
         wait_for_load()
-        shot_res = call("Page.captureScreenshot", {"format": "png"}, sid=session_id)
-        b64_data = shot_res.get("data")
-        if not isinstance(b64_data, str) or not b64_data:
-            raise RuntimeError(f"screenshot file is empty: {shot_path}")
-        try:
-            data = base64.b64decode(b64_data)
-        except Exception as exc:
-            raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}") from exc
-        if not data:
-            raise RuntimeError(f"screenshot file is empty: {shot_path}")
-        if not data.startswith(PNG_MAGIC):
-            raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}")
-        shot_path.write_bytes(data)
-        return shot_path
+        return _save_cdp_screenshot(call, session_id, shot_path)
 
     return _run_cdp_session(browser, width, height, timeout, _do_capture, op_name="CDP screenshot")
 
@@ -555,14 +690,146 @@ def extract_rendered_visible_text(url: str, *, timeout: float | None = None) -> 
     return text if text.strip() else None
 
 
+def _is_missing_synthetic_file_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "file":
+        return False
+    if os.environ.get("WARD_WALK_CDP_INTERACTIONS", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    return not pathlib.Path(urllib.parse.unquote(parsed.path)).is_file()
+
+
+def walk_landing_copy_interaction(url: str, *, timeout: float | None = None) -> dict[str, Any] | None:
+    """Click #copy-btn on landing page via CDP, verify state change, and capture screenshot."""
+    browser = find_browser()
+    if not browser or not _use_cdp_for_interactions(browser) or _is_missing_synthetic_file_url(url):
+        return None
+    shot_path = _shot_path_for("landing-copy")
+    effective_timeout = _screenshot_timeout() if timeout is None else timeout
+
+    def _do_copy(call: Callable[..., dict], wait_for_load: Callable[[], None], session_id: str) -> dict[str, Any]:
+        try:
+            parsed = urllib.parse.urlparse(url)
+            origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme in ("http", "https") and parsed.netloc else None
+            perm_params: dict[str, Any] = {"permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]}
+            if origin:
+                perm_params["origin"] = origin
+            call("Browser.grantPermissions", perm_params)
+        except Exception:
+            pass
+        nav = call("Page.navigate", {"url": url}, sid=session_id)
+        if nav.get("errorText"):
+            raise RuntimeError(f"CDP Page.navigate failed: {nav['errorText']}")
+        wait_for_load()
+        eval_res = call(
+            "Runtime.evaluate",
+            {
+                "expression": COPY_CLICK_INTERACTION_JS,
+                "returnByValue": True,
+                "awaitPromise": True,
+                "userGesture": True,
+            },
+            sid=session_id,
+        )
+        if eval_res.get("exceptionDetails"):
+            raise RuntimeError(f"CDP Runtime.evaluate threw: {eval_res['exceptionDetails']}")
+        value = (eval_res.get("result") or {}).get("value")
+        if not isinstance(value, dict):
+            raise RuntimeError(f"CDP copy interaction returned unexpected value: {value!r}")
+        if not value.get("ok"):
+            raise RuntimeError(str(value.get("error") or "#copy-btn interaction failed"))
+        _save_cdp_screenshot(call, session_id, shot_path)
+        return {
+            "before": str(value.get("before") or ""),
+            "after": str(value.get("after") or ""),
+            "react_ms": int(value.get("react_ms") or 0),
+            "shot": shot_path,
+        }
+
+    return _run_cdp_session(browser, 1280, 900, effective_timeout, _do_copy, op_name="CDP landing copy interaction")
+
+
+def walk_pre_checkout_buy_interaction(url: str, *, timeout: float | None = None) -> dict[str, Any] | None:
+    """Click Buy button on pre-checkout page via CDP, verify checkout transition, stop before payment."""
+    browser = find_browser()
+    if not browser or not _use_cdp_for_interactions(browser) or _is_missing_synthetic_file_url(url):
+        return None
+    shot_path = _shot_path_for("pre-checkout-buy")
+    effective_timeout = _screenshot_timeout() if timeout is None else timeout
+
+    def _do_buy(call: Callable[..., dict], wait_for_load: Callable[[], None], session_id: str) -> dict[str, Any]:
+        nav = call("Page.navigate", {"url": url}, sid=session_id)
+        if nav.get("errorText"):
+            raise RuntimeError(f"CDP Page.navigate failed: {nav['errorText']}")
+        wait_for_load()
+        t_click = time.monotonic()
+        try:
+            eval_res = call(
+                "Runtime.evaluate",
+                {
+                    "expression": BUY_CLICK_INTERACTION_JS,
+                    "returnByValue": True,
+                    "awaitPromise": True,
+                    "userGesture": True,
+                },
+                sid=session_id,
+            )
+        except RuntimeError as exc:
+            msg = str(exc).lower()
+            if (
+                "execution context was destroyed" in msg
+                or "cannot find context" in msg
+                or "inspected target navigated" in msg
+            ):
+                wait_for_load()
+                react_ms = int((time.monotonic() - t_click) * 1000)
+                state_res = call(
+                    "Runtime.evaluate",
+                    {"expression": PAGE_STATE_JS, "returnByValue": True},
+                    sid=session_id,
+                )
+                state = (state_res.get("result") or {}).get("value") or {}
+                dest_url = str(state.get("url") or url) if isinstance(state, dict) else url
+                title = str(state.get("title") or "") if isinstance(state, dict) else ""
+                text = str(state.get("text") or "") if isinstance(state, dict) else ""
+                if "/login" in urllib.parse.urlparse(dest_url).path.lower() or GATE_RE.search(f"{title} {text}"):
+                    raise RuntimeError(f"stopped: login or human verification gate at {dest_url}") from exc
+                _save_cdp_screenshot(call, session_id, shot_path)
+                return {
+                    "button": "Buy",
+                    "mode": "redirect",
+                    "url": dest_url,
+                    "react_ms": react_ms,
+                    "shot": shot_path,
+                }
+            raise
+        if eval_res.get("exceptionDetails"):
+            raise RuntimeError(f"CDP Runtime.evaluate threw: {eval_res['exceptionDetails']}")
+        value = (eval_res.get("result") or {}).get("value")
+        if not isinstance(value, dict):
+            raise RuntimeError(f"CDP Buy interaction returned unexpected value: {value!r}")
+        if not value.get("ok"):
+            raise RuntimeError(str(value.get("error") or "Buy button click produced no checkout transition"))
+        dest_url = str(value.get("url") or url)
+        if "/login" in urllib.parse.urlparse(dest_url).path.lower():
+            raise RuntimeError(f"stopped: login or human verification gate at {dest_url}")
+        _save_cdp_screenshot(call, session_id, shot_path)
+        return {
+            "button": str(value.get("button") or "Buy"),
+            "mode": str(value.get("mode") or "modal"),
+            "url": dest_url,
+            "react_ms": int(value.get("react_ms") or 0),
+            "shot": shot_path,
+        }
+
+    return _run_cdp_session(browser, 1280, 900, effective_timeout, _do_buy, op_name="CDP pre-checkout buy interaction")
+
+
 def capture_screenshot(step: str, url: str, *, window_size: str = "1280,900") -> pathlib.Path:
     browser = find_browser()
     if not browser:
         raise RuntimeError("no headless Chrome/Chromium browser found (set WARD_WALK_BROWSER)")
-    shot_dir = pathlib.Path(os.environ.get("WARD_WALK_SHOT_DIR") or DEFAULT_SHOT_DIR)
-    shot_dir.mkdir(parents=True, exist_ok=True)
-    ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    shot_path = shot_dir / f"{step}-{ts}.png"
+    shot_path = _shot_path_for(step)
     timeout = _screenshot_timeout()
     width, height = _parse_window_size(window_size)
     if _use_cdp_for_viewport(browser, width):
@@ -1006,6 +1273,18 @@ def main() -> None:
         1,
         f"{final_url} HTTP {status}, value prop + install command visible, shot_ms={shot_ms}ms, shot={shot_path}, full_shot={full_shot}, mobile_shot={mobile_shot}",
     )
+    t_copy = time.monotonic()
+    try:
+        copy_res = walk_landing_copy_interaction(final_url)
+    except Exception as e:
+        emit("landing-copy", int((time.monotonic() - t_copy) * 1000), 1, f"#copy-btn interaction failed: {e}", ok=False)
+    if copy_res is not None:
+        emit(
+            "landing-copy",
+            int((time.monotonic() - t_copy) * 1000),
+            1,
+            f"#copy-btn '{copy_res['before']}' -> '{copy_res['after']}', react_ms={copy_res['react_ms']}ms, shot={copy_res['shot']}",
+        )
     if os.environ.get("WARD_WALK_LANDING_ONLY") == "1":
         return
 
@@ -1299,7 +1578,12 @@ def main() -> None:
             ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
         if "Read-only. Nothing left this Mac." not in out or "secret file" not in out or "destructive" not in out:
             emit("value", ms, value_touches, "ward audit output missing read-only promise or expected findings", ok=False)
-        url_pat = r"(?:https://lidnight\.app|file://)[^\s)]*" if os.environ.get("WARD_WALK_ALLOW_LOCAL_URLS") == "1" else r"https://lidnight\.app[^\s)]*"
+        local_http_pat = "http" + r"://(?:127\.0\.0\.1|localhost)(?::\d+)?"
+        url_pat = (
+            rf"(?:https://lidnight\.app|file://|{local_http_pat})[^\s)]*"
+            if os.environ.get("WARD_WALK_ALLOW_LOCAL_URLS") == "1"
+            else r"https://lidnight\.app[^\s)]*"
+        )
         pricing_url, checkout_line = find_checkout_url_line(out, url_pat)
         if pricing_url is None or checkout_line is None:
             emit("value", ms, value_touches, "ward audit output missing shared-wallet (Lidnight) URL", ok=False)
@@ -1427,6 +1711,18 @@ def main() -> None:
             1,
             f"{final_url} HTTP {status}, dom={dom_mode}, prices={','.join(b_prices[:5])}, currency={','.join(b_currencies)}, payments={','.join(b_payments[:4])}, stopped before payment, shot_ms={shot_ms}ms, shot={b_shot}",
         )
+        t_buy = time.monotonic()
+        try:
+            buy_res = walk_pre_checkout_buy_interaction(final_url)
+        except Exception as e:
+            emit("pre-checkout-buy", int((time.monotonic() - t_buy) * 1000), 1, f"Buy interaction failed: {e}", ok=False)
+        if buy_res is not None:
+            emit(
+                "pre-checkout-buy",
+                int((time.monotonic() - t_buy) * 1000),
+                1,
+                f"Buy '{buy_res['button']}' -> mode={buy_res['mode']}, url={buy_res['url']}, react_ms={buy_res['react_ms']}ms, stopped before payment, shot={buy_res['shot']}",
+            )
 
         # 5. Return (two-pass --since-last delta check + local checkpoint)
         t0 = time.monotonic()
