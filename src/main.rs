@@ -2821,7 +2821,7 @@ fn subcommand_has_secret_print_subst(sub: &str) -> bool {
             i += 1;
             continue;
         }
-        if b == b'$' && bytes.get(i + 1) == Some(&b'(') {
+        if (b == b'$' || (!in_double && (b == b'<' || b == b'>'))) && bytes.get(i + 1) == Some(&b'(') {
             let start = i + 2;
             let mut depth = 1usize;
             let mut j = start;
@@ -2896,15 +2896,13 @@ fn subcommand_has_secret_print_cmd(sub: &str, raw_tokens: &[String], discards_st
     if !has_keychain_mention(sub) {
         return false;
     }
-    if !sub.contains("$(") && !sub.contains('`') {
-        if let Some((base, args)) = command_word(raw_tokens) {
-            if is_inert_keychain_wrapper(&base, args) {
-                return false;
-            }
-        }
-        if keychain_tokens_ask_help(raw_tokens) {
+    if let Some((base, args)) = command_word(raw_tokens) {
+        if is_inert_keychain_wrapper(&base, args) {
             return false;
         }
+    }
+    if keychain_tokens_ask_help(raw_tokens) {
+        return false;
     }
     true
 }
@@ -6597,9 +6595,17 @@ mod tests {
         for cmd in [
             "printf '%s\\n' 'security find-generic-password -s demo'",
             "printf 'security find-generic-password -s demo\\n'",
+            "printf '%s\\n' \"$(date) security find-generic-password -s demo\"",
+            "printf '%s\\n' 'echo \"$(security find-generic-password -s demo -w)\"'",
+            "printf '%s\\n' '`date` security find-generic-password -s demo'",
+            "printf '%s\\n' \"`date` security find-generic-password -s demo\"",
+            "printf '%s\\n' \"\\$(security find-generic-password -s demo -w)\"",
+            "printf '%s\\n' \"\\`security find-generic-password -s demo -w\\`\"",
             "echo 'security find-generic-password -s demo'",
+            "echo \"$(hostname) security find-generic-password -s demo\"",
             "echo \"security dump-keychain\"",
             "rg 'security find-generic-password' src/main.rs",
+            "git commit -m 'fix $(...) and `backtick` security find-generic-password false positive'",
             "security find-generic-password -s demo >/dev/null 2>&1",
             "security find-generic-password -s demo > /dev/null 2>&1",
             "security find-generic-password -s demo 1>/dev/null 2>&1",
@@ -6627,6 +6633,9 @@ mod tests {
             "security dump-keychain",
             "sh -c 'security find-generic-password -s demo -w'",
             "echo \"$(security find-generic-password -s demo -w)\"",
+            "printf '%s\\n' \"$(security find-generic-password -s demo -w)\"",
+            "printf '%s\\n' \"`security find-generic-password -s demo -w`\"",
+            "grep foo <(security find-generic-password -s demo -w)",
             "cp .env /tmp/copied >/dev/null 2>&1",
             "sed -i '' 's/a/b/' .env >/dev/null 2>&1",
             "source .env >/dev/null 2>&1",
