@@ -763,9 +763,9 @@ set -eu
 
         mod = load_walk_module()
         install_sh = SCRIPTS_DIR.parent / "install.sh"
-        dist_install = SCRIPTS_DIR.parent / "dist" / "install.sh"
-        if dist_install.is_file():
-            self.assertEqual(dist_install.read_bytes(), install_sh.read_bytes())
+        release_sh = (SCRIPTS_DIR.parent / "scripts" / "release").read_text(encoding="utf-8")
+        self.assertIn('out=dist; rm -rf "$out"; mkdir -p "$out"', release_sh)
+        self.assertIn('cp install.sh "$out/install.sh"', release_sh)
 
         with tempfile.TemporaryDirectory(prefix="ward-test-walk-inst-next-") as td:
             tmp = pathlib.Path(td)

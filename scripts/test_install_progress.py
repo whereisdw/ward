@@ -308,14 +308,56 @@ esac
             self.assertNotIn("--since-last", out3)
             self.assertNotIn("--share", out3)
 
-    def test_install_sh_matches_dist_copy_when_present(self) -> None:
-        dist_install = ROOT / "dist" / "install.sh"
-        if dist_install.is_file():
-            self.assertEqual(
-                dist_install.read_bytes(),
-                INSTALL_SH.read_bytes(),
-                msg="dist/install.sh must match install.sh",
-            )
+    def test_release_script_copies_install_sh_verbatim_and_skip_audit_table(self) -> None:
+        release_sh = (ROOT / "scripts" / "release").read_text(encoding="utf-8")
+        self.assertIn('out=dist; rm -rf "$out"; mkdir -p "$out"', release_sh)
+        self.assertIn('cp install.sh "$out/install.sh"', release_sh)
+
+        cases = [
+            ("default_unset_path_missing", None, False, True, True),
+            ("default_zero_path_missing", "0", False, True, True),
+            ("default_empty_path_present", "", True, True, False),
+            ("default_false_path_present", "false", True, True, False),
+            ("skip_audit_1_path_missing", "1", False, False, True),
+            ("skip_audit_1_path_present", "1", True, False, False),
+        ]
+        for label, skip_val, in_path, expect_audit_and_next, expect_path_hint in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix=f"ward-inst-tbl-{label}-") as td:
+                    tmp = pathlib.Path(td)
+                    env = self._prepare_mock_env(tmp)
+                    home = pathlib.Path(env["HOME"])
+                    env["SHELL"] = "/bin/zsh"
+                    if skip_val is None:
+                        env.pop("WARD_SKIP_AUDIT", None)
+                    else:
+                        env["WARD_SKIP_AUDIT"] = skip_val
+                    path_parts = [p for p in env["PATH"].split(":") if p != str(home / ".local/bin")]
+                    if in_path:
+                        env["PATH"] = f"{home / '.local/bin'}:{':'.join(path_parts)}"
+                    else:
+                        env["PATH"] = ":".join(path_parts)
+
+                    rc, out, err = _stream_run(["/bin/sh", str(INSTALL_SH)], env)
+                    self.assertEqual(rc, 0, msg=f"case={label} out={out!r} err={err!r}")
+                    self.assertNotIn("--since-last", out)
+                    self.assertNotIn("--share", out)
+                    if expect_path_hint:
+                        self.assertIn("PATH updated in ~/.zshrc", err)
+                    else:
+                        self.assertNotIn("PATH updated in", err)
+                    if expect_audit_and_next:
+                        self.assertIn("Read-only. Nothing left this Mac.", out)
+                        self.assertIn("Next — daily delta check: ward audit --since-last", err)
+                        self.assertIn("Share — anonymous 5-line summary (no paths or secrets): ward audit --share | pbcopy", err)
+                        self.assertLess(err.index("Scanning 1 session logs..."), err.index("Next — daily delta check"))
+                        self.assertLess(err.index("Next — daily delta check"), err.index("Share — anonymous 5-line summary"))
+                    else:
+                        self.assertNotIn("Read-only. Nothing left this Mac.", out)
+                        self.assertNotIn("Next — daily delta check", err)
+                        self.assertNotIn("ward audit --since-last", err)
+                        self.assertNotIn("Share — anonymous 5-line summary", err)
+                        self.assertNotIn("ward audit --share | pbcopy", err)
 
 
 if __name__ == "__main__":
