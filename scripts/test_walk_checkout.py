@@ -309,6 +309,70 @@ for a in sys.argv[1:]:
                         self.assertTrue(pre.startswith("FAIL\tpre-checkout\t"), msg=pre)
                         self.assertIn(expected_substr, pre.lower())
 
+    def test_ward_audit_single_price_local_currency_conversion_table(self) -> None:
+        mod = load_walk_module()
+        cases = (
+            (
+                "usd-plus-krw-reference",
+                "<p>Lidnight Pro one-time: $9.99 (약 ₩14,500)</p><p>Pay with Card or Apple Pay</p>",
+                {"USD": ["$9.99"], "KRW": ["₩14,500"]},
+                True,
+                ("prices=$9.99,₩14,500", "currency=USD,KRW"),
+            ),
+            (
+                "usd-two-tiers",
+                "<p>Personal $9.99 · Team $14.99</p><p>Pay with Card or Apple Pay</p>",
+                {"USD": ["$9.99", "$14.99"]},
+                False,
+                ("single price",),
+            ),
+            (
+                "krw-two-tiers",
+                "<p>개인 ₩14,500 · 팀 ₩21,500</p><p>결제 수단: KakaoPay, 신용카드</p>",
+                {"KRW": ["₩14,500", "₩21,500"]},
+                False,
+                ("single price",),
+            ),
+            (
+                "usd-plus-two-krw",
+                "<p>Lidnight Pro $9.99 (₩14,500 / ₩21,500)</p><p>Pay with Card or Apple Pay</p>",
+                {"USD": ["$9.99"], "KRW": ["₩14,500", "₩21,500"]},
+                False,
+                ("single price",),
+            ),
+            (
+                "three-currencies",
+                "<p>Lidnight Pro $9.99 · €8.99 · ₩14,500</p><p>Pay with Card or Apple Pay</p>",
+                {"USD": ["$9.99"], "KRW": ["₩14,500"], "EUR": ["€8.99"]},
+                False,
+                ("single price",),
+            ),
+        )
+        for label, body_html, expected_by_currency, expect_ok, expected_tokens in cases:
+            with self.subTest(case=label):
+                page_html = f"<!doctype html><html><body><h1>Buy Lidnight Pro</h1>{body_html}</body></html>"
+                self.assertEqual(mod.extract_prices_by_currency(page_html), expected_by_currency)
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-fx-single-{label}-") as td:
+                    tmp = pathlib.Path(td)
+                    buy_dir = tmp / "buy"
+                    buy_dir.mkdir()
+                    buy_page = buy_dir / "index.html"
+                    buy_page.write_text(page_html, encoding="utf-8")
+                    res = self._run_walk(tmp, f"{buy_page.as_uri()}?from=ward-audit")
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertIn("pre-checkout", lines, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                    pre = lines["pre-checkout"]
+                    if expect_ok:
+                        self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                        self.assertTrue(pre.startswith("OK\tpre-checkout\t"), msg=pre)
+                        for token in expected_tokens:
+                            self.assertIn(token, pre)
+                    else:
+                        self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
+                        self.assertTrue(pre.startswith("FAIL\tpre-checkout\t"), msg=pre)
+                        for token in expected_tokens:
+                            self.assertIn(token, pre.lower())
+
     def _run_walk_with_cdp_dom(
         self,
         tmp: pathlib.Path,

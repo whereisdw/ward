@@ -84,17 +84,20 @@ def _price_sort_key(price: str) -> tuple[float, str]:
     return (val, price)
 
 
-def extract_prices_and_currencies(body: str) -> tuple[list[str], list[str]]:
+def extract_prices_by_currency(body: str) -> dict[str, list[str]]:
     cleaned = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body, flags=re.I | re.S)
-    prices: set[str] = set()
-    currencies: list[str] = []
+    by_currency: dict[str, list[str]] = {}
     for code, pat in PRICE_PATTERNS:
         found = pat.findall(cleaned)
         if found:
-            prices.update(found)
-            if code not in currencies:
-                currencies.append(code)
-    return sorted(prices, key=_price_sort_key), currencies
+            by_currency[code] = sorted(set(found), key=_price_sort_key)
+    return by_currency
+
+
+def extract_prices_and_currencies(body: str) -> tuple[list[str], list[str]]:
+    by_currency = extract_prices_by_currency(body)
+    prices = [p for ps in by_currency.values() for p in ps]
+    return sorted(prices, key=_price_sort_key), list(by_currency.keys())
 
 
 UPCOMING_WARD_PRO_RE = re.compile(
@@ -1207,7 +1210,9 @@ def main() -> None:
         rendered_text = extract_rendered_visible_text(final_url)
         inspect_body = rendered_text if rendered_text is not None else b_html
         dom_mode = "rendered" if rendered_text is not None else "raw-html"
-        b_prices, b_currencies = extract_prices_and_currencies(inspect_body)
+        b_prices_by_currency = extract_prices_by_currency(inspect_body)
+        b_prices = sorted((p for ps in b_prices_by_currency.values() for p in ps), key=_price_sort_key)
+        b_currencies = list(b_prices_by_currency.keys())
         if not b_prices or not b_currencies:
             emit("pre-checkout", ms, 1, f"no prices or currency visible on checkout page {final_url}", ok=False)
         if pricing_prices is not None and set(pricing_prices) != set(b_prices):
@@ -1218,12 +1223,16 @@ def main() -> None:
                 f"price mismatch between pricing ({','.join(pricing_prices[:3])}) and pre-checkout ({','.join(b_prices[:3])})",
                 ok=False,
             )
-        if (is_ward_audit_buy_url(buy_url) or is_ward_audit_buy_url(final_url)) and len(b_prices) != 1:
+        is_single_price = (
+            1 <= len(b_prices_by_currency) <= 2
+            and all(len(ps) == 1 for ps in b_prices_by_currency.values())
+        )
+        if (is_ward_audit_buy_url(buy_url) or is_ward_audit_buy_url(final_url)) and not is_single_price:
             emit(
                 "pre-checkout",
                 ms,
                 1,
-                f"expected single price on from=ward-audit checkout page {final_url}, found {len(b_prices)} ({','.join(b_prices[:5])})",
+                f"expected single price on from=ward-audit checkout page {final_url}, found {len(b_prices)} ({','.join(b_prices[:5])}) across {len(b_prices_by_currency)} currencies",
                 ok=False,
             )
         b_payments = extract_payment_methods(inspect_body) or (
