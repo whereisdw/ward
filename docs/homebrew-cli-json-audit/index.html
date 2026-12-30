@@ -383,7 +383,8 @@
     "network": 5
   },
   "hosts": 3,
-  "rules_findings": 1
+  "rules_findings": 1,
+  "skipped_lines": 0
 }</code></pre>
         <ul>
           <li><code>version</code> — installed <code>ward</code> release version string (e.g., <code>"0.1.71"</code>).</li>
@@ -393,6 +394,7 @@
           <li><code>counts</code> — the 4 executed agent action counts: <code>secret_files</code>, <code>secrets_in_context</code>, <code>destructive</code>, and <code>network</code>.</li>
           <li><code>hosts</code> — count of distinct external hosts contacted across audited network calls.</li>
           <li><code>rules_findings</code> — separate count of approval-rule findings from <code>~/.codex/rules/default.rules</code> and active per-project <code>.claude/settings.local.json</code> files, kept separate from the 4 executed agent action counts in <code>counts</code>.</li>
+          <li><code>skipped_lines</code> — count of malformed JSONL lines skipped while reading session and history logs (<code>0</code> when all lines parse cleanly).</li>
         </ul>
         <p>When you add <code><span class="flag">--since-last</span></code> (<code>ward audit <span class="flag">--since-last</span> <span class="flag">--json</span></code>), six additional top-level fields are appended to the same JSON object:</p>
         <pre><code class="language-json">{
@@ -411,6 +413,7 @@
   },
   "hosts": 1,
   "rules_findings": 0,
+  "skipped_lines": 0,
   "since_last": true,
   "previous_check": "2026-12-24T09:00:00Z",
   "checked_at": "2026-12-25T09:00:00Z",

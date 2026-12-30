@@ -23,8 +23,34 @@ def extract_cargo_version() -> str:
     return match.group(1)
 
 
-def extract_main_rs_json_schema() -> dict[str, set[str]]:
-    src = MAIN_RS_PATH.read_text(encoding="utf-8")
+def _extract_braced_body(text: str, open_brace_idx: int) -> str:
+    depth = 0
+    in_str = False
+    escape = False
+    for idx in range(open_brace_idx, len(text)):
+        ch = text[idx]
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_brace_idx + 1 : idx]
+    raise AssertionError("Unbalanced braces in Rust source")
+
+
+def extract_main_rs_json_schema(src: str | None = None) -> dict[str, set[str]]:
+    if src is None:
+        src = MAIN_RS_PATH.read_text(encoding="utf-8")
 
     # Extract Kind::key mappings -> counts keys
     kind_block = re.search(
@@ -36,15 +62,27 @@ def extract_main_rs_json_schema() -> dict[str, set[str]]:
         raise AssertionError("Could not locate Kind::key in src/main.rs")
     counts_keys = set(re.findall(r'=>\s*"([a-z0-9_]+)"', kind_block.group(1)))
 
-    # Extract main() serde_json::json!({ ... }) payload
-    json_macro = re.search(
-        r'let\s+mut\s+out\s*=\s*serde_json::json!\(\{(.*?)\}\);',
+    # Extract audit --json serde_json::json!({ ... }) payload from build_audit_json() or inline let [mut] out =
+    build_fn = re.search(
+        r"fn\s+build_audit_json\s*\([^)]*\)\s*->\s*[^{]+\{",
         src,
         re.DOTALL,
     )
-    if not json_macro:
-        raise AssertionError("Could not locate `let mut out = serde_json::json!({...})` in src/main.rs")
-    macro_body = json_macro.group(1)
+    if build_fn:
+        fn_body = _extract_braced_body(src, build_fn.end() - 1)
+        macro_head = re.search(r"serde_json::json!\(\s*\{", fn_body, re.DOTALL)
+        macro_body = _extract_braced_body(fn_body, macro_head.end() - 1) if macro_head else None
+    else:
+        macro_head = re.search(
+            r"let\s+(?:mut\s+)?out\s*=\s*serde_json::json!\(\s*\{",
+            src,
+            re.DOTALL,
+        )
+        macro_body = _extract_braced_body(src, macro_head.end() - 1) if macro_head else None
+    if macro_body is None:
+        raise AssertionError(
+            "Could not locate audit `serde_json::json!({...})` in `build_audit_json` or `let [mut] out = ...` in src/main.rs"
+        )
 
     actions_match = re.search(r'"actions"\s*:\s*\{(.*?)\}', macro_body, re.DOTALL)
     if not actions_match:
@@ -113,6 +151,7 @@ class HomebrewJsonGuideTest(unittest.TestCase):
         self.assertIsInstance(ex["sessions"], int)
         self.assertIsInstance(ex["hosts"], int)
         self.assertIsInstance(ex["rules_findings"], int)
+        self.assertIsInstance(ex["skipped_lines"], int)
 
         self.assertIsInstance(ex["actions"], dict)
         self.assertEqual(set(ex["actions"].keys()), self.schema["actions_keys"])
@@ -508,6 +547,86 @@ class HomebrewJsonGuideTest(unittest.TestCase):
         for label, sample, expected in cases:
             with self.subTest(case=label):
                 self.assertEqual(find_guided_setup_view_violations(sample), expected)
+
+    def test_extract_main_rs_json_schema_table(self) -> None:
+        kind_stub = (
+            "impl Kind {\n"
+            "    fn key(self) -> &'static str {\n"
+            "        match self {\n"
+            '            Kind::SecretFile => "secret_files",\n'
+            '            Kind::Network => "network",\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        since_last_stub = (
+            "fn add_since_last_json_fields(out: &mut Value) {\n"
+            "    if let Some(obj) = out.as_object_mut() {\n"
+            '        obj.insert("since_last".into(), true.into());\n'
+            "    }\n"
+            "}\n"
+        )
+        expected_top = {"version", "days", "actions", "counts", "rules_findings", "skipped_lines"}
+        expected_actions = {"claude_code", "codex"}
+
+        valid_cases = (
+            (
+                "build_audit_json_expr_return",
+                kind_stub
+                + "fn build_audit_json() -> Value {\n"
+                + '    serde_json::json!({"version": VERSION, "days": 7, "actions": {"claude_code": 0, "codex": 0}, "counts": counts, "rules_findings": 0, "skipped_lines": 0,})\n'
+                + "}\n"
+                + since_last_stub,
+            ),
+            (
+                "build_audit_json_let_mut_out",
+                kind_stub
+                + "fn build_audit_json() -> Value {\n"
+                + '    let mut out = serde_json::json!({"version": VERSION, "days": 7, "actions": {"claude_code": 0, "codex": 0}, "counts": counts, "rules_findings": 0, "skipped_lines": 0});\n'
+                + "    out\n}\n"
+                + since_last_stub,
+            ),
+            (
+                "inline_let_mut_out",
+                kind_stub
+                + "fn main() {\n"
+                + '    let mut out = serde_json::json!({"version": VERSION, "days": 7, "actions": {"claude_code": 0, "codex": 0}, "counts": counts, "rules_findings": 0, "skipped_lines": 0});\n'
+                + "}\n"
+                + since_last_stub,
+            ),
+            (
+                "inline_immutable_let_out",
+                kind_stub
+                + "fn main() {\n"
+                + '    let out = serde_json::json!({"version": VERSION, "days": 7, "actions": {"claude_code": 0, "codex": 0}, "counts": counts, "rules_findings": 0, "skipped_lines": 0});\n'
+                + "}\n"
+                + since_last_stub,
+            ),
+            (
+                "actions_last_without_trailing_comma",
+                kind_stub
+                + "fn build_audit_json() -> Value {\n"
+                + '    serde_json::json!({"version": VERSION, "days": 7, "counts": counts, "rules_findings": 0, "skipped_lines": 0, "actions": {"claude_code": 0, "codex": 0}})\n'
+                + "}\n"
+                + since_last_stub,
+            ),
+        )
+        for label, sample in valid_cases:
+            with self.subTest(case=label):
+                schema = extract_main_rs_json_schema(sample)
+                self.assertEqual(schema["top_keys"], expected_top)
+                self.assertEqual(schema["actions_keys"], expected_actions)
+                self.assertEqual(schema["counts_keys"], {"secret_files", "network"})
+                self.assertEqual(schema["since_last_keys"], {"since_last"})
+
+        error_cases = (
+            ("missing_json_macro", kind_stub + "fn main() {}\n" + since_last_stub),
+            ("missing_kind_key", since_last_stub),
+        )
+        for label, sample in error_cases:
+            with self.subTest(case=label):
+                with self.assertRaises(AssertionError):
+                    extract_main_rs_json_schema(sample)
 
 
 if __name__ == "__main__":
