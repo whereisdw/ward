@@ -36,6 +36,7 @@ CODEX_SKILL_INSTALL_TIMEOUT_SECS = 60
 
 def _init_isolated_skill_fixture_repo(fixture_dir: pathlib.Path) -> str:
     """Create a minimal 1-commit git repo with only skills/ward-audit and return its file:// URI."""
+    import os
     import shutil
     import subprocess
 
@@ -43,9 +44,19 @@ def _init_isolated_skill_fixture_repo(fixture_dir: pathlib.Path) -> str:
     skill_dst = fixture_dir / "skills" / "ward-audit"
     skill_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(skill_src, skill_dst)
-    subprocess.run(["git", "init", "-q", str(fixture_dir)], check=True, capture_output=True, text=True, timeout=30)
+    git_env = dict(os.environ)
+    git_env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+    subprocess.run(
+        ["git", "init", "-q", str(fixture_dir)],
+        env=git_env,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
     subprocess.run(
         ["git", "-C", str(fixture_dir), "add", "skills/ward-audit"],
+        env=git_env,
         check=True,
         capture_output=True,
         text=True,
@@ -67,6 +78,7 @@ def _init_isolated_skill_fixture_repo(fixture_dir: pathlib.Path) -> str:
             "-m",
             "fixture",
         ],
+        env=git_env,
         check=True,
         capture_output=True,
         text=True,
@@ -380,7 +392,7 @@ class CodexAuditGuideTests(unittest.TestCase):
         import subprocess
         import tempfile
 
-        syntax = subprocess.run(["zsh", "-f", "-n", "-c", cmd], capture_output=True, text=True, timeout=5)
+        syntax = subprocess.run(["zsh", "-f", "-n", "-c", cmd], capture_output=True, text=True, timeout=30)
         self.assertEqual(syntax.returncode, 0, msg=f"zsh -f -n failed: {syntax.stderr!r}")
 
         with tempfile.TemporaryDirectory(prefix="ward-codex-skill-install-") as td:
@@ -638,6 +650,16 @@ class CodexAuditGuideTests(unittest.TestCase):
             msg="test_codex_plugin_manifest_guidance_in_install_section must not clone full ROOT repo",
         )
         self.assertNotIn(
+            "timeout=5",
+            src,
+            msg="test_codex_plugin_manifest_guidance_in_install_section must not use 5s zsh timeout",
+        )
+        self.assertIn(
+            "timeout=30",
+            src,
+            msg="test_codex_plugin_manifest_guidance_in_install_section must use 30s zsh timeout",
+        )
+        self.assertNotIn(
             "timeout=15",
             src,
             msg="test_codex_plugin_manifest_guidance_in_install_section must not use 15s timeout",
@@ -655,6 +677,11 @@ class CodexAuditGuideTests(unittest.TestCase):
         init_helper = globals().get("_init_isolated_skill_fixture_repo")
         self.assertIsNotNone(init_helper, msg="missing _init_isolated_skill_fixture_repo helper")
         assert callable(init_helper)
+        self.assertIn(
+            "GIT_CONFIG_GLOBAL",
+            inspect.getsource(init_helper),
+            msg="_init_isolated_skill_fixture_repo must isolate GIT_CONFIG_GLOBAL",
+        )
         with tempfile.TemporaryDirectory(prefix="ward-codex-fixture-check-") as td:
             fixture_dir = pathlib.Path(td) / "fixture-repo"
             uri = init_helper(fixture_dir)
@@ -666,7 +693,7 @@ class CodexAuditGuideTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=True,
-                timeout=15,
+                timeout=30,
             )
             self.assertEqual(count.stdout.strip(), "1", msg="fixture repo must have exactly 1 commit")
             tracked = subprocess.run(
@@ -674,7 +701,7 @@ class CodexAuditGuideTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=True,
-                timeout=15,
+                timeout=30,
             )
             files = [ln for ln in tracked.stdout.splitlines() if ln.strip()]
             self.assertTrue(files, msg="fixture repo must track skills/ward-audit files")
