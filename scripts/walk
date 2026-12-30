@@ -121,12 +121,80 @@ def extract_payment_methods(body: str) -> list[str]:
     return methods
 
 
+BLOCK_TAG_RE = re.compile(
+    r"</?(?:p|div|h[1-6]|header|footer|section|article|aside|nav|main|li|ul|ol|tr|td|th|br|hr|dt|dd)\b[^>]*>",
+    re.I,
+)
+KRW_ESTIMATE_RE = re.compile(
+    r"(?:약|추정|~|≈)\s*(?:₩\s*[0-9][0-9,]*(?:\.[0-9]+)?|[0-9][0-9,]*\s*원)"
+    r"|\best\.[^.!?\n]{0,25}(?:₩\s*[0-9][0-9,]*(?:\.[0-9]+)?|[0-9][0-9,]*\s*원|\bkrw\b)"
+    r"|(?:₩\s*[0-9][0-9,]*(?:\.[0-9]+)?|[0-9][0-9,]*\s*원|\bkrw\b)[^.!?\n]{0,25}\best\.",
+    re.I,
+)
+USD_BILLING_RE = re.compile(
+    r"\b(?:billed|charged)\s+in\s+usd\b|(?:\busd\b|달러)\s*(?:로\s*)?청구",
+    re.I,
+)
+UNEXPLAINED_SELLER_RE = re.compile(r"\bthe\s+late\s+edition\b", re.I)
+_SELLER_RELATION_EN = r"(?:made\s+by|built\s+by|published\s+by|operated\s+by|developed\s+by|\bby\b|\bfrom\b)"
+_SELLER_ROLE_WORD = (
+    r"(?:makers?|creators?|developers?|publishers?|operators?|studio|company|brand|legal\s+entity|parent"
+    r"|behind|makes|builds|develops|publishes|operates|owns"
+    r"|제작(?:사)?|개발(?:사)?|운영(?:사)?|만든|출시|발행|브랜드|스튜디오|법인|회사)"
+)
+SELLER_LIDNIGHT_RELATION_RE = re.compile(
+    rf"(?:\blidnight\b[^.!?\n]{{0,50}}(?:{_SELLER_RELATION_EN}|의\s*{_SELLER_ROLE_WORD})[^.!?\n]{{0,30}}\bthe\s+late\s+edition\b"
+    rf"|\bthe\s+late\s+edition\b[^.!?\n]{{0,50}}{_SELLER_ROLE_WORD}[^.!?\n]{{0,40}}\blidnight\b"
+    rf"|\bthe\s+late\s+edition\b[^.!?\n]{{0,40}}\blidnight\b[^.!?\n]{{0,40}}{_SELLER_ROLE_WORD}"
+    rf"|\blidnight\b[^.!?\n]{{0,40}}\bthe\s+late\s+edition\b[^.!?\n]{{0,40}}{_SELLER_ROLE_WORD})",
+    re.I,
+)
+
+
+def _visible_text_blocks(body: str) -> list[str]:
+    cleaned = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body, flags=re.I | re.S)
+    with_breaks = BLOCK_TAG_RE.sub("\n", cleaned)
+    text = html_lib.unescape(re.sub(r"<[^>]+>", " ", with_breaks))
+    blocks: list[str] = []
+    for raw_line in text.splitlines():
+        line = " ".join(raw_line.split())
+        if line:
+            blocks.append(line)
+    return blocks
+
+
 def find_upcoming_ward_pro_pitch(body: str) -> str | None:
     cleaned = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body, flags=re.I | re.S)
     text = html_lib.unescape(re.sub(r"<[^>]+>", " ", cleaned))
     text = " ".join(text.split())
     m = UPCOMING_WARD_PRO_RE.search(text)
     return m.group(0) if m else None
+
+
+def find_krw_estimate_or_usd_billing(body: str) -> tuple[str, str] | None:
+    """Return (kind, matched_text) if body shows a KRW estimate or USD-billing notice."""
+    for block in _visible_text_blocks(body):
+        m = KRW_ESTIMATE_RE.search(block)
+        if m:
+            return ("KRW estimate", m.group(0))
+        m = USD_BILLING_RE.search(block)
+        if m:
+            return ("USD billing notice", m.group(0))
+    return None
+
+
+def find_unexplained_seller_name(body: str) -> str | None:
+    """Return matched seller name if 'The Late Edition' appears without explaining its Lidnight relation."""
+    blocks = _visible_text_blocks(body)
+    first_match: str | None = None
+    for block in blocks:
+        m = UNEXPLAINED_SELLER_RE.search(block)
+        if m:
+            if first_match is None:
+                first_match = m.group(0)
+            if SELLER_LIDNIGHT_RELATION_RE.search(block):
+                return None
+    return first_match
 
 
 def emit(step: str, ms: int, touches: int, detail: str, ok: bool = True) -> None:
@@ -1852,6 +1920,25 @@ def main() -> None:
                 ms,
                 1,
                 f"unreleased ward Pro pitch on checkout page {final_url}: {upcoming_ward_pro!r}",
+                ok=False,
+            )
+        krw_estimate_or_usd_billing = find_krw_estimate_or_usd_billing(inspect_body)
+        if krw_estimate_or_usd_billing:
+            kind, matched = krw_estimate_or_usd_billing
+            emit(
+                "pre-checkout",
+                ms,
+                1,
+                f"{kind} on checkout page {final_url}: {matched!r}",
+                ok=False,
+            )
+        unexplained_seller = find_unexplained_seller_name(inspect_body)
+        if unexplained_seller:
+            emit(
+                "pre-checkout",
+                ms,
+                1,
+                f"unexplained seller name without Lidnight relationship on checkout page {final_url}: {unexplained_seller!r}",
                 ok=False,
             )
         t_shot = time.monotonic()

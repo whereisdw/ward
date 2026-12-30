@@ -268,6 +268,99 @@ for a in sys.argv[1:]:
                     self.assertTrue(lines["pre-checkout"].startswith("FAIL\tpre-checkout\t"))
                     self.assertIn("ward pro", lines["pre-checkout"].lower())
 
+    def test_pre_checkout_rejects_usd_billed_krw_estimate_and_unexplained_seller(self) -> None:
+        cases = (
+            (
+                "krw-approx-estimate",
+                "<h1>Buy Lidnight Pro</h1><p>₩14,500 (약 ₩14,500)</p><p>Pay with KakaoPay or Card</p>",
+                False,
+                "krw estimate",
+            ),
+            (
+                "krw-est-marker",
+                "<h1>Buy Lidnight Pro</h1><p>$9.99 (est. ₩14,500)</p><p>Pay with Card or Apple Pay</p>",
+                False,
+                "krw estimate",
+            ),
+            (
+                "krw-est-suffix",
+                "<h1>Buy Lidnight Pro</h1><p>₩14,500 (est.)</p><p>Pay with Card or Apple Pay</p>",
+                False,
+                "krw estimate",
+            ),
+            (
+                "billed-in-usd",
+                "<h1>Buy Lidnight Pro</h1><p>₩14,500 · Billed in USD</p><p>Pay with Card or Apple Pay</p>",
+                False,
+                "usd billing",
+            ),
+            (
+                "usd-cheonggu-ko",
+                "<h1>Lidnight Pro 구매</h1><p>₩14,500 (USD 청구)</p><p>결제 수단: 신용카드</p>",
+                False,
+                "usd billing",
+            ),
+            (
+                "unexplained-seller-header",
+                "<header>The Late Edition</header><h1>Buy Lidnight Pro</h1><p>₩14,500</p><p>Pay with KakaoPay or Card</p>",
+                False,
+                "the late edition",
+            ),
+            (
+                "unexplained-seller-inline-dot",
+                "<p>The Late Edition · Lidnight Pro</p><p>₩14,500</p><p>Pay with Card</p>",
+                False,
+                "the late edition",
+            ),
+            (
+                "unexplained-seller-no-lidnight",
+                "<h1>The Late Edition</h1><p>₩14,500</p><p>Pay with Card</p>",
+                False,
+                "the late edition",
+            ),
+            (
+                "explained-seller-en",
+                "<p>Lidnight Pro by The Late Edition</p><p>₩14,500</p><p>Pay with Card</p>",
+                True,
+                "currency=KRW",
+            ),
+            (
+                "explained-seller-ko",
+                "<p>The Late Edition (Lidnight 운영사)</p><p>₩14,500</p><p>결제 수단: KakaoPay, 신용카드</p>",
+                True,
+                "currency=KRW",
+            ),
+            (
+                "direct-krw-lidnight-only",
+                "<h1>Lidnight Pro</h1><p>₩14,500</p><p>결제 수단: KakaoPay, 신용카드</p>",
+                True,
+                "currency=KRW",
+            ),
+        )
+        for label, body_html, expect_ok, expected_substr in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-trust-{label}-") as td:
+                    tmp = pathlib.Path(td)
+                    buy_dir = tmp / "buy"
+                    buy_dir.mkdir()
+                    buy_page = buy_dir / "index.html"
+                    buy_page.write_text(
+                        f"<!doctype html><html><body>{body_html}</body></html>",
+                        encoding="utf-8",
+                    )
+                    res = self._run_walk(tmp, buy_page.as_uri())
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertIn("pre-checkout", lines, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                    pre = lines["pre-checkout"]
+                    if expect_ok:
+                        self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                        self.assertTrue(pre.startswith("OK\tpre-checkout\t"), msg=pre)
+                        self.assertIn(expected_substr, pre)
+                    else:
+                        self.assertNotEqual(res.returncode, 0, msg=f"expected failure for {label}: stdout={res.stdout!r}")
+                        self.assertTrue(pre.startswith("FAIL\tpre-checkout\t"), msg=pre)
+                        self.assertIn(expected_substr, pre.lower())
+
     def test_ward_audit_buy_link_requires_single_price(self) -> None:
         cases = (
             (
@@ -320,11 +413,18 @@ for a in sys.argv[1:]:
         mod = load_walk_module()
         cases = (
             (
-                "usd-plus-krw-reference",
-                "<p>Lidnight Pro one-time: $9.99 (약 ₩14,500)</p><p>Pay with Card or Apple Pay</p>",
+                "usd-plus-krw-direct",
+                "<p>Lidnight Pro one-time: $9.99 · ₩14,500</p><p>Pay with Card or Apple Pay</p>",
                 {"USD": ["$9.99"], "KRW": ["₩14,500"]},
                 True,
                 ("prices=$9.99,₩14,500", "currency=USD,KRW"),
+            ),
+            (
+                "usd-plus-krw-reference",
+                "<p>Lidnight Pro one-time: $9.99 (약 ₩14,500)</p><p>Pay with Card or Apple Pay</p>",
+                {"USD": ["$9.99"], "KRW": ["₩14,500"]},
+                False,
+                ("krw estimate",),
             ),
             (
                 "usd-two-tiers",
