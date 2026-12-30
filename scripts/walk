@@ -30,6 +30,9 @@ import urllib.request
 
 REPO_URL = "https://whereisdw.github.io/ward/"
 INSTALL_URL = "https://github.com/whereisdw/ward/releases/latest/download/install.sh"
+BREW_FORMULA = "whereisdw/ward/ward"
+BREW_INSTALL_CMD = ("brew", "install", BREW_FORMULA)
+VALID_INSTALL_METHODS = ("curl", "brew", "both")
 UA = "ward-walk/1.0"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS = 2000
@@ -945,6 +948,38 @@ def log_self_download() -> None:
         f.write(f"{ts}\t1\n")
 
 
+def resolve_install_method(env: Mapping[str, str] | None = None) -> str:
+    env_map = os.environ if env is None else env
+    raw = env_map.get("WARD_WALK_INSTALL_METHOD", "").strip().lower()
+    return raw or "curl"
+
+
+def resolve_brew_ward_bin(brew_bin: str, env: Mapping[str, str]) -> pathlib.Path | None:
+    override = env.get("WARD_WALK_BREW_WARD_BIN", "").strip()
+    if override:
+        p = pathlib.Path(override)
+        if p.is_file():
+            return p
+    run_env = dict(env)
+    for args in ([brew_bin, "--prefix", BREW_FORMULA], [brew_bin, "--prefix"]):
+        try:
+            res = subprocess.run(args, env=run_env, capture_output=True, text=True, timeout=15)
+        except Exception:
+            continue
+        if res.returncode == 0:
+            prefix = res.stdout.strip().splitlines()
+            if prefix:
+                cand = pathlib.Path(prefix[0].strip()) / "bin/ward"
+                if cand.is_file():
+                    return cand
+    found = shutil.which("ward", path=env.get("PATH"))
+    if found:
+        p = pathlib.Path(found)
+        if p.is_file():
+            return p
+    return None
+
+
 def main() -> None:
     # 1. Landing (GitHub public repo page)
     t0 = time.monotonic()
@@ -1021,9 +1056,18 @@ def main() -> None:
         audit_elapsed_ms = 0
         ver: subprocess.CompletedProcess[str] | None = None
 
-        def run_audit_or_fail(target_bin: pathlib.Path, touches: int) -> tuple[int, str, str, int]:
+        install_method = "curl"
+
+        def run_audit_or_fail(
+            target_bin: pathlib.Path,
+            touches: int,
+            *,
+            step_name: str = "value",
+            step_start: float | None = None,
+        ) -> tuple[int, str, str, int]:
             nonlocal audit_elapsed_ms
             t_audit = time.monotonic()
+            origin = t0 if step_start is None else step_start
             try:
                 result = run_with_first_output(
                     [str(target_bin), "audit"],
@@ -1034,9 +1078,71 @@ def main() -> None:
                 audit_elapsed_ms += int((time.monotonic() - t_audit) * 1000)
                 return result
             except subprocess.TimeoutExpired:
-                ms_timeout = int((time.monotonic() - t0) * 1000)
-                emit("value", ms_timeout, touches, f"ward audit timed out after {audit_timeout:g}s", ok=False)
+                ms_timeout = int((time.monotonic() - origin) * 1000)
+                emit(step_name, ms_timeout, touches, f"ward audit timed out after {audit_timeout:g}s", ok=False)
                 raise AssertionError("unreachable")
+
+        def run_brew_path(
+            step_name: str,
+        ) -> tuple[pathlib.Path, subprocess.CompletedProcess[str], str, str, int, str, str, int, int]:
+            t_step = time.monotonic()
+            brew_bin = shutil.which("brew", path=env.get("PATH"))
+            if not brew_bin:
+                emit(step_name, int((time.monotonic() - t_step) * 1000), 1, "brew binary not found in PATH", ok=False)
+            assert brew_bin is not None
+            log_self_download()
+            try:
+                b_rc, b_out, b_err, b_install_first_ms = run_with_first_output(
+                    [brew_bin, "install", BREW_FORMULA],
+                    env,
+                    120,
+                )
+            except subprocess.TimeoutExpired:
+                emit(
+                    step_name,
+                    int((time.monotonic() - t_step) * 1000),
+                    1,
+                    f"brew install {BREW_FORMULA} timed out after 120s",
+                    ok=False,
+                )
+                raise AssertionError("unreachable")
+            b_ms = int((time.monotonic() - t_step) * 1000)
+            if b_rc != 0:
+                detail = (b_err or b_out).strip()[:120]
+                emit(step_name, b_ms, 1, f"brew install {BREW_FORMULA} failed (rc={b_rc}): {detail}", ok=False)
+            b_ward = resolve_brew_ward_bin(brew_bin, env)
+            if b_ward is None:
+                emit(step_name, b_ms, 1, f"ward binary not found after brew install {BREW_FORMULA}", ok=False)
+            assert b_ward is not None
+            b_ver = subprocess.run([str(b_ward), "--version"], env=env, capture_output=True, text=True, timeout=15)
+            if b_ver.returncode != 0:
+                emit(
+                    step_name,
+                    int((time.monotonic() - t_step) * 1000),
+                    1,
+                    f"ward --version failed after brew install (rc={b_ver.returncode})",
+                    ok=False,
+                )
+            b_audit_rc, b_audit_out, b_audit_err, b_audit_first_ms = run_audit_or_fail(
+                b_ward,
+                2,
+                step_name=step_name,
+                step_start=t_step,
+            )
+            b_ms = int((time.monotonic() - t_step) * 1000)
+            if b_audit_rc != 0:
+                emit(step_name, b_ms, 2, f"ward audit exited {b_audit_rc}: {b_audit_err.strip()[:120]}", ok=False)
+            return (
+                b_ward,
+                b_ver,
+                b_out,
+                b_err,
+                b_install_first_ms,
+                b_audit_out,
+                b_audit_err,
+                b_audit_first_ms,
+                b_ms,
+            )
 
         if candidate:
             ward_bin = pathlib.Path(candidate).resolve()
@@ -1051,57 +1157,116 @@ def main() -> None:
             screen_text = f"$ {ward_bin.name} audit\n{out}"
             value_touches = 1
         else:
-            log_self_download()
-            install_env = dict(env)
-            if use_real:
-                install_env["WARD_SKIP_AUDIT"] = "1"
-            t_install = time.monotonic()
-            inst_rc, inst_out, inst_err, install_first_output_ms = run_with_first_output(
-                ["sh", "-c", f"curl -fsSL {INSTALL_URL} | sh"],
-                install_env,
-                60,
-            )
-            if not use_real:
-                # install.sh runs the audit itself here, so its progress lines span this call.
-                audit_elapsed_ms += int((time.monotonic() - t_install) * 1000)
-            ms = int((time.monotonic() - t0) * 1000)
-            if inst_rc != 0:
-                emit("value", ms, 1, f"install.sh failed: {inst_err.strip()[:120]}", ok=False)
-
-            ward_bin = pathlib.Path(tmp) / ".local/bin/ward"
-            if not ward_bin.is_file():
-                emit("value", ms, 1, "ward binary not found after install", ok=False)
-            ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
-            out = inst_out
-            progress_stderr = inst_err
-            if use_real:
-                rc, run_out, run_err, audit_first_output_ms = run_audit_or_fail(ward_bin, 1)
+            install_method = resolve_install_method(os.environ)
+            if install_method not in VALID_INSTALL_METHODS:
                 ms = int((time.monotonic() - t0) * 1000)
-                if rc != 0:
-                    emit("value", ms, 1, f"ward audit exited {rc}: {run_err.strip()[:120]}", ok=False)
-                out = run_out
-                progress_stderr = "\n".join(s for s in (inst_err, run_err) if s.strip())
-                install_lines = "\n".join(
-                    ln for ln in inst_out.splitlines() if ln.startswith(("ward installed:", "Add to PATH:"))
+                emit(
+                    "value",
+                    ms,
+                    1,
+                    f"invalid WARD_WALK_INSTALL_METHOD={install_method!r} (expected one of {', '.join(VALID_INSTALL_METHODS)})",
+                    ok=False,
                 )
-                screen_text = (
-                    f"$ curl -fsSL {INSTALL_URL} | sh\n{install_lines}\n{out}"
-                    if install_lines
-                    else f"$ ward audit\n{out}"
-                )
-                value_touches = 1
-            elif "Read-only. Nothing left this Mac." not in out:
-                rc, run_out, run_err, audit_first_output_ms = run_audit_or_fail(ward_bin, 2)
-                ms = int((time.monotonic() - t0) * 1000)
-                if rc != 0:
-                    emit("value", ms, 2, f"ward audit exited {rc}: {run_err.strip()[:120]}", ok=False)
-                out = run_out
-                progress_stderr = "\n".join(s for s in (inst_err, run_err) if s.strip())
-                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst_out}\n$ ward audit\n{out}"
+            if install_method == "brew":
+                (
+                    ward_bin,
+                    ver,
+                    b_out,
+                    b_err,
+                    install_first_output_ms,
+                    out,
+                    b_audit_err,
+                    audit_first_output_ms,
+                    ms,
+                ) = run_brew_path("value")
+                progress_stderr = "\n".join(s for s in (b_err, b_audit_err) if s.strip())
+                screen_text = f"$ brew install {BREW_FORMULA}\n{b_out}\n$ ward audit\n{out}"
                 value_touches = 2
             else:
-                screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{out}"
-                value_touches = 1
+                if install_method == "both":
+                    (
+                        _b_ward,
+                        b_ver,
+                        _b_out,
+                        _b_err,
+                        b_install_first_ms,
+                        b_audit_out,
+                        _b_audit_err,
+                        b_audit_first_ms,
+                        b_ms,
+                    ) = run_brew_path("brew-install")
+                    if (
+                        "Read-only. Nothing left this Mac." not in b_audit_out
+                        or "secret file" not in b_audit_out
+                        or "destructive" not in b_audit_out
+                    ):
+                        emit(
+                            "brew-install",
+                            b_ms,
+                            2,
+                            "ward audit output missing read-only promise or expected findings",
+                            ok=False,
+                        )
+                    emit(
+                        "brew-install",
+                        b_ms,
+                        2,
+                        f"{b_ver.stdout.strip()} installed via brew ({BREW_FORMULA}) & audited {session_mode} session (read-only, install_first_output_ms={b_install_first_ms}ms, first_output_ms={b_audit_first_ms}ms)",
+                    )
+                    t0 = time.monotonic()
+                    audit_elapsed_ms = 0
+
+                log_self_download()
+                install_env = dict(env)
+                if use_real:
+                    install_env["WARD_SKIP_AUDIT"] = "1"
+                t_install = time.monotonic()
+                inst_rc, inst_out, inst_err, install_first_output_ms = run_with_first_output(
+                    ["sh", "-c", f"curl -fsSL {INSTALL_URL} | sh"],
+                    install_env,
+                    60,
+                )
+                if not use_real:
+                    # install.sh runs the audit itself here, so its progress lines span this call.
+                    audit_elapsed_ms += int((time.monotonic() - t_install) * 1000)
+                ms = int((time.monotonic() - t0) * 1000)
+                if inst_rc != 0:
+                    emit("value", ms, 1, f"install.sh failed: {inst_err.strip()[:120]}", ok=False)
+
+                ward_bin = pathlib.Path(tmp) / ".local/bin/ward"
+                if not ward_bin.is_file():
+                    emit("value", ms, 1, "ward binary not found after install", ok=False)
+                ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
+                out = inst_out
+                progress_stderr = inst_err
+                if use_real:
+                    rc, run_out, run_err, audit_first_output_ms = run_audit_or_fail(ward_bin, 1)
+                    ms = int((time.monotonic() - t0) * 1000)
+                    if rc != 0:
+                        emit("value", ms, 1, f"ward audit exited {rc}: {run_err.strip()[:120]}", ok=False)
+                    out = run_out
+                    progress_stderr = "\n".join(s for s in (inst_err, run_err) if s.strip())
+                    install_lines = "\n".join(
+                        ln for ln in inst_out.splitlines() if ln.startswith(("ward installed:", "Add to PATH:"))
+                    )
+                    screen_text = (
+                        f"$ curl -fsSL {INSTALL_URL} | sh\n{install_lines}\n{out}"
+                        if install_lines
+                        else f"$ ward audit\n{out}"
+                    )
+                    value_touches = 1
+                elif "Read-only. Nothing left this Mac." not in out:
+                    rc, run_out, run_err, audit_first_output_ms = run_audit_or_fail(ward_bin, 2)
+                    ms = int((time.monotonic() - t0) * 1000)
+                    if rc != 0:
+                        emit("value", ms, 2, f"ward audit exited {rc}: {run_err.strip()[:120]}", ok=False)
+                    out = run_out
+                    progress_stderr = "\n".join(s for s in (inst_err, run_err) if s.strip())
+                    screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{inst_out}\n$ ward audit\n{out}"
+                    value_touches = 2
+                else:
+                    screen_text = f"$ curl -fsSL {INSTALL_URL} | sh\n{out}"
+                    value_touches = 1
 
         budget_error = evaluate_first_output_budgets(
             install_first_output_ms,
@@ -1158,12 +1323,13 @@ def main() -> None:
         except Exception as e:
             emit("value", int((time.monotonic() - t0) * 1000), value_touches, f"screenshot failed: {e}", ok=False)
         shot_ms = int((time.monotonic() - t_shot) * 1000)
+        install_method_part = f"install={install_method}, " if not candidate and install_method == "brew" else ""
         install_part = f"install_first_output_ms={install_first_output_ms}ms, " if install_first_output_ms is not None else ""
         emit(
             "value",
             ms,
             value_touches,
-            f"{ver.stdout.strip()} installed & audited {session_mode} session (read-only, {install_part}first_output_ms={first_output_ms}ms, progress={progress_summary}, link={pricing_url}, wait_shot={wait_shot}, shot_ms={shot_ms}ms, shot={v_shot})",
+            f"{ver.stdout.strip()} installed & audited {session_mode} session (read-only, {install_method_part}{install_part}first_output_ms={first_output_ms}ms, progress={progress_summary}, link={pricing_url}, wait_shot={wait_shot}, shot_ms={shot_ms}ms, shot={v_shot})",
         )
 
         # 3 & 4. Pricing -> Pre-checkout (direct /buy/ URL skips extra pricing hop)
