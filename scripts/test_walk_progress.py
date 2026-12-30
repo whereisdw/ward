@@ -575,6 +575,7 @@ set -eu
         env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
         env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
         env["WARD_WALK_SESSION_HOME"] = str(session_home)
+        env["WARD_WALK_INSTALL_METHOD"] = "curl"
         env.pop("WARD_BIN", None)
         env.pop("WARD_WALK_LANDING_ONLY", None)
         env.pop("WARD_WALK_MAX_FIRST_OUTPUT_MS", None)

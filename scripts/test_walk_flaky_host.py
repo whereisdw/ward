@@ -212,6 +212,7 @@ echo "ward installed: $HOME/.local/bin/ward"
                     env["WARD_WALK_BROWSER"] = str(browser)
                     env["WARD_WALK_SHOT_DIR"] = str(tmp / "shots")
                     env["WARD_WALK_SESSION_HOME"] = str(session_home)
+                    env["WARD_WALK_INSTALL_METHOD"] = "curl"
                     env["WARD_WALK_AUDIT_TIMEOUT"] = "0.4"
                     env.pop("WARD_BIN", None)
                     env.pop("WARD_WALK_LANDING_ONLY", None)

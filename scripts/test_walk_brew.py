@@ -116,7 +116,7 @@ class WalkBrewTests(unittest.TestCase):
         self,
         tmp: pathlib.Path,
         *,
-        install_method: str = "brew",
+        install_method: str | None = "brew",
         brew_fail: bool = False,
         omit_ward_bin: bool = False,
         audit_fail: bool = False,
@@ -232,7 +232,10 @@ fi
         env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
         env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
         env["WARD_WALK_SESSION_HOME"] = str(real_home)
-        env["WARD_WALK_INSTALL_METHOD"] = install_method
+        if install_method is None:
+            env.pop("WARD_WALK_INSTALL_METHOD", None)
+        else:
+            env["WARD_WALK_INSTALL_METHOD"] = install_method
         env["WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS"] = "5000"
         env["WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS"] = "5000"
         env.pop("WARD_BIN", None)
@@ -254,6 +257,34 @@ fi
         self.assertEqual(mod.BREW_INSTALL_CMD, ("brew", "install", "whereisdw/ward/ward"))
         src = WALK_SCRIPT.read_text(encoding="utf-8")
         self.assertNotIn("whereisdw/homebrew-tap", src)
+
+    def test_default_install_method_walks_brew_without_env_override(self) -> None:
+        mod = load_walk_module()
+        self.assertEqual(mod.resolve_install_method({}), "brew")
+        self.assertEqual(mod.resolve_install_method({"WARD_WALK_INSTALL_METHOD": "  "}), "brew")
+        self.assertEqual(mod.resolve_install_method({"WARD_WALK_INSTALL_METHOD": "curl"}), "curl")
+        self.assertEqual(mod.resolve_install_method({"WARD_WALK_INSTALL_METHOD": "both"}), "both")
+
+        with tempfile.TemporaryDirectory(prefix="ward-test-brew-default-") as td:
+            res, brew_log, curl_log, captured_html = self._setup_fixture(
+                pathlib.Path(td),
+                install_method=None,
+                include_curl=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+            lines = _extract_step_lines(res.stdout)
+            self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
+            self.assertRegex(lines["value"], r"^OK\tvalue\t\d+ms\ttouches=2\t")
+            self.assertIn("install=brew", lines["value"])
+            self.assertIn("ward 0.1.70-test", lines["value"])
+            self.assertNotIn("brew-install", lines)
+
+            calls = brew_log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("install whereisdw/ward/ward", calls)
+            self.assertFalse(curl_log.is_file(), msg="default walk should use brew, not curl")
+            html_body = captured_html.read_text(encoding="utf-8")
+            self.assertIn("$ brew install whereisdw/ward/ward", html_body)
+            self.assertIn("$ ward audit", html_body)
 
     def test_brew_install_method_walks_install_version_and_audit_successfully(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ward-test-brew-ok-") as td:

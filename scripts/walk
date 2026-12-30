@@ -1287,7 +1287,7 @@ def log_self_download() -> None:
 def resolve_install_method(env: Mapping[str, str] | None = None) -> str:
     env_map = os.environ if env is None else env
     raw = env_map.get("WARD_WALK_INSTALL_METHOD", "").strip().lower()
-    return raw or "curl"
+    return raw or "brew"
 
 
 def resolve_brew_ward_bin(brew_bin: str, env: Mapping[str, str]) -> pathlib.Path | None:
