@@ -4,7 +4,7 @@
 use rayon::prelude::*;
 use regex::Regex;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -2657,7 +2657,102 @@ fn classify(tool: &str, input: &str, ts: &str, agent: &'static str, t: &mut Tall
     }
 }
 
+struct ToolOutputOrigin<'a> {
+    cwd: Option<&'a str>,
+    session_file: Option<&'a str>,
+    command: Option<&'a str>,
+}
+
+fn extract_cmd_string(v: &Value) -> Option<String> {
+    let raw = v.get("command").or_else(|| v.get("cmd"))?;
+    match raw {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        Value::Array(arr) => {
+            let parts: Vec<&str> = arr.iter().filter_map(|x| x.as_str()).filter(|s| !s.is_empty()).collect();
+            if parts.is_empty() {
+                return None;
+            }
+            if parts.len() == 3
+                && matches!(parts[0], "bash" | "sh" | "zsh" | "/bin/bash" | "/bin/sh" | "/bin/zsh")
+                && matches!(parts[1], "-c" | "-lc")
+            {
+                return Some(parts[2].to_string());
+            }
+            Some(parts.join(" "))
+        }
+        _ => None,
+    }
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max {
+        s.to_string()
+    } else {
+        format!("{}…", chars[..max.saturating_sub(1)].iter().collect::<String>())
+    }
+}
+
+fn format_tool_call_label(tool: &str, parsed: &Value) -> Option<String> {
+    if let Some(cmd) = extract_cmd_string(parsed) {
+        let masked = tidy_normalize(&cmd);
+        if !masked.is_empty() {
+            return Some(truncate_chars(&masked, 64));
+        }
+    }
+    let tool_clean = tidy_normalize(tool);
+    if let Some(path) = parsed.get("file_path").or_else(|| parsed.get("path")).and_then(|v| v.as_str()) {
+        let p_clean = tidy_normalize(path);
+        if !p_clean.is_empty() {
+            let combined = if tool_clean.is_empty() { p_clean } else { format!("{tool_clean} {p_clean}") };
+            return Some(truncate_chars(&combined, 64));
+        }
+    }
+    if !tool_clean.is_empty() {
+        return Some(truncate_chars(&tool_clean, 64));
+    }
+    None
+}
+
+fn format_tool_output_origin(origin: &ToolOutputOrigin<'_>) -> String {
+    let mut parts: Vec<String> = Vec::with_capacity(3);
+    if let Some(cwd) = origin.cwd {
+        let clean = tidy_normalize(cwd);
+        if !clean.is_empty() {
+            parts.push(clean);
+        }
+    }
+    if let Some(file) = origin.session_file {
+        let clean = tidy_normalize(file);
+        if !clean.is_empty() {
+            parts.push(clean);
+        }
+    }
+    if let Some(cmd) = origin.command {
+        let clean = tidy_normalize(cmd);
+        if !clean.is_empty() {
+            parts.push(truncate_chars(&clean, 64));
+        }
+    }
+    parts.join(" · ")
+}
+
+#[cfg(test)]
 fn scan_result(text: &str, ts: &str, agent: &'static str, t: &mut Tally) {
+    scan_result_with_origin(text, ts, agent, None, t);
+}
+
+fn scan_result_with_origin(
+    text: &str,
+    ts: &str,
+    agent: &'static str,
+    origin: Option<&ToolOutputOrigin<'_>>,
+    t: &mut Tally,
+) {
+    let mut suffix: Option<String> = None;
     for m in secrets(text) {
         let s = m.as_str();
         let what = if s.starts_with("sk-ant") {
@@ -2683,7 +2778,13 @@ fn scan_result(text: &str, ts: &str, agent: &'static str, t: &mut Tally) {
         } else {
             "API key"
         };
-        t.hits.push(Hit { kind: Kind::SecretLeak, ts: day(ts), agent, text: format!("{what} appeared in tool output [masked]") });
+        let suf = suffix.get_or_insert_with(|| origin.map(format_tool_output_origin).unwrap_or_default());
+        let hit_text = if suf.is_empty() {
+            format!("{what} appeared in tool output [masked]")
+        } else {
+            format!("{what} appeared in tool output [masked] · {suf}")
+        };
+        t.hits.push(Hit { kind: Kind::SecretLeak, ts: day(ts), agent, text: hit_text });
     }
 }
 
@@ -2973,6 +3074,7 @@ struct ScanScratch {
     read_buf: Vec<u8>,
     line_buf: Vec<u8>,
     flat_buf: String,
+    tool_calls: HashMap<String, String>,
 }
 
 impl ScanScratch {
@@ -2981,7 +3083,131 @@ impl ScanScratch {
             read_buf: vec![0u8; READ_BUF_LEN],
             line_buf: Vec::with_capacity(64 << 10),
             flat_buf: String::with_capacity(16 << 10),
+            tool_calls: HashMap::new(),
         }
+    }
+}
+
+struct ScanContext<'a> {
+    path: Option<&'a Path>,
+    start: u64,
+    session_file: Option<&'a str>,
+    cwd: Option<String>,
+    tool_calls: &'a mut HashMap<String, String>,
+    last_tool_call: Option<String>,
+    prefix_loaded: bool,
+    prefix_cwd: Option<String>,
+    prefix_tool_calls: HashMap<String, String>,
+    prefix_last_tool_call: Option<String>,
+}
+
+impl<'a> ScanContext<'a> {
+    fn ensure_prefix(&mut self, agent: &'static str, cutoff: Option<&Cutoff<'_>>) {
+        if self.prefix_loaded || self.start == 0 {
+            return;
+        }
+        self.prefix_loaded = true;
+        let Some(path) = self.path else { return };
+        let Ok(f) = File::open(path) else { return };
+        let mut reader = BufReader::new(f);
+        let mut buf = Vec::new();
+        let mut offset = 0u64;
+        let is_claude = agent == "Claude Code";
+        let prefilter = if is_claude { claude_fast_prefilter() } else { codex_fast_prefilter() };
+        while offset < self.start {
+            buf.clear();
+            let Ok(n) = reader.read_until(b'\n', &mut buf) else { break };
+            if n == 0 {
+                break;
+            }
+            offset += n as u64;
+            if buf.starts_with(b"{\"type\":\"api-request-blob\"") {
+                continue;
+            }
+            if !prefilter.is_match(&buf) {
+                if is_claude
+                    || find_bytes(&buf, b"\"session_meta\"").is_some()
+                    || find_bytes(&buf, b"\"turn_context\"").is_some()
+                {
+                    if let Some(cwd) = extract_cwd_bytes(&buf) {
+                        self.prefix_cwd = Some(cwd);
+                    }
+                }
+                continue;
+            }
+            if let Some(c) = cutoff {
+                if let Some(ts) = extract_top_level_timestamp_bytes(&buf) {
+                    if c.is_before(ts) {
+                        if is_claude {
+                            if let Some(cwd) = extract_cwd_bytes(&buf) {
+                                self.prefix_cwd = Some(cwd);
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            let Ok(line) = std::str::from_utf8(&buf) else { continue };
+            let Ok(o) = serde_json::from_str::<Value>(line) else { continue };
+            let ts = o["timestamp"].as_str().unwrap_or("");
+            if is_claude {
+                if let Some(cwd) = o["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    self.prefix_cwd = Some(cwd.to_string());
+                }
+                if cutoff.is_some_and(|c| c.is_before(ts)) {
+                    continue;
+                }
+                let ty = o["type"].as_str().unwrap_or("");
+                if ty != "assistant" && ty != "user" {
+                    continue;
+                }
+                if let Some(blocks) = o["message"]["content"].as_array() {
+                    for b in blocks {
+                        if b["type"].as_str() == Some("tool_use") {
+                            let tool_name = b["name"].as_str().unwrap_or("");
+                            if let Some(label) = format_tool_call_label(tool_name, &b["input"]) {
+                                if let Some(id) = b["id"].as_str().filter(|s| !s.is_empty()) {
+                                    self.prefix_tool_calls.insert(id.to_string(), label.clone());
+                                }
+                                self.prefix_last_tool_call = Some(label);
+                            }
+                        }
+                    }
+                }
+            } else {
+                let p = &o["payload"];
+                if let Some(cwd) = p["cwd"].as_str().or_else(|| o["cwd"].as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                    self.prefix_cwd = Some(cwd.to_string());
+                }
+                if cutoff.is_some_and(|c| c.is_before(ts)) {
+                    continue;
+                }
+                if matches!(p["type"].as_str(), Some("function_call" | "custom_tool_call" | "local_shell_call")) {
+                    let tool_name = p["name"].as_str().unwrap_or("shell");
+                    let raw = p.get("arguments").or_else(|| p.get("input")).or_else(|| p.get("action")).cloned().unwrap_or(Value::Null);
+                    let parsed = raw.as_str().and_then(|x| serde_json::from_str::<Value>(x).ok()).unwrap_or(raw);
+                    if let Some(label) = format_tool_call_label(tool_name, &parsed) {
+                        if let Some(id) = p["call_id"].as_str().filter(|s| !s.is_empty()) {
+                            self.prefix_tool_calls.insert(id.to_string(), label.clone());
+                        }
+                        self.prefix_last_tool_call = Some(label);
+                    }
+                }
+            }
+        }
+    }
+
+    fn resolve_origin(&mut self, call_id: Option<&str>, agent: &'static str, cutoff: Option<&Cutoff<'_>>) -> (Option<&str>, Option<&str>) {
+        let has_cmd = call_id.and_then(|id| self.tool_calls.get(id)).is_some() || self.last_tool_call.is_some();
+        if self.start > 0 && !self.prefix_loaded && (self.cwd.is_none() || !has_cmd) {
+            self.ensure_prefix(agent, cutoff);
+        }
+        let cwd = self.cwd.as_deref().or(self.prefix_cwd.as_deref());
+        let cmd = call_id
+            .and_then(|id| self.tool_calls.get(id).or_else(|| self.prefix_tool_calls.get(id)).map(String::as_str))
+            .or(self.last_tool_call.as_deref())
+            .or(self.prefix_last_tool_call.as_deref());
+        (cwd, cmd)
     }
 }
 
@@ -2999,6 +3225,19 @@ fn scan_range_with_scratch(
         return t;
     }
     let Ok(mut f) = File::open(path) else { return t };
+    scratch.tool_calls.clear();
+    let mut ctx = ScanContext {
+        path: Some(path),
+        start,
+        session_file: path.file_name().and_then(|s| s.to_str()),
+        cwd: None,
+        tool_calls: &mut scratch.tool_calls,
+        last_tool_call: None,
+        prefix_loaded: false,
+        prefix_cwd: None,
+        prefix_tool_calls: HashMap::new(),
+        prefix_last_tool_call: None,
+    };
     let mut pos = start.saturating_sub(1);
     if pos > 0 && f.seek(SeekFrom::Start(pos)).is_err() {
         return t;
@@ -3032,7 +3271,7 @@ fn scan_range_with_scratch(
                     pos += seg_len;
                     i = nl + 1;
                     if line_started_in_range {
-                        scan_line_bytes(&scratch.line_buf, agent, cutoff, &mut scratch.flat_buf, &mut t);
+                        scan_line_bytes(&scratch.line_buf, agent, cutoff, &mut scratch.flat_buf, &mut ctx, &mut t);
                     }
                     scratch.line_buf.clear();
                     line_started_in_range = false;
@@ -3041,7 +3280,7 @@ fn scan_range_with_scratch(
                     }
                 } else if pos < end {
                     pos += seg_len;
-                    scan_line_bytes(&scratch.read_buf[i..=nl], agent, cutoff, &mut scratch.flat_buf, &mut t);
+                    scan_line_bytes(&scratch.read_buf[i..=nl], agent, cutoff, &mut scratch.flat_buf, &mut ctx, &mut t);
                     i = nl + 1;
                     if pos >= end {
                         break 'read_loop;
@@ -3069,7 +3308,7 @@ fn scan_range_with_scratch(
         }
     }
     if !skipping_first && !scratch.line_buf.is_empty() && line_started_in_range {
-        scan_line_bytes(&scratch.line_buf, agent, cutoff, &mut scratch.flat_buf, &mut t);
+        scan_line_bytes(&scratch.line_buf, agent, cutoff, &mut scratch.flat_buf, &mut ctx, &mut t);
         scratch.line_buf.clear();
     }
     t.sessions = usize::from(start == 0 && t.in_window);
@@ -3231,11 +3470,17 @@ fn extract_new_claude_cwd_bytes(line: &[u8], existing: &BTreeSet<String>) -> Opt
     None
 }
 
+fn extract_cwd_bytes(line: &[u8]) -> Option<String> {
+    static EMPTY: OnceLock<BTreeSet<String>> = OnceLock::new();
+    extract_new_claude_cwd_bytes(line, EMPTY.get_or_init(BTreeSet::new))
+}
+
 fn scan_line_bytes(
     line_bytes: &[u8],
     agent: &'static str,
     cutoff: Option<&Cutoff<'_>>,
     flat_buf: &mut String,
+    ctx: &mut ScanContext<'_>,
     t: &mut Tally,
 ) {
     // api-request-blob lines repeat the whole conversation; they are most of the bytes.
@@ -3252,6 +3497,19 @@ fn scan_line_bytes(
         } else {
             None
         };
+        if is_claude {
+            if let Some(ref cwd) = new_claude_cwd {
+                ctx.cwd = Some(cwd.clone());
+            } else if ctx.cwd.is_none() {
+                ctx.cwd = extract_cwd_bytes(line_bytes);
+            }
+        } else if find_bytes(line_bytes, b"\"session_meta\"").is_some()
+            || find_bytes(line_bytes, b"\"turn_context\"").is_some()
+        {
+            if let Some(cwd) = extract_cwd_bytes(line_bytes) {
+                ctx.cwd = Some(cwd);
+            }
+        }
         if (!t.in_window || new_claude_cwd.is_some()) && !trim_ascii_bytes(line_bytes).is_empty() {
             let Ok(line) = std::str::from_utf8(line_bytes) else { return };
             let line_in_window = match cutoff {
@@ -3271,6 +3529,9 @@ fn scan_line_bytes(
     if let Some(c) = cutoff {
         if let Some(ts) = extract_top_level_timestamp_bytes(line_bytes) {
             if c.is_before(ts) {
+                if is_claude && ctx.cwd.is_none() {
+                    ctx.cwd = extract_cwd_bytes(line_bytes);
+                }
                 return;
             }
         }
@@ -3279,6 +3540,13 @@ fn scan_line_bytes(
     let Ok(o) = serde_json::from_str::<Value>(line) else { return };
     let ts = o["timestamp"].as_str().unwrap_or("");
     if cutoff.is_some_and(|c| c.is_before(ts)) {
+        if is_claude {
+            if let Some(cwd) = o["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                ctx.cwd = Some(cwd.to_string());
+            }
+        } else if let Some(cwd) = o["payload"]["cwd"].as_str().or_else(|| o["cwd"].as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+            ctx.cwd = Some(cwd.to_string());
+        }
         return;
     }
     if !ts.is_empty() || cutoff.is_none() {
@@ -3286,6 +3554,7 @@ fn scan_line_bytes(
     }
     if is_claude {
         if let Some(cwd) = o["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            ctx.cwd = Some(cwd.to_string());
             if !t.claude_cwds.contains(cwd) {
                 t.claude_cwds.insert(cwd.to_string());
             }
@@ -3300,15 +3569,27 @@ fn scan_line_bytes(
                 Some("tool_use") => {
                     t.in_window = true;
                     t.actions[0] += 1;
+                    let tool_name = b["name"].as_str().unwrap_or("");
+                    if let Some(label) = format_tool_call_label(tool_name, &b["input"]) {
+                        if let Some(id) = b["id"].as_str().filter(|s| !s.is_empty()) {
+                            ctx.tool_calls.insert(id.to_string(), label.clone());
+                        }
+                        ctx.last_tool_call = Some(label);
+                    }
                     flat_buf.clear();
                     flatten(&b["input"], true, flat_buf);
-                    classify(b["name"].as_str().unwrap_or(""), flat_buf, ts, agent, t);
+                    classify(tool_name, flat_buf, ts, agent, t);
                 }
                 Some("tool_result") => {
                     let before = t.hits.len();
                     flat_buf.clear();
                     flatten(&b["content"], false, flat_buf);
-                    scan_result(flat_buf, ts, agent, t);
+                    if secrets(flat_buf).next().is_some() {
+                        let session_file = ctx.session_file;
+                        let (cwd, cmd) = ctx.resolve_origin(b["tool_use_id"].as_str(), agent, cutoff);
+                        let origin = ToolOutputOrigin { cwd, session_file, command: cmd };
+                        scan_result_with_origin(flat_buf, ts, agent, Some(&origin), t);
+                    }
                     if t.hits.len() > before {
                         t.in_window = true;
                     }
@@ -3318,21 +3599,36 @@ fn scan_line_bytes(
         }
     } else {
         let p = &o["payload"];
+        if let Some(cwd) = p["cwd"].as_str().or_else(|| o["cwd"].as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+            ctx.cwd = Some(cwd.to_string());
+        }
         match p["type"].as_str() {
             Some("function_call" | "custom_tool_call" | "local_shell_call") => {
                 t.in_window = true;
                 t.actions[1] += 1;
+                let tool_name = p["name"].as_str().unwrap_or("shell");
                 let raw = p.get("arguments").or_else(|| p.get("input")).or_else(|| p.get("action")).cloned().unwrap_or(Value::Null);
                 let parsed = raw.as_str().and_then(|x| serde_json::from_str::<Value>(x).ok()).unwrap_or(raw);
+                if let Some(label) = format_tool_call_label(tool_name, &parsed) {
+                    if let Some(id) = p["call_id"].as_str().filter(|s| !s.is_empty()) {
+                        ctx.tool_calls.insert(id.to_string(), label.clone());
+                    }
+                    ctx.last_tool_call = Some(label);
+                }
                 flat_buf.clear();
                 flatten(&parsed, true, flat_buf);
-                classify(p["name"].as_str().unwrap_or("shell"), flat_buf, ts, agent, t);
+                classify(tool_name, flat_buf, ts, agent, t);
             }
             Some("function_call_output" | "custom_tool_call_output") => {
                 let before = t.hits.len();
                 flat_buf.clear();
                 flatten(&p["output"], false, flat_buf);
-                scan_result(flat_buf, ts, agent, t);
+                if secrets(flat_buf).next().is_some() {
+                    let session_file = ctx.session_file;
+                    let (cwd, cmd) = ctx.resolve_origin(p["call_id"].as_str(), agent, cutoff);
+                    let origin = ToolOutputOrigin { cwd, session_file, command: cmd };
+                    scan_result_with_origin(flat_buf, ts, agent, Some(&origin), t);
+                }
                 if t.hits.len() > before {
                     t.in_window = true;
                 }
@@ -3346,7 +3642,20 @@ fn scan_line_bytes(
 fn scan_line(line: &str, agent: &'static str, since_iso: Option<&str>, t: &mut Tally) {
     let cutoff = since_iso.map(Cutoff::new);
     let mut flat_buf = String::new();
-    scan_line_bytes(line.as_bytes(), agent, cutoff.as_ref(), &mut flat_buf, t);
+    let mut tool_calls = HashMap::new();
+    let mut ctx = ScanContext {
+        path: None,
+        start: 0,
+        session_file: None,
+        cwd: None,
+        tool_calls: &mut tool_calls,
+        last_tool_call: None,
+        prefix_loaded: false,
+        prefix_cwd: None,
+        prefix_tool_calls: HashMap::new(),
+        prefix_last_tool_call: None,
+    };
+    scan_line_bytes(line.as_bytes(), agent, cutoff.as_ref(), &mut flat_buf, &mut ctx, t);
 }
 
 #[cfg(test)]
@@ -5475,13 +5784,28 @@ fn format_audit_body(hits: &[Hit], total_hosts: usize, rules_hits: &[Hit], days:
     let _ = writeln!(out, "\nDaily check: run `ward audit --since-last` tomorrow to see only new risks since today.");
     let _ = writeln!(out, "ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase): https://lidnight.app/en/buy/?from=ward-audit");
     for k in Kind::ALL {
-        let ex: Vec<&Hit> = hits.iter().filter(|h| h.kind == k).take(EXAMPLES).collect();
-        if ex.is_empty() {
+        let mut grouped: Vec<(&Hit, usize)> = Vec::new();
+        let mut index_by_key: HashMap<(&str, &str), usize> = HashMap::new();
+        for h in hits.iter().filter(|h| h.kind == k) {
+            let key = (h.agent, h.text.as_str());
+            if let Some(&idx) = index_by_key.get(&key) {
+                grouped[idx].1 += 1;
+            } else {
+                index_by_key.insert(key, grouped.len());
+                grouped.push((h, 1));
+            }
+        }
+        if grouped.is_empty() {
             continue;
         }
+        let ex = &grouped[..grouped.len().min(EXAMPLES)];
         let _ = writeln!(out, "\n  {} — latest {}:", k.label(), ex.len());
-        for e in ex {
-            let _ = writeln!(out, "    {}  {:<11}  {}", e.ts, e.agent, e.text);
+        for (e, count) in ex {
+            if *count > 1 {
+                let _ = writeln!(out, "    {}  {:<11}  {}  ×{}", e.ts, e.agent, e.text, count);
+            } else {
+                let _ = writeln!(out, "    {}  {:<11}  {}", e.ts, e.agent, e.text);
+            }
         }
     }
     let rules_block = format_current_rules_section(rules_hits);
@@ -8958,5 +9282,132 @@ mod hotpath_parallel_tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tool_output_secret_leak_includes_project_session_and_masked_command() {
+        let dir = std::env::temp_dir().join(format!("ward-origin-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Assemble synthetic keys at runtime (ward-0082).
+        let ant_key = ["sk-ant-", "api03-", &"A".repeat(32)].concat();
+        let gh_token = ["ghp_", &"B".repeat(36)].concat();
+        let cmd_secret = ["sk-ant-", "api03-", &"C".repeat(32)].concat();
+
+        let h = home();
+        let expected_claude_proj = if h.is_empty() { "/tmp/alpha-app".to_string() } else { "~/work/alpha-app".to_string() };
+        let claude_cwd = if h.is_empty() { "/tmp/alpha-app".to_string() } else { format!("{h}/work/alpha-app") };
+        let expected_codex_proj = if h.is_empty() { "/tmp/beta-api".to_string() } else { "~/work/beta-api".to_string() };
+        let codex_cwd = if h.is_empty() { "/tmp/beta-api".to_string() } else { format!("{h}/work/beta-api") };
+
+        // 1) Claude Code session: shell tool_use (with secret in command) + non-shell tool_use.
+        let claude_file = dir.join("claude-sess-01.jsonl");
+        let claude_log = format!(
+            concat!(
+                "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-12-30T10:00:00Z\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"toolu_cmd\",\"name\":\"Bash\",\"input\":{{\"command\":\"curl -H 'Authorization: Bearer {cmd_secret}' https://api.example.com\"}}}}]}}}}\n",
+                "{{\"type\":\"user\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-12-30T10:00:01Z\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_cmd\",\"content\":\"ANTHROPIC_API_KEY={ant_key}\"}}]}}}}\n",
+                "{{\"type\":\"assistant\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-12-30T10:01:00Z\",\"message\":{{\"content\":[{{\"type\":\"tool_use\",\"id\":\"toolu_mcp\",\"name\":\"mcp__vault__get\",\"input\":{{}}}}]}}}}\n",
+                "{{\"type\":\"user\",\"cwd\":\"{cwd}\",\"timestamp\":\"2026-12-30T10:01:01Z\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_mcp\",\"content\":\"token={gh_token}\"}}]}}}}\n",
+            ),
+            cwd = claude_cwd,
+            cmd_secret = cmd_secret,
+            ant_key = ant_key,
+            gh_token = gh_token,
+        );
+        std::fs::write(&claude_file, &claude_log).unwrap();
+
+        let claude_tally = scan_range(&claude_file, "Claude Code", 0, claude_log.len() as u64, Some("2026-12-29T00:00:00Z"));
+        let tool_output_hits: Vec<&Hit> = claude_tally
+            .hits
+            .iter()
+            .filter(|h| h.kind == Kind::SecretLeak && h.text.contains("appeared in tool output"))
+            .collect();
+        assert_eq!(tool_output_hits.len(), 2, "expected 2 Claude tool output hits: {:?}", tool_output_hits);
+
+        let h0 = &tool_output_hits[0].text;
+        assert!(h0.contains("Anthropic key appeared in tool output [masked]"), "got: {h0}");
+        assert!(h0.contains(&expected_claude_proj), "missing ~-shortened project folder in: {h0}");
+        assert!(h0.contains("claude-sess-01.jsonl"), "missing session filename in: {h0}");
+        assert!(h0.contains("curl -H 'Authorization: Bearer [masked]' https://api.example.com"), "missing masked command in: {h0}");
+        assert!(!h0.contains(&ant_key) && !h0.contains(&cmd_secret), "raw secret leaked in: {h0}");
+
+        let h1 = &tool_output_hits[1].text;
+        assert!(h1.contains("GitHub token appeared in tool output [masked]"), "got: {h1}");
+        assert!(h1.contains(&expected_claude_proj), "missing ~-shortened project folder in: {h1}");
+        assert!(h1.contains("claude-sess-01.jsonl"), "missing session filename in: {h1}");
+        assert!(h1.contains("mcp__vault__get"), "missing tool name in: {h1}");
+        assert!(!h1.contains(&gh_token), "raw secret leaked in: {h1}");
+
+        // 2) Codex session: session_meta before cutoff + in-window function_call & output.
+        let codex_file = dir.join("rollout-codex-02.jsonl");
+        let codex_log = format!(
+            concat!(
+                "{{\"timestamp\":\"2026-12-28T09:00:00Z\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"sess-2\",\"cwd\":\"{cwd}\"}}}}\n",
+                "{{\"timestamp\":\"2026-12-30T11:00:00Z\",\"type\":\"response_item\",\"payload\":{{\"type\":\"function_call\",\"name\":\"exec_command\",\"arguments\":\"{{\\\"cmd\\\":\\\"printenv\\\"}}\",\"call_id\":\"call_1\"}}}}\n",
+                "{{\"timestamp\":\"2026-12-30T11:00:01Z\",\"type\":\"response_item\",\"payload\":{{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"GITHUB_TOKEN={gh_token}\"}}}}\n",
+            ),
+            cwd = codex_cwd,
+            gh_token = gh_token,
+        );
+        std::fs::write(&codex_file, &codex_log).unwrap();
+
+        let codex_tally = scan_range(&codex_file, "Codex", 0, codex_log.len() as u64, Some("2026-12-29T00:00:00Z"));
+        let codex_hits: Vec<&Hit> = codex_tally
+            .hits
+            .iter()
+            .filter(|h| h.kind == Kind::SecretLeak && h.text.contains("appeared in tool output"))
+            .collect();
+        assert_eq!(codex_hits.len(), 1, "expected 1 Codex tool output hit: {:?}", codex_hits);
+        let ch = &codex_hits[0].text;
+        assert!(ch.contains("GitHub token appeared in tool output [masked]"), "got: {ch}");
+        assert!(ch.contains(&expected_codex_proj), "missing ~-shortened project folder in: {ch}");
+        assert!(ch.contains("rollout-codex-02.jsonl"), "missing session filename in: {ch}");
+        assert!(ch.contains("printenv"), "missing command in: {ch}");
+        assert!(!ch.contains(&gh_token), "raw secret leaked in: {ch}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn format_audit_body_groups_duplicate_latest_examples_and_preserves_totals() {
+        let repeated = "Anthropic key appeared in tool output [masked] · ~/proj · s1.jsonl · cat .env";
+        let hits = vec![
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-30".into(), agent: "Claude Code", text: repeated.into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-29".into(), agent: "Claude Code", text: repeated.into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-29".into(), agent: "Codex", text: repeated.into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-28".into(), agent: "Claude Code", text: "distinct-3".into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-28".into(), agent: "Claude Code", text: repeated.into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-27".into(), agent: "Claude Code", text: "distinct-4".into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-27".into(), agent: "Codex", text: repeated.into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-26".into(), agent: "Claude Code", text: "distinct-5".into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-26".into(), agent: "Claude Code", text: repeated.into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-25".into(), agent: "Claude Code", text: "distinct-6".into() },
+            Hit { kind: Kind::SecretLeak, ts: "2026-12-25".into(), agent: "Claude Code", text: repeated.into() },
+        ];
+
+        let body = format_audit_body(&hits, 0, &[], DEFAULT_DAYS, false);
+        // Total count remains 11 (not collapsed).
+        assert!(
+            body.contains("✗     11  live-looking secrets sent to the model"),
+            "total count must remain 11:\n{body}"
+        );
+        // Header shows 5 distinct latest items.
+        assert!(
+            body.contains("live-looking secrets sent to the model — latest 5:"),
+            "expected latest 5 distinct header:\n{body}"
+        );
+        let section_lines: Vec<&str> = body
+            .lines()
+            .skip_while(|l| !l.contains("live-looking secrets sent to the model — latest 5:"))
+            .skip(1)
+            .take_while(|l| l.starts_with("    "))
+            .collect();
+        assert_eq!(section_lines.len(), 5, "expected 5 distinct example lines:\n{body}");
+        assert_eq!(section_lines[0], format!("    2026-12-30  Claude Code  {repeated}  ×5"));
+        assert_eq!(section_lines[1], format!("    2026-12-29  Codex        {repeated}  ×2"));
+        assert_eq!(section_lines[2], "    2026-12-28  Claude Code  distinct-3");
+        assert_eq!(section_lines[3], "    2026-12-27  Claude Code  distinct-4");
+        assert_eq!(section_lines[4], "    2026-12-26  Claude Code  distinct-5");
     }
 }
