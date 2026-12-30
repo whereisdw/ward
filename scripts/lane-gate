@@ -88,7 +88,8 @@ PY
 run_step "shell-syntax" check_shell_syntax
 run_step "python-syntax" check_python_syntax
 
-PYTHONDONTWRITEBYTECODE=1 python3 - "$step_timeout" "$py_jobs" "$gate_pid" "$start_ts" "$passed" <<'PY'
+export PYTHONDONTWRITEBYTECODE=1
+exec python3 - "$step_timeout" "$py_jobs" "$gate_pid" "$start_ts" "$passed" <<'PY'
 import collections
 import ctypes
 import os
@@ -135,21 +136,18 @@ my_pid = os.getpid()
 own_pgroup = gate_pid == os.getpgrp()
 
 _darwin_libproc = None
+_DARWIN_PROC_PGRP_ONLY = 2
+_DARWIN_PROC_PPID_ONLY = 6
 if sys.platform == "darwin":
     try:
         _darwin_libproc = ctypes.CDLL("libSystem.B.dylib")
-        _darwin_libproc.proc_listchildpids.argtypes = [
-            ctypes.c_int,
+        _darwin_libproc.proc_listpids.argtypes = [
+            ctypes.c_uint32,
+            ctypes.c_uint32,
             ctypes.c_void_p,
             ctypes.c_int,
         ]
-        _darwin_libproc.proc_listchildpids.restype = ctypes.c_int
-        _darwin_libproc.proc_listpgrppids.argtypes = [
-            ctypes.c_int,
-            ctypes.c_void_p,
-            ctypes.c_int,
-        ]
-        _darwin_libproc.proc_listpgrppids.restype = ctypes.c_int
+        _darwin_libproc.proc_listpids.restype = ctypes.c_int
         _darwin_libproc.proc_pidinfo.argtypes = [
             ctypes.c_int,
             ctypes.c_int,
@@ -163,16 +161,20 @@ if sys.platform == "darwin":
 
 
 def _children_via_darwin_libproc(ppid: int):
-    if _darwin_libproc is None:
+    if _darwin_libproc is None or ppid < 0:
         return None
     cap = 64
+    pid_size = ctypes.sizeof(ctypes.c_int)
     while True:
         buf = (ctypes.c_int * cap)()
-        count = _darwin_libproc.proc_listchildpids(ppid, buf, ctypes.sizeof(buf))
-        if count < 0:
+        nbytes = _darwin_libproc.proc_listpids(
+            _DARWIN_PROC_PPID_ONLY, ppid, buf, ctypes.sizeof(buf)
+        )
+        if nbytes < 0:
             return None
-        if count == 0:
+        if nbytes == 0:
             return []
+        count = nbytes // pid_size
         if count < cap:
             return [buf[i] for i in range(count) if buf[i] > 0]
         cap *= 2
@@ -190,16 +192,20 @@ def _ppid_via_darwin_libproc(pid: int):
 
 
 def _pgroup_orphans_via_darwin_libproc(pgid: int):
-    if _darwin_libproc is None:
+    if _darwin_libproc is None or pgid < 0:
         return None
     cap = 64
+    pid_size = ctypes.sizeof(ctypes.c_int)
     while True:
         buf = (ctypes.c_int * cap)()
-        count = _darwin_libproc.proc_listpgrppids(pgid, buf, ctypes.sizeof(buf))
-        if count < 0:
+        nbytes = _darwin_libproc.proc_listpids(
+            _DARWIN_PROC_PGRP_ONLY, pgid, buf, ctypes.sizeof(buf)
+        )
+        if nbytes < 0:
             return None
-        if count == 0:
+        if nbytes == 0:
             return []
+        count = nbytes // pid_size
         if count < cap:
             return [
                 buf[i]
@@ -343,7 +349,7 @@ def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5, orphan_resc
     for pid in reversed(tracked):
         try:
             os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
 
     deadline = time.monotonic() + grace_sec
@@ -357,7 +363,7 @@ def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5, orphan_resc
                 found_new = True
                 try:
                     os.kill(pid, signal.SIGTERM)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
                     pass
         all_done = True
         for p in procs:
@@ -393,7 +399,7 @@ def kill_all_trees(procs, known_descendants, grace_sec: float = 0.5, orphan_resc
     for pid in reversed(tracked):
         try:
             os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
 
     for p in procs:
@@ -778,6 +784,8 @@ try:
         print(f"PASS lane-gate: {passed_summary} ({elapsed}s)")
 except _GateSignal as exc:
     killing = True
+    for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(_sig, signal.SIG_IGN)
     kill_all_trees([w.proc for w in active_workers], known_descendants, grace_sec=0.4)
     cleanup_tmp()
     sys.exit(128 + exc.signum)

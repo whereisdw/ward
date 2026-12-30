@@ -643,6 +643,11 @@ class LaneGateTests(unittest.TestCase):
                         if mode == "signal":
                             os.killpg(gate.pid, sig)
                             gate.wait(timeout=CLEANUP_WAIT_TIMEOUT)
+                            self.assertEqual(
+                                gate.returncode,
+                                128 + int(sig),
+                                f"{label}: expected rc={128 + int(sig)}, got {gate.returncode}",
+                            )
                         else:
                             gate.wait(timeout=STARTUP_WAIT_TIMEOUT)
                             self.assertEqual(gate.returncode, 124)
@@ -1028,6 +1033,102 @@ class LaneGateTests(unittest.TestCase):
             )
             self.assertIn("test_readme_sync.py", res.stdout)
             self.assertIn("test_sync_mismatch", res.stdout)
+
+
+    def test_darwin_libproc_byte_count_conversion_and_exec_python(self):
+        """libproc byte counts must be divided by sizeof(c_int) and lane-gate must exec python3."""
+        import ctypes
+
+        source = LANE_GATE.read_text(encoding="utf-8")
+        self.assertIn(
+            'exec python3 - "$step_timeout" "$py_jobs" "$gate_pid" "$start_ts" "$passed"',
+            source,
+            "scripts/lane-gate must exec python3 to avoid sh/python3 signal races",
+        )
+        # Extract the darwin libproc setup + helpers from scripts/lane-gate and exercise
+        # them against both a mock returning byte counts (n_pids * sizeof(c_int)) and
+        # live libSystem on macOS.
+        start_marker = "_darwin_libproc = None"
+        end_marker = "def _ppid_table_via_ps():"
+        start_idx = source.index(start_marker)
+        end_idx = source.index(end_marker)
+        helper_src = source[start_idx:end_idx]
+
+        class FakeLibproc:
+            def __init__(self, children_map, pgroup_map, ppid_map):
+                self.children_map = children_map
+                self.pgroup_map = pgroup_map
+                self.ppid_map = ppid_map
+                self.child_caps = []
+                self.pgroup_caps = []
+
+            def _fill(self, pids, buf, bufsize):
+                if pids is None:
+                    return -1
+                pid_size = ctypes.sizeof(ctypes.c_int)
+                cap = bufsize // pid_size
+                n = min(len(pids), cap)
+                for i in range(n):
+                    buf[i] = pids[i]
+                # Put non-zero sentinel values beyond the returned byte count to catch
+                # any bug that iterates over raw nbytes instead of nbytes // sizeof(c_int).
+                for i in range(n, cap):
+                    buf[i] = 999999
+                return n * pid_size
+
+            def proc_listpids(self, ptype, typeinfo, buf, bufsize):
+                cap = bufsize // ctypes.sizeof(ctypes.c_int)
+                if ptype == 6:  # PROC_PPID_ONLY
+                    self.child_caps.append(cap)
+                    return self._fill(self.children_map.get(typeinfo), buf, bufsize)
+                if ptype == 2:  # PROC_PGRP_ONLY
+                    self.pgroup_caps.append(cap)
+                    return self._fill(self.pgroup_map.get(typeinfo), buf, bufsize)
+                return -1
+
+            def proc_pidinfo(self, pid, flavor, arg, buf, bufsize):
+                ppid = self.ppid_map.get(pid)
+                if ppid is None:
+                    return 0
+                buf[3] = pid
+                buf[4] = ppid
+                return 20
+
+        cases = [
+            ("error", None, None, [64]),
+            ("empty", [], [], [64]),
+            ("three-pids", [101, 102, 103], [101, 102, 103], [64]),
+            # 17 PIDs -> 68 bytes (> initial cap 64); must NOT double cap or read sentinels.
+            ("seventeen-pids-68-bytes", list(range(200, 217)), list(range(200, 217)), [64]),
+            # 65 PIDs -> fills cap 64, grows to 128, then reads all 65 cleanly.
+            ("sixty-five-pids-grows-cap", list(range(300, 365)), list(range(300, 365)), [64, 128]),
+        ]
+        for label, pids, expected, expected_caps in cases:
+            with self.subTest(case=label):
+                orphans = [p for p in (pids or []) if p % 2 == 1]
+                ppid_map = {p: (1 if p % 2 == 1 else 42) for p in (pids or [])}
+                fake = FakeLibproc({10: pids}, {20: pids}, ppid_map)
+                ns = {"ctypes": ctypes, "sys": sys}
+                exec(helper_src, ns)
+                ns["_darwin_libproc"] = fake
+                self.assertEqual(ns["_children_via_darwin_libproc"](10), expected)
+                self.assertEqual(fake.child_caps, expected_caps)
+                expected_orphans = None if expected is None else orphans
+                self.assertEqual(ns["_pgroup_orphans_via_darwin_libproc"](20), expected_orphans)
+                self.assertEqual(fake.pgroup_caps, expected_caps)
+
+        if sys.platform == "darwin":
+            with self.subTest(case="live-darwin-child-discovery"):
+                ns = {"ctypes": ctypes, "sys": sys}
+                exec(helper_src, ns)
+                child = subprocess.Popen(["sleep", "5"])
+                try:
+                    kids = ns["_children_via_darwin_libproc"](os.getpid())
+                    self.assertIsNotNone(kids)
+                    self.assertIn(child.pid, kids)
+                finally:
+                    child.terminate()
+                    child.wait(timeout=5)
 
 
 if __name__ == "__main__":
