@@ -13,7 +13,9 @@ SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from walk_test_helpers import WALK_SCRIPT, assert_subprocess_uses_test_timeout, test_timeout
+from unittest import mock
+
+from walk_test_helpers import WALK_SCRIPT, assert_subprocess_uses_test_timeout, load_walk_module, test_timeout
 
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
@@ -306,6 +308,231 @@ for a in sys.argv[1:]:
                         self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
                         self.assertTrue(pre.startswith("FAIL\tpre-checkout\t"), msg=pre)
                         self.assertIn(expected_substr, pre.lower())
+
+    def _run_walk_with_cdp_dom(
+        self,
+        tmp: pathlib.Path,
+        target_url: str,
+        *,
+        visible_text: str = "",
+        cdp_mode: str = "ok",
+    ) -> tuple[subprocess.CompletedProcess[str], pathlib.Path]:
+        landing_page = tmp / "landing.html"
+        landing_page.write_text(LANDING_HTML, encoding="utf-8")
+        shot_dir = tmp / "shots"
+        nav_log = tmp / "cdp-nav.jsonl"
+        browser = _make_exec(
+            tmp / "mock-cdp-browser.py",
+            f"""#!{sys.executable}
+import json, os, pathlib, sys
+args = sys.argv[1:]
+if "--remote-debugging-pipe" not in args:
+    for a in args:
+        if a.startswith("--screenshot="):
+            pathlib.Path(a.split("=", 1)[1]).write_bytes({VALID_PNG!r})
+    sys.exit(0)
+
+mode = {cdp_mode!r}
+if mode == "crash":
+    sys.stderr.write("cdp dom crash\\n")
+    sys.exit(2)
+
+def send(obj):
+    os.write(4, json.dumps(obj, separators=(",", ":")).encode("utf-8") + b"\\x00")
+
+buf = bytearray()
+while True:
+    chunk = os.read(3, 65536)
+    if not chunk:
+        break
+    buf.extend(chunk)
+    while b"\\x00" in buf:
+        idx = buf.index(0)
+        raw = bytes(buf[:idx])
+        del buf[:idx + 1]
+        if not raw:
+            continue
+        msg = json.loads(raw.decode("utf-8"))
+        mid = msg["id"]
+        method = msg["method"]
+        sid = msg.get("sessionId")
+        if method == "Target.createTarget":
+            send({{"id": mid, "result": {{"targetId": "t-1"}}}})
+        elif method == "Target.attachToTarget":
+            send({{"id": mid, "result": {{"sessionId": "s-1"}}}})
+        elif method == "Page.enable":
+            send({{"id": mid, "sessionId": sid, "result": {{}}}})
+        elif method == "Page.navigate":
+            with pathlib.Path({str(nav_log)!r}).open("a", encoding="utf-8") as f:
+                f.write(json.dumps({{"url": (msg.get("params") or {{}}).get("url")}}) + "\\n")
+            send({{"id": mid, "sessionId": sid, "result": {{"frameId": "f-1"}}}})
+            send({{"method": "Page.loadEventFired", "sessionId": sid, "params": {{"timestamp": 1.0}}}})
+        elif method == "Runtime.evaluate":
+            if mode == "cdp_error":
+                send({{"id": mid, "sessionId": sid, "error": {{"code": -32000, "message": "eval failed"}}}})
+                sys.exit(0)
+            send({{"id": mid, "sessionId": sid, "result": {{"result": {{"type": "string", "value": {visible_text!r}}}}}}})
+        elif method == "Browser.close":
+            send({{"id": mid, "result": {{}}}})
+            sys.exit(0)
+""",
+        )
+        fake_ward = _make_fake_ward(tmp, target_url)
+
+        env = dict(os.environ)
+        env["WARD_WALK_REPO_URL"] = landing_page.as_uri()
+        env["WARD_WALK_BROWSER"] = str(browser)
+        env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
+        env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+        env["WARD_WALK_CDP_DOM"] = "1"
+        env["WARD_BIN"] = str(fake_ward)
+        env.pop("WARD_WALK_LANDING_ONLY", None)
+
+        res = subprocess.run(
+            [sys.executable, str(WALK_SCRIPT)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=test_timeout(),
+        )
+        return res, nav_log
+
+    def test_pre_checkout_rendered_dom_hides_js_prices_and_pro_pass_table(self) -> None:
+        raw_html_with_js_hidden_sections = (
+            "<!doctype html><html><body><h1>Buy Lidnight Pro</h1>"
+            "<div id='single'>1 Mac $14.99 one-time</div>"
+            "<div id='bundle-3mac'>3 Macs $19.99 · Team $29.99</div>"
+            "<section id='pro-pass'>Includes upcoming <strong>ward Pro</strong>.</section>"
+            "<p>Pay with Card or Apple Pay</p>"
+            "</body></html>"
+        )
+        raw_html_clean_single = (
+            "<!doctype html><html><body><h1>Buy Lidnight Pro</h1>"
+            "<p>1 Mac $14.99 one-time</p>"
+            "<p>Pay with Card or Apple Pay</p>"
+            "</body></html>"
+        )
+        cases = (
+            (
+                "js-hides-3mac-and-pro-pass",
+                raw_html_with_js_hidden_sections,
+                "Buy Lidnight Pro\n1 Mac $14.99 one-time\nPay with Card or Apple Pay",
+                "ok",
+                True,
+                ("dom=rendered", "prices=$14.99"),
+            ),
+            (
+                "visible-3-prices-fails",
+                raw_html_with_js_hidden_sections,
+                "Buy Lidnight Pro\n1 Mac $14.99 · 3 Macs $19.99 · Team $29.99\nPay with Card or Apple Pay",
+                "ok",
+                False,
+                ("single price",),
+            ),
+            (
+                "visible-ward-pro-fails",
+                raw_html_with_js_hidden_sections,
+                "Buy Lidnight Pro\n1 Mac $14.99 one-time\nIncludes upcoming ward Pro.\nPay with Card or Apple Pay",
+                "ok",
+                False,
+                ("ward pro",),
+            ),
+            (
+                "visible-3-prices-and-ward-pro-fails",
+                raw_html_with_js_hidden_sections,
+                "Buy Lidnight Pro\n1 Mac $14.99 · 3 Macs $19.99 · Team $29.99\nIncludes upcoming ward Pro.\nPay with Card",
+                "ok",
+                False,
+                ("single price",),
+            ),
+            (
+                "cdp-crash-fallback-clean-raw-html-passes",
+                raw_html_clean_single,
+                "",
+                "crash",
+                True,
+                ("dom=raw-html", "prices=$14.99"),
+            ),
+            (
+                "cdp-error-fallback-raw-html-catches-3-prices",
+                raw_html_with_js_hidden_sections,
+                "",
+                "cdp_error",
+                False,
+                ("single price",),
+            ),
+            (
+                "cdp-empty-fallback-raw-html-catches-ward-pro",
+                "<!doctype html><html><body><h1>Buy Lidnight Pro</h1>"
+                "<p>1 Mac $14.99</p><p>Includes upcoming ward Pro.</p><p>Pay with Card</p></body></html>",
+                "   ",
+                "ok",
+                False,
+                ("ward pro",),
+            ),
+        )
+        for label, raw_html, visible_text, cdp_mode, expect_ok, expected_tokens in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-dom-{label}-") as td:
+                    tmp = pathlib.Path(td)
+                    buy_dir = tmp / "buy"
+                    buy_dir.mkdir()
+                    buy_page = buy_dir / "index.html"
+                    buy_page.write_text(raw_html, encoding="utf-8")
+                    target_url = f"{buy_page.as_uri()}?from=ward-audit"
+                    res, nav_log = self._run_walk_with_cdp_dom(
+                        tmp,
+                        target_url,
+                        visible_text=visible_text,
+                        cdp_mode=cdp_mode,
+                    )
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertIn("pre-checkout", lines, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                    pre = lines["pre-checkout"]
+                    if expect_ok:
+                        self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                        self.assertTrue(pre.startswith("OK\tpre-checkout\t"), msg=pre)
+                        for token in expected_tokens:
+                            self.assertIn(token, pre)
+                    else:
+                        self.assertNotEqual(res.returncode, 0, msg=f"stdout={res.stdout!r}")
+                        self.assertTrue(pre.startswith("FAIL\tpre-checkout\t"), msg=pre)
+                        for token in expected_tokens:
+                            self.assertIn(token, pre.lower())
+                    if cdp_mode == "ok":
+                        navs = [
+                            json.loads(row)["url"]
+                            for row in nav_log.read_text(encoding="utf-8").splitlines()
+                            if row.strip()
+                        ]
+                        self.assertEqual(navs, [target_url])
+
+    def test_use_cdp_for_dom_decision_and_no_browser_fallback_table(self) -> None:
+        mod = load_walk_module()
+        cases = (
+            ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", None, True),
+            ("/usr/bin/chromium", None, True),
+            ("/tmp/mock-browser.py", None, False),
+            ("/tmp/mock-browser.py", "1", True),
+            ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "0", False),
+        )
+        old = os.environ.get("WARD_WALK_CDP_DOM")
+        try:
+            for browser, override, expected in cases:
+                with self.subTest(browser=browser, override=override):
+                    if override is None:
+                        os.environ.pop("WARD_WALK_CDP_DOM", None)
+                    else:
+                        os.environ["WARD_WALK_CDP_DOM"] = override
+                    self.assertEqual(mod._use_cdp_for_dom(browser), expected)
+        finally:
+            if old is None:
+                os.environ.pop("WARD_WALK_CDP_DOM", None)
+            else:
+                os.environ["WARD_WALK_CDP_DOM"] = old
+
+        with mock.patch.object(mod, "find_browser", return_value=None):
+            self.assertIsNone(mod.extract_rendered_visible_text("https://lidnight.app/en/buy/?from=ward-audit"))
 
     def test_checkout_subprocess_receives_env_timeout_table(self) -> None:
         def invoke() -> None:

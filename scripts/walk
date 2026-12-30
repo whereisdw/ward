@@ -7,7 +7,8 @@ Exits 0 if all steps succeed; prints the failing line and exits 1 if blocked,
 broken, or gated by login / human verification. Never executes payment.
 """
 import base64
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 import datetime as dt
 import errno
 import html as html_lib
@@ -226,10 +227,35 @@ def _parse_window_size(window_size: str) -> tuple[int, int]:
     return width, height
 
 
+VISIBLE_DOM_TEXT_JS = (
+    "new Promise((resolve) => {"
+    "  const finish = () => {"
+    "    const body = document.body;"
+    "    const text = body && typeof body.innerText === 'string' ? body.innerText : '';"
+    "    resolve(text);"
+    "  };"
+    "  if (document.readyState === 'complete') {"
+    "    setTimeout(finish, 0);"
+    "  } else {"
+    "    window.addEventListener('load', () => setTimeout(finish, 0), { once: true });"
+    "  }"
+    "})"
+)
+
+
 def _use_cdp_for_viewport(browser: str, width: int) -> bool:
     if width >= CHROME_MIN_WINDOW_WIDTH:
         return False
     override = os.environ.get("WARD_WALK_CDP_MOBILE", "").strip().lower()
+    if override in ("1", "true", "yes"):
+        return True
+    if override in ("0", "false", "no"):
+        return False
+    return pathlib.Path(browser).name.lower() in CDP_BROWSER_NAMES
+
+
+def _use_cdp_for_dom(browser: str) -> bool:
+    override = os.environ.get("WARD_WALK_CDP_DOM", "").strip().lower()
     if override in ("1", "true", "yes"):
         return True
     if override in ("0", "false", "no"):
@@ -280,14 +306,15 @@ def _spawn_cdp_process(
     )
 
 
-def _capture_screenshot_cdp(
+def _run_cdp_session(
     browser: str,
-    url: str,
-    shot_path: pathlib.Path,
     width: int,
     height: int,
     timeout: float,
-) -> pathlib.Path:
+    on_session: Callable[[Callable[..., dict], Callable[[], None], str], Any],
+    *,
+    op_name: str = "CDP",
+) -> Any:
     with tempfile.TemporaryDirectory(prefix="ward-walk-chrome-") as profile_dir:
         cmd = [
             browser,
@@ -383,7 +410,7 @@ def _capture_screenshot_cdp(
                     continue
                 chunk = os.read(c2p_r, 65536)
                 if not chunk:
-                    raise EOFError("CDP pipe closed before screenshot completed")
+                    raise EOFError(f"CDP pipe closed before {op_name} completed")
                 buf.extend(chunk)
 
         def call(method: str, params: dict | None = None, sid: str | None = None) -> dict:
@@ -397,6 +424,10 @@ def _capture_screenshot_cdp(
                         raise RuntimeError(f"CDP {method} failed: {err_msg}")
                     return msg.get("result") or {}
 
+        def wait_for_load() -> None:
+            while not load_fired:
+                recv_msg()
+
         try:
             created = call("Target.createTarget", {"url": "about:blank"})
             target_id = created.get("targetId")
@@ -407,39 +438,12 @@ def _capture_screenshot_cdp(
             if not session_id:
                 raise RuntimeError("CDP Target.attachToTarget returned no sessionId")
             call("Page.enable", sid=session_id)
-            call(
-                "Emulation.setDeviceMetricsOverride",
-                {
-                    "width": width,
-                    "height": height,
-                    "deviceScaleFactor": 1,
-                    "mobile": True,
-                },
-                sid=session_id,
-            )
-            nav = call("Page.navigate", {"url": url}, sid=session_id)
-            if nav.get("errorText"):
-                raise RuntimeError(f"CDP Page.navigate failed: {nav['errorText']}")
-            while not load_fired:
-                recv_msg()
-            shot_res = call("Page.captureScreenshot", {"format": "png"}, sid=session_id)
-            b64_data = shot_res.get("data")
-            if not isinstance(b64_data, str) or not b64_data:
-                raise RuntimeError(f"screenshot file is empty: {shot_path}")
-            try:
-                data = base64.b64decode(b64_data)
-            except Exception as exc:
-                raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}") from exc
-            if not data:
-                raise RuntimeError(f"screenshot file is empty: {shot_path}")
-            if not data.startswith(PNG_MAGIC):
-                raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}")
-            shot_path.write_bytes(data)
+            result = on_session(call, wait_for_load, session_id)
             try:
                 send("Browser.close")
             except OSError:
                 pass
-            return shot_path
+            return result
         except (EOFError, BrokenPipeError) as exc:
             close_pipes()
             err = ""
@@ -452,7 +456,7 @@ def _capture_screenshot_cdp(
                 rc = proc.wait()
             if rc != 0:
                 raise RuntimeError(f"browser exited {rc}: {err}") from exc
-            raise RuntimeError(f"CDP screenshot failed: {exc}") from exc
+            raise RuntimeError(f"{op_name} failed: {exc}") from exc
         finally:
             close_pipes()
             sel.close()
@@ -464,6 +468,85 @@ def _capture_screenshot_cdp(
                     proc.wait()
             if proc.stderr is not None:
                 proc.stderr.close()
+
+
+def _capture_screenshot_cdp(
+    browser: str,
+    url: str,
+    shot_path: pathlib.Path,
+    width: int,
+    height: int,
+    timeout: float,
+) -> pathlib.Path:
+    def _do_capture(call: Callable[..., dict], wait_for_load: Callable[[], None], session_id: str) -> pathlib.Path:
+        call(
+            "Emulation.setDeviceMetricsOverride",
+            {
+                "width": width,
+                "height": height,
+                "deviceScaleFactor": 1,
+                "mobile": True,
+            },
+            sid=session_id,
+        )
+        nav = call("Page.navigate", {"url": url}, sid=session_id)
+        if nav.get("errorText"):
+            raise RuntimeError(f"CDP Page.navigate failed: {nav['errorText']}")
+        wait_for_load()
+        shot_res = call("Page.captureScreenshot", {"format": "png"}, sid=session_id)
+        b64_data = shot_res.get("data")
+        if not isinstance(b64_data, str) or not b64_data:
+            raise RuntimeError(f"screenshot file is empty: {shot_path}")
+        try:
+            data = base64.b64decode(b64_data)
+        except Exception as exc:
+            raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}") from exc
+        if not data:
+            raise RuntimeError(f"screenshot file is empty: {shot_path}")
+        if not data.startswith(PNG_MAGIC):
+            raise RuntimeError(f"screenshot file is not a valid PNG: {shot_path}")
+        shot_path.write_bytes(data)
+        return shot_path
+
+    return _run_cdp_session(browser, width, height, timeout, _do_capture, op_name="CDP screenshot")
+
+
+def _extract_visible_text_cdp(browser: str, url: str, timeout: float) -> str:
+    def _do_extract(call: Callable[..., dict], wait_for_load: Callable[[], None], session_id: str) -> str:
+        nav = call("Page.navigate", {"url": url}, sid=session_id)
+        if nav.get("errorText"):
+            raise RuntimeError(f"CDP Page.navigate failed: {nav['errorText']}")
+        wait_for_load()
+        eval_res = call(
+            "Runtime.evaluate",
+            {
+                "expression": VISIBLE_DOM_TEXT_JS,
+                "returnByValue": True,
+                "awaitPromise": True,
+            },
+            sid=session_id,
+        )
+        if eval_res.get("exceptionDetails"):
+            raise RuntimeError(f"CDP Runtime.evaluate threw: {eval_res['exceptionDetails']}")
+        value = (eval_res.get("result") or {}).get("value")
+        if not isinstance(value, str):
+            raise RuntimeError(f"CDP Runtime.evaluate returned non-string: {value!r}")
+        return value
+
+    return _run_cdp_session(browser, 1280, 900, timeout, _do_extract, op_name="CDP visible DOM extraction")
+
+
+def extract_rendered_visible_text(url: str, *, timeout: float | None = None) -> str | None:
+    """Return rendered visible DOM text via headless CDP, or None if unavailable/failed."""
+    browser = find_browser()
+    if not browser or not _use_cdp_for_dom(browser):
+        return None
+    effective_timeout = _screenshot_timeout() if timeout is None else timeout
+    try:
+        text = _extract_visible_text_cdp(browser, url, effective_timeout)
+    except Exception:
+        return None
+    return text if text.strip() else None
 
 
 def capture_screenshot(step: str, url: str, *, window_size: str = "1280,900") -> pathlib.Path:
@@ -1121,7 +1204,10 @@ def main() -> None:
             emit("pre-checkout", int((time.monotonic() - t0) * 1000), 1, f"fetch error: {e}", ok=False)
         ms = int((time.monotonic() - t0) * 1000)
         check_gate("pre-checkout", ms, 1, status, final_url, b_html)
-        b_prices, b_currencies = extract_prices_and_currencies(b_html)
+        rendered_text = extract_rendered_visible_text(final_url)
+        inspect_body = rendered_text if rendered_text is not None else b_html
+        dom_mode = "rendered" if rendered_text is not None else "raw-html"
+        b_prices, b_currencies = extract_prices_and_currencies(inspect_body)
         if not b_prices or not b_currencies:
             emit("pre-checkout", ms, 1, f"no prices or currency visible on checkout page {final_url}", ok=False)
         if pricing_prices is not None and set(pricing_prices) != set(b_prices):
@@ -1140,10 +1226,12 @@ def main() -> None:
                 f"expected single price on from=ward-audit checkout page {final_url}, found {len(b_prices)} ({','.join(b_prices[:5])})",
                 ok=False,
             )
-        b_payments = extract_payment_methods(b_html)
+        b_payments = extract_payment_methods(inspect_body) or (
+            extract_payment_methods(b_html) if rendered_text is not None else []
+        )
         if not b_payments:
             emit("pre-checkout", ms, 1, f"no payment methods visible on checkout page {final_url}", ok=False)
-        upcoming_ward_pro = find_upcoming_ward_pro_pitch(b_html)
+        upcoming_ward_pro = find_upcoming_ward_pro_pitch(inspect_body)
         if upcoming_ward_pro:
             emit(
                 "pre-checkout",
@@ -1162,7 +1250,7 @@ def main() -> None:
             "pre-checkout",
             ms,
             1,
-            f"{final_url} HTTP {status}, prices={','.join(b_prices[:5])}, currency={','.join(b_currencies)}, payments={','.join(b_payments[:4])}, stopped before payment, shot_ms={shot_ms}ms, shot={b_shot}",
+            f"{final_url} HTTP {status}, dom={dom_mode}, prices={','.join(b_prices[:5])}, currency={','.join(b_currencies)}, payments={','.join(b_payments[:4])}, stopped before payment, shot_ms={shot_ms}ms, shot={b_shot}",
         )
 
         # 5. Return (two-pass --since-last delta check + local checkpoint)
