@@ -1,6 +1,6 @@
 {
   "name": "ward-audit",
-  "version": "0.1.72",
+  "version": "0.1.73",
   "description": "Read-only local audit of OpenAI Codex and Claude Code session logs: secret-file touches, [masked] leaked keys, destructive commands, and outbound network calls with zero network requests and zero telemetry.",
   "author": {
     "name": "Dawon Labs",
