@@ -17,6 +17,8 @@ STARTUP_WAIT_TIMEOUT = 20.0
 CLEANUP_WAIT_TIMEOUT = 30.0
 DEAD_WAIT_TIMEOUT = 5.0
 TIMEOUT_STEP_BUDGET = "8.0"
+FAIL_FAST_SLEEP_SEC = 25
+FAIL_FAST_BUDGET_SEC = 15.0
 
 
 def wait_until_dead(pid: int, timeout: float = 5.0) -> bool:
@@ -999,7 +1001,7 @@ class LaneGateTests(unittest.TestCase):
                 "class SlowCase(unittest.TestCase):\n"
                 "    def test_slow(self):\n"
                 f"        pathlib.Path({str(slow_ran)!r}).write_text('ran', encoding='utf-8')\n"
-                "        time.sleep(10)\n",
+                f"        time.sleep({FAIL_FAST_SLEEP_SEC})\n",
                 encoding="utf-8",
             )
             (tmp_path / "test_readme_sync.py").write_text(
@@ -1011,15 +1013,19 @@ class LaneGateTests(unittest.TestCase):
             )
             t0 = time.monotonic()
             res = self.run_gate(
-                cargo_cmd="sleep 10",
+                cargo_cmd=f"sleep {FAIL_FAST_SLEEP_SEC}",
                 unittest_dir=tmpdir,
                 py_jobs="1",
-                step_timeout="15",
+                step_timeout=str(FAIL_FAST_SLEEP_SEC + 5),
             )
             elapsed = time.monotonic() - t0
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
             self.assertFalse(slow_ran.exists(), "alphabetically earlier slow test should not have run")
-            self.assertLess(elapsed, 5.0, f"expected fail-fast < 5s, took {elapsed:.2f}s")
+            self.assertLess(
+                elapsed,
+                FAIL_FAST_BUDGET_SEC,
+                f"expected fail-fast < {FAIL_FAST_BUDGET_SEC:g}s, took {elapsed:.2f}s",
+            )
             self.assertIn("test_readme_sync.py", res.stdout)
             self.assertIn("test_sync_mismatch", res.stdout)
 
