@@ -3198,7 +3198,11 @@ impl<'a> ScanContext<'a> {
     }
 
     fn resolve_origin(&mut self, call_id: Option<&str>, agent: &'static str, cutoff: Option<&Cutoff<'_>>) -> (Option<&str>, Option<&str>) {
-        let has_cmd = call_id.and_then(|id| self.tool_calls.get(id)).is_some() || self.last_tool_call.is_some();
+        let call_id = call_id.filter(|s| !s.is_empty());
+        let has_cmd = match call_id {
+            Some(id) => self.tool_calls.contains_key(id),
+            None => self.last_tool_call.is_some(),
+        };
         if self.start > 0 && !self.prefix_loaded && (self.cwd.is_none() || !has_cmd) {
             self.ensure_prefix(agent, cutoff);
         }
@@ -9409,5 +9413,228 @@ mod hotpath_parallel_tests {
         assert_eq!(section_lines[2], "    2026-12-28  Claude Code  distinct-3");
         assert_eq!(section_lines[3], "    2026-12-27  Claude Code  distinct-4");
         assert_eq!(section_lines[4], "    2026-12-26  Claude Code  distinct-5");
+    }
+
+    #[test]
+    fn tool_output_origin_across_chunk_boundary_cases() {
+        let dir = std::env::temp_dir().join(format!("ward-chunk-origin-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Assemble synthetic keys at runtime (ward-0082).
+        let ant_key = ["sk-ant-", "api03-", &"D".repeat(32)].concat();
+        let gh_token = ["ghp_", &"E".repeat(36)].concat();
+        let h = home();
+        let cwd = if h.is_empty() { "/tmp/chunk-proj".to_string() } else { format!("{h}/work/chunk-proj") };
+        let expected_proj = if h.is_empty() { "/tmp/chunk-proj".to_string() } else { "~/work/chunk-proj".to_string() };
+
+        struct Case {
+            name: &'static str,
+            agent: &'static str,
+            filename: &'static str,
+            prefix: String,
+            chunk: String,
+            expected_cmds: Vec<&'static str>,
+            forbidden_cmds: Vec<&'static str>,
+        }
+
+        let cases = vec![
+            Case {
+                name: "claude_prefix_id_after_chunk_tool_use",
+                agent: "Claude Code",
+                filename: "claude-c1.jsonl",
+                prefix: format!(
+                    concat!(
+                        r#"{{"type":"assistant","cwd":"{cwd}","timestamp":"2026-12-30T10:00:00Z","message":{{"content":[{{"type":"tool_use","id":"toolu_A","name":"Bash","input":{{"command":"cat .env"}}}}]}}}}"#,
+                        "\n"
+                    ),
+                    cwd = cwd,
+                ),
+                chunk: format!(
+                    concat!(
+                        r#"{{"type":"assistant","cwd":"{cwd}","timestamp":"2026-12-30T10:00:01Z","message":{{"content":[{{"type":"tool_use","id":"toolu_B","name":"Bash","input":{{"command":"ls -la"}}}}]}}}}"#,
+                        "\n",
+                        r#"{{"type":"user","cwd":"{cwd}","timestamp":"2026-12-30T10:00:02Z","message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_A","content":"KEY={ant_key}"}}]}}}}"#,
+                        "\n",
+                    ),
+                    cwd = cwd,
+                    ant_key = ant_key,
+                ),
+                expected_cmds: vec!["cat .env"],
+                forbidden_cmds: vec!["ls -la"],
+            },
+            Case {
+                name: "codex_prefix_call_id_after_chunk_call",
+                agent: "Codex",
+                filename: "codex-c2.jsonl",
+                prefix: format!(
+                    concat!(
+                        r#"{{"timestamp":"2026-12-28T09:00:00Z","type":"session_meta","payload":{{"id":"s2","cwd":"{cwd}"}}}}"#,
+                        "\n",
+                        r#"{{"timestamp":"2026-12-30T10:00:00Z","type":"response_item","payload":{{"type":"function_call","name":"exec_command","arguments":"{{\"cmd\":\"printenv\"}}","call_id":"call_A"}}}}"#,
+                        "\n",
+                    ),
+                    cwd = cwd,
+                ),
+                chunk: format!(
+                    concat!(
+                        r#"{{"timestamp":"2026-12-30T10:00:01Z","type":"response_item","payload":{{"type":"function_call","name":"exec_command","arguments":"{{\"cmd\":\"pwd\"}}","call_id":"call_B"}}}}"#,
+                        "\n",
+                        r#"{{"timestamp":"2026-12-30T10:00:02Z","type":"response_item","payload":{{"type":"function_call_output","call_id":"call_A","output":"TOKEN={gh_token}"}}}}"#,
+                        "\n",
+                    ),
+                    gh_token = gh_token,
+                ),
+                expected_cmds: vec!["printenv"],
+                forbidden_cmds: vec!["pwd"],
+            },
+            Case {
+                name: "claude_prefix_cwd_and_id_both_missing_in_chunk",
+                agent: "Claude Code",
+                filename: "claude-c3.jsonl",
+                prefix: format!(
+                    concat!(
+                        r#"{{"type":"assistant","cwd":"{cwd}","timestamp":"2026-12-30T10:00:00Z","message":{{"content":[{{"type":"tool_use","id":"toolu_A","name":"Bash","input":{{"command":"env | grep API"}}}}]}}}}"#,
+                        "\n"
+                    ),
+                    cwd = cwd,
+                ),
+                chunk: format!(
+                    concat!(
+                        r#"{{"type":"assistant","timestamp":"2026-12-30T10:00:01Z","message":{{"content":[{{"type":"tool_use","id":"toolu_B","name":"Bash","input":{{"command":"whoami"}}}}]}}}}"#,
+                        "\n",
+                        r#"{{"type":"user","timestamp":"2026-12-30T10:00:02Z","message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_A","content":"KEY={ant_key}"}}]}}}}"#,
+                        "\n",
+                    ),
+                    ant_key = ant_key,
+                ),
+                expected_cmds: vec!["env | grep API"],
+                forbidden_cmds: vec!["whoami"],
+            },
+            Case {
+                name: "claude_chunk_id_matches_current_chunk_not_prefix",
+                agent: "Claude Code",
+                filename: "claude-c4.jsonl",
+                prefix: format!(
+                    concat!(
+                        r#"{{"type":"assistant","cwd":"{cwd}","timestamp":"2026-12-30T10:00:00Z","message":{{"content":[{{"type":"tool_use","id":"toolu_A","name":"Bash","input":{{"command":"cat .env"}}}}]}}}}"#,
+                        "\n"
+                    ),
+                    cwd = cwd,
+                ),
+                chunk: format!(
+                    concat!(
+                        r#"{{"type":"assistant","cwd":"{cwd}","timestamp":"2026-12-30T10:00:01Z","message":{{"content":[{{"type":"tool_use","id":"toolu_B","name":"Bash","input":{{"command":"echo secret"}}}}]}}}}"#,
+                        "\n",
+                        r#"{{"type":"user","cwd":"{cwd}","timestamp":"2026-12-30T10:00:02Z","message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_B","content":"KEY={ant_key}"}}]}}}}"#,
+                        "\n",
+                    ),
+                    cwd = cwd,
+                    ant_key = ant_key,
+                ),
+                expected_cmds: vec!["echo secret"],
+                forbidden_cmds: vec!["cat .env"],
+            },
+            Case {
+                name: "codex_missing_call_id_falls_back_to_prefix_last_call",
+                agent: "Codex",
+                filename: "codex-c5.jsonl",
+                prefix: format!(
+                    concat!(
+                        r#"{{"timestamp":"2026-12-28T09:00:00Z","type":"session_meta","payload":{{"id":"s5","cwd":"{cwd}"}}}}"#,
+                        "\n",
+                        r#"{{"timestamp":"2026-12-30T10:00:00Z","type":"response_item","payload":{{"type":"function_call","name":"shell","arguments":"{{\"command\":\"cat ~/.npmrc\"}}"}}}}"#,
+                        "\n",
+                    ),
+                    cwd = cwd,
+                ),
+                chunk: format!(
+                    concat!(
+                        r#"{{"timestamp":"2026-12-30T10:00:02Z","type":"response_item","payload":{{"type":"function_call_output","output":"TOKEN={gh_token}"}}}}"#,
+                        "\n"
+                    ),
+                    gh_token = gh_token,
+                ),
+                expected_cmds: vec!["cat ~/.npmrc"],
+                forbidden_cmds: vec![],
+            },
+            Case {
+                name: "claude_empty_tool_use_id_uses_chunk_last_call",
+                agent: "Claude Code",
+                filename: "claude-c6.jsonl",
+                prefix: format!(
+                    concat!(
+                        r#"{{"type":"assistant","cwd":"{cwd}","timestamp":"2026-12-30T10:00:00Z","message":{{"content":[{{"type":"tool_use","id":"toolu_A","name":"Bash","input":{{"command":"cat .env"}}}}]}}}}"#,
+                        "\n"
+                    ),
+                    cwd = cwd,
+                ),
+                chunk: format!(
+                    concat!(
+                        r#"{{"type":"assistant","cwd":"{cwd}","timestamp":"2026-12-30T10:00:01Z","message":{{"content":[{{"type":"tool_use","id":"toolu_B","name":"Bash","input":{{"command":"date"}}}}]}}}}"#,
+                        "\n",
+                        r#"{{"type":"user","cwd":"{cwd}","timestamp":"2026-12-30T10:00:02Z","message":{{"content":[{{"type":"tool_result","tool_use_id":"","content":"KEY={ant_key}"}}]}}}}"#,
+                        "\n",
+                    ),
+                    cwd = cwd,
+                    ant_key = ant_key,
+                ),
+                expected_cmds: vec!["date"],
+                forbidden_cmds: vec!["cat .env"],
+            },
+            Case {
+                name: "claude_chunk_hit_then_prefix_id_hit_in_same_chunk",
+                agent: "Claude Code",
+                filename: "claude-c7.jsonl",
+                prefix: format!(
+                    concat!(
+                        r#"{{"type":"assistant","cwd":"{cwd}","timestamp":"2026-12-30T10:00:00Z","message":{{"content":[{{"type":"tool_use","id":"toolu_A","name":"Bash","input":{{"command":"cat .env"}}}}]}}}}"#,
+                        "\n"
+                    ),
+                    cwd = cwd,
+                ),
+                chunk: format!(
+                    concat!(
+                        r#"{{"type":"assistant","cwd":"{cwd}","timestamp":"2026-12-30T10:00:01Z","message":{{"content":[{{"type":"tool_use","id":"toolu_B","name":"Bash","input":{{"command":"printenv"}}}}]}}}}"#,
+                        "\n",
+                        r#"{{"type":"user","cwd":"{cwd}","timestamp":"2026-12-30T10:00:02Z","message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_B","content":"TOKEN={gh_token}"}}]}}}}"#,
+                        "\n",
+                        r#"{{"type":"user","cwd":"{cwd}","timestamp":"2026-12-30T10:00:03Z","message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_A","content":"KEY={ant_key}"}}]}}}}"#,
+                        "\n",
+                    ),
+                    cwd = cwd,
+                    gh_token = gh_token,
+                    ant_key = ant_key,
+                ),
+                expected_cmds: vec!["printenv", "cat .env"],
+                forbidden_cmds: vec![],
+            },
+        ];
+
+        for case in &cases {
+            let path = dir.join(case.filename);
+            let full = format!("{}{}", case.prefix, case.chunk);
+            std::fs::write(&path, &full).unwrap();
+            let start = case.prefix.len() as u64;
+            let end = full.len() as u64;
+            let tally = scan_range(&path, case.agent, start, end, Some("2026-12-29T00:00:00Z"));
+            let hits: Vec<&Hit> = tally
+                .hits
+                .iter()
+                .filter(|h| h.kind == Kind::SecretLeak && h.text.contains("appeared in tool output"))
+                .collect();
+            assert_eq!(hits.len(), case.expected_cmds.len(), "case {} hit count mismatch: {:?}", case.name, hits);
+            for (hit, expected_cmd) in hits.iter().zip(case.expected_cmds.iter()) {
+                assert!(hit.text.contains(&expected_proj), "case {} missing project folder: {}", case.name, hit.text);
+                assert!(hit.text.contains(case.filename), "case {} missing session file: {}", case.name, hit.text);
+                assert!(hit.text.contains(expected_cmd), "case {} expected cmd `{}` in: {}", case.name, expected_cmd, hit.text);
+                for bad in &case.forbidden_cmds {
+                    assert!(!hit.text.contains(bad), "case {} recorded wrong cmd `{}` in: {}", case.name, bad, hit.text);
+                }
+                assert!(!hit.text.contains(&ant_key) && !hit.text.contains(&gh_token), "case {} leaked raw secret: {}", case.name, hit.text);
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
