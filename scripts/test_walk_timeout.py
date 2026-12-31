@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 
+from unittest import mock
+
 SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
@@ -23,6 +25,8 @@ from walk_test_helpers import (
 )
 
 MIN_LANDING_TIMEOUT = 45.0
+INTENTIONAL_SHOT_TIMEOUT = "2.0"
+MOCK_HANG_SECONDS = 10
 VALID_PNG = (
     b"\x89PNG\r\n\x1a\n"
     b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
@@ -64,7 +68,7 @@ class WalkScreenshotTimeoutTests(unittest.TestCase):
         self,
         tmp: pathlib.Path,
         sh_body: str,
-        timeout_env: str = "1.0",
+        timeout_env: str | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], pathlib.Path]:
         page = tmp / "landing.html"
         page.write_text(LANDING_HTML, encoding="utf-8")
@@ -75,7 +79,10 @@ class WalkScreenshotTimeoutTests(unittest.TestCase):
         env["WARD_WALK_LANDING_ONLY"] = "1"
         env["WARD_WALK_BROWSER"] = str(browser)
         env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
-        env["WARD_WALK_SHOT_TIMEOUT"] = timeout_env
+        if timeout_env is None:
+            env.pop("WARD_WALK_SHOT_TIMEOUT", None)
+        else:
+            env["WARD_WALK_SHOT_TIMEOUT"] = timeout_env
         res = subprocess.run(
             [sys.executable, str(WALK_SCRIPT)],
             env=env,
@@ -84,6 +91,38 @@ class WalkScreenshotTimeoutTests(unittest.TestCase):
             timeout=max(MIN_LANDING_TIMEOUT, test_timeout()),
         )
         return res, shot_dir
+
+    def test_run_landing_shot_timeout_env_table(self) -> None:
+        self.assertGreaterEqual(float(INTENTIONAL_SHOT_TIMEOUT), 2.0)
+        self.assertLess(float(INTENTIONAL_SHOT_TIMEOUT), MOCK_HANG_SECONDS)
+        cases = (
+            ("default_no_parent", None, None, None),
+            ("default_strips_tight_parent_0_1", None, "0.1", None),
+            ("default_strips_tight_parent_1_0", None, "1.0", None),
+            ("explicit_intentional_budget", INTENTIONAL_SHOT_TIMEOUT, None, "2.0"),
+            ("explicit_overrides_parent", "5.0", "0.5", "5.0"),
+            ("explicit_large_budget", "15.0", None, "15.0"),
+        )
+        old = os.environ.get("WARD_WALK_SHOT_TIMEOUT")
+        try:
+            for label, timeout_env, parent_env, expected in cases:
+                with self.subTest(case=label):
+                    if parent_env is None:
+                        os.environ.pop("WARD_WALK_SHOT_TIMEOUT", None)
+                    else:
+                        os.environ["WARD_WALK_SHOT_TIMEOUT"] = parent_env
+                    fake_proc = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+                    with tempfile.TemporaryDirectory(prefix="ward-test-shot-env-") as td:
+                        with mock.patch.object(subprocess, "run", return_value=fake_proc) as mocked_run:
+                            self._run_landing(pathlib.Path(td), "exit 0", timeout_env=timeout_env)
+                    self.assertEqual(mocked_run.call_count, 1)
+                    passed_env = mocked_run.call_args.kwargs.get("env") or {}
+                    self.assertEqual(passed_env.get("WARD_WALK_SHOT_TIMEOUT"), expected)
+        finally:
+            if old is None:
+                os.environ.pop("WARD_WALK_SHOT_TIMEOUT", None)
+            else:
+                os.environ["WARD_WALK_SHOT_TIMEOUT"] = old
 
     def test_screenshot_timeout_env_parsing_table(self) -> None:
         mod = _load_walk_module()
@@ -121,10 +160,9 @@ class WalkScreenshotTimeoutTests(unittest.TestCase):
             png_src.write_bytes(VALID_PNG)
             args_log = tmp / "args.txt"
             sh_body = f"""
-: > "{args_log}"
+printf '%s\\n' "$@" > "{args_log}"
 shot=""
 for a in "$@"; do
-  printf '%s\\n' "$a" >> "{args_log}"
   case "$a" in
     --screenshot=*) shot="${{a#--screenshot=}}" ;;
   esac
@@ -158,9 +196,9 @@ for a in "$@"; do
   esac
 done
 cp "{png_src}" "$shot.tmp" && mv "$shot.tmp" "$shot"
-exec sleep 10
+exec sleep {MOCK_HANG_SECONDS}
 """
-            res, shot_dir = self._run_landing(tmp, sh_body, timeout_env="2.0")
+            res, shot_dir = self._run_landing(tmp, sh_body, timeout_env=INTENTIONAL_SHOT_TIMEOUT)
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
             m = re.search(r"(?<![a-z_])shot=([^\s,)]+)", res.stdout)
@@ -199,11 +237,11 @@ for a in "$@"; do
 done
 printf 'vtb=%s\\n' "$has_vtb" >> "{calls_log}"
 if [ "$has_vtb" = "True" ]; then
-{write_partial}  exec sleep 10
+{write_partial}  exec sleep {MOCK_HANG_SECONDS}
 fi
-cp "{png_src}" "$shot"
+cp "{png_src}" "$shot.tmp" && mv "$shot.tmp" "$shot"
 """
-                    res, shot_dir = self._run_landing(tmp, sh_body, timeout_env="1.0")
+                    res, shot_dir = self._run_landing(tmp, sh_body, timeout_env=INTENTIONAL_SHOT_TIMEOUT)
                     self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
                     self.assertRegex(res.stdout, r"^OK\tlanding\t\d+ms\ttouches=1\t")
                     m = re.search(r"(?<![a-z_])shot=([^\s,)]+)", res.stdout)
@@ -228,9 +266,9 @@ for a in "$@"; do
   esac
 done
 printf 'vtb=%s\\n' "$has_vtb" >> "{calls_log}"
-exec sleep 10
+exec sleep {MOCK_HANG_SECONDS}
 """
-            res, _ = self._run_landing(tmp, sh_body, timeout_env="1.0")
+            res, _ = self._run_landing(tmp, sh_body, timeout_env=INTENTIONAL_SHOT_TIMEOUT)
             self.assertNotEqual(res.returncode, 0)
             self.assertRegex(res.stdout, r"^FAIL\tlanding\t")
             self.assertIn("timed out", res.stdout.lower())
