@@ -1440,12 +1440,12 @@ def capture_value_screenshot(title: str, terminal_output: str, tmp_dir: pathlib.
     return capture_terminal_screenshot("value", title, terminal_output, tmp_dir)
 
 
-def log_self_download() -> None:
+def log_self_download(channel: str = "install.sh") -> None:
     log = pathlib.Path.home() / ".local/state/ward/self.tsv"
     log.parent.mkdir(parents=True, exist_ok=True)
     ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
     with log.open("a", encoding="utf-8") as f:
-        f.write(f"{ts}\t1\n")
+        f.write(f"{ts}\t1\t{channel}\n")
 
 
 def resolve_install_method(env: Mapping[str, str] | None = None) -> str:
@@ -1602,7 +1602,7 @@ def main() -> None:
             if not brew_bin:
                 emit(step_name, int((time.monotonic() - t_step) * 1000), 1, "brew binary not found in PATH", ok=False)
             assert brew_bin is not None
-            log_self_download()
+            log_self_download("brew")
             try:
                 b_rc, b_out, b_err, b_install_first_ms = run_with_first_output(
                     [brew_bin, "install", BREW_FORMULA],
@@ -1729,7 +1729,7 @@ def main() -> None:
                     t0 = time.monotonic()
                     audit_elapsed_ms = 0
 
-                log_self_download()
+                log_self_download("install.sh")
                 install_env = dict(env)
                 if use_real:
                     install_env["WARD_SKIP_AUDIT"] = "1"

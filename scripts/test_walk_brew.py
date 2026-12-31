@@ -449,6 +449,32 @@ fi
         )
         self.assertIsNotNone(brew_call, "run_brew_path must pass stderr_pty=True to run_with_first_output")
 
+    def test_self_download_logs_channel_column_for_brew_curl_and_both(self) -> None:
+        cases = (
+            (None, ["brew"]),
+            ("brew", ["brew"]),
+            ("curl", ["install.sh"]),
+            ("both", ["brew", "install.sh"]),
+        )
+        for method, expected_channels in cases:
+            with self.subTest(install_method=method):
+                with tempfile.TemporaryDirectory(prefix="ward-test-self-tsv-") as td:
+                    tmp = pathlib.Path(td)
+                    res, _, _, _ = self._setup_fixture(
+                        tmp,
+                        install_method=method,
+                        include_curl=True,
+                    )
+                    self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
+                    self_tsv = tmp / "caller-home/.local/state/ward/self.tsv"
+                    self.assertTrue(self_tsv.is_file(), msg=f"expected self.tsv at {self_tsv}")
+                    rows = [line.split("\t") for line in self_tsv.read_text(encoding="utf-8").splitlines() if line]
+                    self.assertEqual(len(rows), len(expected_channels), msg=f"rows={rows!r}")
+                    for row, expected in zip(rows, expected_channels):
+                        self.assertEqual(len(row), 3, msg=f"expected 3 columns in self.tsv row: {row!r}")
+                        self.assertEqual(row[1], "1")
+                        self.assertEqual(row[2], expected)
+
     def test_brew_subprocess_receives_env_timeout(self) -> None:
         def invoke() -> None:
             with tempfile.TemporaryDirectory(prefix="ward-test-brew-to-") as td:

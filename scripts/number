@@ -136,8 +136,20 @@ def parse_asset_snapshots(text):
     return snaps
 
 
+def _self_entry_channel(tag):
+    if tag is False or tag is None:
+        return "install.sh"
+    if tag is True:
+        return "other"
+    s = str(tag).strip()
+    return "install.sh" if not s else s
+
+
 def parse_self_entries(text):
-    """Parse self.tsv into (ts, has_third_col) tuples, skipping malformed lines."""
+    """Parse self.tsv into (ts, channel) tuples, skipping malformed lines.
+
+    Legacy 2-column lines or blank 3rd columns return "" (treated as install.sh).
+    """
     entries = []
     for line in text.splitlines():
         if not line.strip():
@@ -149,9 +161,27 @@ def parse_self_entries(text):
                 continue
         except (ValueError, TypeError):
             continue
-        has_third = len(parts) >= 3 and bool(parts[2].strip())
-        entries.append((ts, has_third))
+        channel = parts[2].strip() if len(parts) >= 3 else ""
+        entries.append((ts, channel))
     return entries
+
+
+def summarize_own_downloads(self_entries, start, end):
+    """Count self.tsv entries in (start, end] by channel: install.sh, brew, other."""
+    install = 0
+    brew = 0
+    other = 0
+    for ts, tag in self_entries:
+        if not (start < ts <= end):
+            continue
+        ch = _self_entry_channel(tag)
+        if ch == "install.sh":
+            install += 1
+        elif ch == "brew":
+            brew += 1
+        else:
+            other += 1
+    return {"install": install, "brew": brew, "other": other, "total": install + brew + other}
 
 
 def sum_asset_kind(by_asset, kind):
@@ -159,7 +189,8 @@ def sum_asset_kind(by_asset, kind):
 
 
 def compute_channel_split(now, cur_by_asset, asset_snaps, self_entries):
-    """Split 7-day download increase into install-script path (.sha256 - own) and other path (tar.gz only)."""
+    """Split 7-day download increase into install-script path (.sha256 - own install)
+    and other path (tar.gz only - own brew)."""
     d7 = now - dt.timedelta(days=7)
     ordered = sorted(asset_snaps, key=lambda s: s[0])
     older = [s for s in ordered if s[0] <= d7]
@@ -171,19 +202,26 @@ def compute_channel_split(now, cur_by_asset, asset_snaps, self_entries):
     tarball_delta = max(0, sum_asset_kind(cur_by_asset, "tar.gz") - sum_asset_kind(base_by_asset, "tar.gz"))
     sha256_delta = max(0, sum_asset_kind(cur_by_asset, "tar.gz.sha256") - sum_asset_kind(base_by_asset, "tar.gz.sha256"))
     install_sh_delta = max(0, sum_asset_kind(cur_by_asset, "install.sh") - sum_asset_kind(base_by_asset, "install.sh"))
-    own_install = sum(1 for ts, has_third in self_entries if not has_third and d7 < ts <= now)
+    own_7d = summarize_own_downloads(self_entries, d7, now)
+    own_install = own_7d["install"]
+    own_brew = own_7d["brew"]
     self_exceeds_sha256 = own_install > sha256_delta
     install_path = max(0, sha256_delta - own_install)
-    other_path = max(0, tarball_delta - sha256_delta)
+    other_raw = max(0, tarball_delta - sha256_delta)
+    self_exceeds_other = own_brew > other_raw
+    other_path = max(0, other_raw - own_brew)
     return {
         "measurable": True,
         "tarball_delta": tarball_delta,
         "sha256_delta": sha256_delta,
         "install_sh_delta": install_sh_delta,
         "own_install": own_install,
+        "own_brew": own_brew,
         "install_path": install_path,
+        "other_raw": other_raw,
         "other_path": other_path,
         "self_exceeds_sha256": self_exceeds_sha256,
+        "self_exceeds_other": self_exceeds_other,
     }
 
 
@@ -200,25 +238,93 @@ def format_channel_split(split):
             f"설치 스크립트={split['install_path']} "
             f"(.sha256={split['sha256_delta']} - 우리 것={split['own_install']})"
         )
-    return (
-        f"최근 7일 설치 길: {install_part}, "
-        f"나머지(본체만 받음: brew·mise·로봇)={split['other_path']} "
-        f"(tar.gz={split['tarball_delta']}, install.sh={split['install_sh_delta']})"
-    )
+    if split["self_exceeds_other"]:
+        other_part = (
+            f"나머지(본체만 받음: brew·mise·로봇)=0 (우리 brew가 더 많음; "
+            f"본체만={split['other_raw']}, 우리 brew={split['own_brew']}, "
+            f"tar.gz={split['tarball_delta']}, install.sh={split['install_sh_delta']})"
+        )
+    elif split["own_brew"] > 0:
+        other_part = (
+            f"나머지(본체만 받음: brew·mise·로봇)={split['other_path']} "
+            f"(본체만={split['other_raw']} - 우리 brew={split['own_brew']}; "
+            f"tar.gz={split['tarball_delta']}, install.sh={split['install_sh_delta']})"
+        )
+    else:
+        other_part = (
+            f"나머지(본체만 받음: brew·mise·로봇)={split['other_path']} "
+            f"(tar.gz={split['tarball_delta']}, install.sh={split['install_sh_delta']})"
+        )
+    return f"최근 7일 설치 길: {install_part}, {other_part}"
+
+
+def compute_window_breakdown(tag_snaps, start, end):
+    """Separate (start, end] tag increments into old-release crawl vs active/multi-release downloads."""
+    ordered = sorted(tag_snaps, key=lambda s: s[0])
+    crawl = 0
+    active_by_tag = {}
+    pairs_in_window = 0
+    for (_, prev_latest, prev_counts), (ts, cur_latest, cur_counts) in zip(ordered, ordered[1:]):
+        if not (start < ts <= end):
+            continue
+        pairs_in_window += 1
+        for tag, count in cur_counts.items():
+            if tag in prev_counts:
+                delta = max(0, count - prev_counts[tag])
+                if delta == 0:
+                    continue
+                if tag != prev_latest and tag != cur_latest:
+                    crawl += delta
+                else:
+                    active_by_tag[tag] = active_by_tag.get(tag, 0) + delta
+            else:
+                delta = max(0, count)
+                if delta > 0:
+                    active_by_tag[tag] = active_by_tag.get(tag, 0) + delta
+    active_total = sum(active_by_tag.values())
+    max_single_tag = max(active_by_tag.values()) if active_by_tag else 0
+    redownload_estimate = active_total - max_single_tag if len(active_by_tag) >= 2 else 0
+    return {
+        "measurable": pairs_in_window > 0,
+        "crawl": crawl,
+        "active_by_tag": active_by_tag,
+        "active_total": active_total,
+        "tag_count": len(active_by_tag),
+        "max_single_tag": max_single_tag,
+        "redownload_estimate": redownload_estimate,
+    }
+
+
+def format_7d_breakdown(own_7d, breakdown):
+    if own_7d["other"] > 0:
+        own_part = (
+            f"우리 확인용 제외={own_7d['total']} "
+            f"(install={own_7d['install']}, brew={own_7d['brew']}, 기타={own_7d['other']})"
+        )
+    else:
+        own_part = (
+            f"우리 확인용 제외={own_7d['total']} "
+            f"(install={own_7d['install']}, brew={own_7d['brew']})"
+        )
+    crawl_part = f"구판 크롤 제외={breakdown['crawl']}"
+    if not breakdown["measurable"]:
+        redownload_part = "기존 손님 재다운로드 추정=못 잼 (태그 스냅샷 부족)"
+    elif breakdown["tag_count"] == 0:
+        redownload_part = "기존 손님 재다운로드 추정=0 (활성 릴리스 0개)"
+    else:
+        tags_sorted = sorted(breakdown["active_by_tag"].items(), key=lambda kv: (-kv[1], kv[0]))
+        tag_summary = ", ".join(f"{tag}=+{delta}" for tag, delta in tags_sorted)
+        redownload_part = (
+            f"기존 손님 재다운로드 추정(다중 릴리스 최대)={breakdown['redownload_estimate']} "
+            f"(활성 태그 {breakdown['tag_count']}개, 합={breakdown['active_total']}, "
+            f"최다 태그={breakdown['max_single_tag']}; {tag_summary})"
+        )
+    return f"최근 7일 분리: {own_part}, {crawl_part}, {redownload_part}"
 
 
 def old_release_crawl(tag_snaps, start, end):
     """Sum download increases of pre-existing non-latest tags whose later snapshot falls in (start, end]."""
-    ordered = sorted(tag_snaps, key=lambda s: s[0])
-    crawl = 0
-    for (_, prev_latest, prev_counts), (ts, cur_latest, cur_counts) in zip(ordered, ordered[1:]):
-        if not (start < ts <= end):
-            continue
-        for tag, count in cur_counts.items():
-            if tag == prev_latest or tag == cur_latest or tag not in prev_counts:
-                continue
-            crawl += max(0, count - prev_counts[tag])
-    return crawl
+    return compute_window_breakdown(tag_snaps, start, end)["crawl"]
 
 
 def at(when, first, snaps):
@@ -278,9 +384,13 @@ def main(state_path=STATE, self_path=SELF, by_tag_path=BY_TAG, fetch_releases=re
     except ValueError as e:
         sys.exit(str(e))
 
+    d7 = now - dt.timedelta(days=7)
+    own_7d = summarize_own_downloads(self_entries, d7, now)
+    window_breakdown = compute_window_breakdown(tag_snaps, d7, now)
     channel_split = compute_channel_split(now, by_asset, asset_snaps, self_entries)
     print(f"old-release crawl subtracted: cur={crawl_cur} prev={crawl_prev}", file=sys.stderr)
     print(format_channel_split(channel_split), file=sys.stderr)
+    print(format_7d_breakdown(own_7d, window_breakdown), file=sys.stderr)
     print(json.dumps({"asof": now.isoformat(), "values": {"users": {"cur": cur, "prev": prev}}}))
 
 

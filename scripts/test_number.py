@@ -167,10 +167,13 @@ class NumberTest(unittest.TestCase):
             payload = json.loads(out.getvalue())
             self.assertEqual(payload, {"asof": NOW.isoformat(), "values": {"users": {"cur": 3, "prev": 0}}})
             err_lines = err.getvalue().strip().splitlines()
-            self.assertEqual(len(err_lines), 2)
+            self.assertEqual(len(err_lines), 3)
             self.assertIn("87", err_lines[0])
             self.assertIn("못 잼", err_lines[1])
             self.assertIn(NOW.isoformat(), err_lines[1])
+            self.assertIn("우리 확인용 제외=0 (install=0, brew=0)", err_lines[2])
+            self.assertIn("구판 크롤 제외=87", err_lines[2])
+            self.assertIn("기존 손님 재다운로드 추정(다중 릴리스 최대)=0", err_lines[2])
 
             tag_lines = by_tag.read_text().splitlines()
             self.assertEqual(len(tag_lines), 2)
@@ -308,12 +311,17 @@ class NumberTest(unittest.TestCase):
         self_text = "\n".join([
             "",
             "broken-line",
-            "2026-12-24T00:00:00\t1",             # naive ts
-            f"{ago(2).isoformat()}\t1",           # valid install self
-            f"{ago(1).isoformat()}\t1\tmanual",   # valid 3rd-col self
+            "2026-12-24T00:00:00\t1",              # naive ts
+            f"{ago(4).isoformat()}\t1",            # legacy 2-col install self
+            f"{ago(3).isoformat()}\t1\tinstall.sh",  # explicit install.sh self
+            f"{ago(2).isoformat()}\t1\tbrew",      # explicit brew self
+            f"{ago(1).isoformat()}\t1\tmanual",    # other 3rd-col self
         ])
         parsed_self = self.mod.parse_self_entries(self_text)
-        self.assertEqual(parsed_self, [(ago(2), False), (ago(1), True)])
+        self.assertEqual(
+            parsed_self,
+            [(ago(4), ""), (ago(3), "install.sh"), (ago(2), "brew"), (ago(1), "manual")],
+        )
 
     def test_main_stdout_json_unchanged_and_stderr_channel_line(self):
         rels = [
@@ -375,19 +383,185 @@ class NumberTest(unittest.TestCase):
             expected_json = json.dumps({"asof": NOW.isoformat(), "values": {"users": {"cur": 58, "prev": 19}}})
             self.assertEqual(raw_stdout, expected_json)
 
-            # stderr has 1 line for crawl + 1 line for 7-day channel split
+            # stderr has 1 line for crawl + 1 line for 7-day channel split + 1 line for 7-day breakdown
             err_lines = err.getvalue().strip().splitlines()
-            self.assertEqual(len(err_lines), 2)
+            self.assertEqual(len(err_lines), 3)
             self.assertEqual(err_lines[0], "old-release crawl subtracted: cur=0 prev=0")
             # tar.gz +60, sha256 +25, own_install=1 (bot line excluded) -> install=24, other=35
             self.assertIn("설치 스크립트=24", err_lines[1])
             self.assertIn("나머지(본체만 받음: brew·mise·로봇)=35", err_lines[1])
+            self.assertIn("우리 확인용 제외=2 (install=1, brew=0, 기타=1)", err_lines[2])
+            self.assertIn("구판 크롤 제외=0", err_lines[2])
+            self.assertIn("기존 손님 재다운로드 추정(다중 릴리스 최대)=0", err_lines[2])
 
             # downloads-by-asset.tsv appended with current snapshot
             valid_snaps = self.mod.parse_asset_snapshots(by_asset.read_text())
             self.assertEqual(len(valid_snaps), 2)
             self.assertEqual(valid_snaps[1][0], NOW)
             self.assertEqual(valid_snaps[1][2]["v2.0"], {"tar.gz": 110, "tar.gz.sha256": 35, "install.sh": 40})
+
+    def test_channel_split_subtracts_own_brew_from_other_path_and_install_sh_from_install_path(self):
+        base_by_asset = {"v2.0": {"tar.gz": 100, "tar.gz.sha256": 20, "install.sh": 25}}
+        cur_by_asset = {"v2.0": {"tar.gz": 160, "tar.gz.sha256": 45, "install.sh": 55}}
+        asset_snaps = [(ago(7), "v2.0", base_by_asset), (NOW, "v2.0", cur_by_asset)]
+        self_text = "\n".join([
+            f"{ago(9).isoformat()}\t1\tbrew",        # outside 7d window
+            f"{ago(5).isoformat()}\t1",              # legacy 2-col -> own_install #1
+            f"{ago(4).isoformat()}\t1\tinstall.sh",  # explicit install.sh -> own_install #2
+            f"{ago(3).isoformat()}\t1\tbrew",        # own_brew #1
+            f"{ago(2).isoformat()}\t1\tbrew",        # own_brew #2
+            f"{ago(1).isoformat()}\t1\tbrew",        # own_brew #3
+            f"{ago(1).isoformat()}\t1\tbot",         # other -> neither install nor brew
+        ])
+        self_entries = self.mod.parse_self_entries(self_text)
+        split = self.mod.compute_channel_split(NOW, cur_by_asset, asset_snaps, self_entries)
+        self.assertTrue(split["measurable"])
+        self.assertFalse(split["self_exceeds_sha256"])
+        self.assertFalse(split["self_exceeds_other"])
+        # tar.gz +60, sha256 +25 -> other_raw = 35; own_install=2 -> install_path=23; own_brew=3 -> other_path=32
+        self.assertEqual(split["own_install"], 2)
+        self.assertEqual(split["own_brew"], 3)
+        self.assertEqual(split["install_path"], 23)
+        self.assertEqual(split["other_raw"], 35)
+        self.assertEqual(split["other_path"], 32)
+        line = self.mod.format_channel_split(split)
+        self.assertIn("설치 스크립트=23", line)
+        self.assertIn("나머지(본체만 받음: brew·mise·로봇)=32", line)
+        self.assertIn("우리 brew=3", line)
+
+    def test_channel_split_own_brew_exceeds_other_clamps_to_zero(self):
+        base_by_asset = {"v2.0": {"tar.gz": 50, "tar.gz.sha256": 10, "install.sh": 10}}
+        cur_by_asset = {"v2.0": {"tar.gz": 62, "tar.gz.sha256": 20, "install.sh": 20}}
+        asset_snaps = [(ago(7), "v2.0", base_by_asset), (NOW, "v2.0", cur_by_asset)]
+        # tar.gz +12, sha256 +10 -> other_raw=2, own_brew=4 -> clamps to 0
+        self_entries = [(ago(4), "brew"), (ago(3), "brew"), (ago(2), "brew"), (ago(1), "brew")]
+        split = self.mod.compute_channel_split(NOW, cur_by_asset, asset_snaps, self_entries)
+        self.assertTrue(split["self_exceeds_other"])
+        self.assertEqual(split["other_raw"], 2)
+        self.assertEqual(split["other_path"], 0)
+        line = self.mod.format_channel_split(split)
+        self.assertIn("나머지(본체만 받음: brew·mise·로봇)=0", line)
+        self.assertIn("우리 brew가 더 많음", line)
+        self.assertNotIn("=-", line)
+
+    def test_window_breakdown_separates_old_crawl_and_multi_release_redownloads(self):
+        tag_snaps = [
+            (ago(7), "v0.1.70", {"v0.1.50": 10, "v0.1.70": 100}),
+            (ago(5), "v0.1.71", {"v0.1.50": 30, "v0.1.70": 120, "v0.1.71": 35}),
+            (NOW, "v0.1.72", {"v0.1.50": 50, "v0.1.70": 125, "v0.1.71": 35, "v0.1.72": 40}),
+        ]
+        # Snapshot 1->2: v0.1.50 +20 (crawl), v0.1.70 +20 (prev_latest -> active), v0.1.71 +35 (new -> active)
+        # Snapshot 2->3: v0.1.50 +20 (crawl), v0.1.70 +5 (pre-existing non-latest -> crawl), v0.1.72 +40 (new -> active)
+        breakdown = self.mod.compute_window_breakdown(tag_snaps, ago(7), NOW)
+        self.assertTrue(breakdown["measurable"])
+        self.assertEqual(breakdown["crawl"], 45)
+        self.assertEqual(breakdown["active_by_tag"], {"v0.1.70": 20, "v0.1.71": 35, "v0.1.72": 40})
+        self.assertEqual(breakdown["active_total"], 95)
+        self.assertEqual(breakdown["tag_count"], 3)
+        self.assertEqual(breakdown["max_single_tag"], 40)
+        self.assertEqual(breakdown["redownload_estimate"], 55)
+
+        own_7d = {"install": 2, "brew": 4, "other": 0, "total": 6}
+        line = self.mod.format_7d_breakdown(own_7d, breakdown)
+        self.assertIn("우리 확인용 제외=6 (install=2, brew=4)", line)
+        self.assertIn("구판 크롤 제외=45", line)
+        self.assertIn("기존 손님 재다운로드 추정(다중 릴리스 최대)=55", line)
+        self.assertIn("v0.1.72=+40, v0.1.71=+35, v0.1.70=+20", line)
+
+    def test_main_multi_release_and_brew_self_keeps_json_and_prints_breakdown(self):
+        rels = [
+            {
+                "tag_name": "v0.1.72", "draft": False, "prerelease": False,
+                "published_at": "2026-12-23T00:00:00Z",
+                "assets": [
+                    {"name": "ward-darwin-arm64.tar.gz", "download_count": 40},
+                    {"name": "ward-darwin-arm64.tar.gz.sha256", "download_count": 15},
+                    {"name": "install.sh", "download_count": 18},
+                ],
+            },
+            {
+                "tag_name": "v0.1.71", "draft": False, "prerelease": False,
+                "published_at": "2026-12-20T00:00:00Z",
+                "assets": [
+                    {"name": "ward-darwin-arm64.tar.gz", "download_count": 35},
+                    {"name": "ward-darwin-arm64.tar.gz.sha256", "download_count": 10},
+                    {"name": "install.sh", "download_count": 12},
+                ],
+            },
+            {
+                "tag_name": "v0.1.70", "draft": False, "prerelease": False,
+                "published_at": "2026-12-10T00:00:00Z",
+                "assets": [
+                    {"name": "ward-darwin-arm64.tar.gz", "download_count": 120},
+                    {"name": "ward-darwin-arm64.tar.gz.sha256", "download_count": 30},
+                    {"name": "install.sh", "download_count": 30},
+                ],
+            },
+            {
+                "tag_name": "v0.1.50", "draft": False, "prerelease": False,
+                "published_at": "2026-12-01T00:00:00Z",
+                "assets": [
+                    {"name": "ward-darwin-arm64.tar.gz", "download_count": 50},
+                    {"name": "ward-darwin-arm64.tar.gz.sha256", "download_count": 5},
+                    {"name": "install.sh", "download_count": 5},
+                ],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            base = pathlib.Path(d)
+            state = base / "downloads.tsv"
+            self_tsv = base / "self.tsv"
+            by_tag = base / "downloads-by-tag.tsv"
+            by_asset = base / "downloads-by-asset.tsv"
+
+            # total at d14=90, d7=110 (v0.1.50=10 + v0.1.70=100), now=245 (+135 raw)
+            state.write_text(f"{ago(14).isoformat()}\t90\n{ago(7).isoformat()}\t110\n")
+            by_tag.write_text(
+                f"{ago(7).isoformat()}\tv0.1.70\t"
+                + json.dumps({"v0.1.50": 10, "v0.1.70": 100}, sort_keys=True)
+                + "\n"
+                + f"{ago(4).isoformat()}\tv0.1.71\t"
+                + json.dumps({"v0.1.50": 30, "v0.1.70": 120, "v0.1.71": 35}, sort_keys=True)
+                + "\n"
+            )
+            by_asset.write_text(
+                f"{ago(7).isoformat()}\tv0.1.70\t"
+                + json.dumps(
+                    {
+                        "v0.1.50": {"tar.gz": 10, "tar.gz.sha256": 5, "install.sh": 5},
+                        "v0.1.70": {"tar.gz": 100, "tar.gz.sha256": 20, "install.sh": 20},
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+            self_tsv.write_text(
+                "\n".join([
+                    f"{ago(3).isoformat()}\t1\tinstall.sh",
+                    f"{ago(2).isoformat()}\t1\tbrew",
+                    f"{ago(1).isoformat()}\t1\tbrew",
+                ]) + "\n"
+            )
+
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.mod.main(state, self_tsv, by_tag, fetch_releases=lambda: rels, now=NOW, by_asset_path=by_asset)
+
+            # raw +135, own_cur=3, crawl_cur=40 (v0.1.50: 10->30->50) => cur=92, prev=20
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload, {"asof": NOW.isoformat(), "values": {"users": {"cur": 92, "prev": 20}}})
+
+            err_lines = err.getvalue().strip().splitlines()
+            self.assertEqual(len(err_lines), 3)
+            self.assertEqual(err_lines[0], "old-release crawl subtracted: cur=40 prev=0")
+            # tar.gz +135, sha256 +35 (60-25), own_install=1 => install_path=34
+            # other_raw=100, own_brew=2 => other_path=98
+            self.assertIn("설치 스크립트=34", err_lines[1])
+            self.assertIn("나머지(본체만 받음: brew·mise·로봇)=98", err_lines[1])
+            self.assertIn("우리 brew=2", err_lines[1])
+            self.assertIn("우리 확인용 제외=3 (install=1, brew=2)", err_lines[2])
+            self.assertIn("구판 크롤 제외=40", err_lines[2])
+            self.assertIn("기존 손님 재다운로드 추정(다중 릴리스 최대)=55", err_lines[2])
 
 
 if __name__ == "__main__":
