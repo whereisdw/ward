@@ -33,25 +33,16 @@ BREW_TWO_LINE = f"{BREW_CMD}\nward audit"
 CURL_CMD = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 INSPECT_LINK = f'<a href="{REPO_URL}/blob/main/install.sh">Inspect install.sh</a>'
 
-TARGET_ELEVEN_SLUGS = (
-    "ai-agent-command-network-audit",
-    "ai-agent-privacy-read-only-audit",
-    "ai-agent-secret-leak-check",
-    "claude-code-audit",
-    "claude-code-overnight-audit",
-    "claude-code-plugin",
-    "claude-code-settings-local-audit",
-    "codex-audit",
-    "daily-ai-agent-audit",
-    "raycast-ai-agent-audit",
-    "session-log-audit-vs-config-hooks",
-)
-
 PACKAGE_MANAGER_SLUGS = (
     "homebrew-cli-json-audit",
     "linux-intel-mac-cargo-audit",
     "mise-aqua-ai-agent-audit",
 )
+
+
+def _discover_general_guide_slugs(docs_dir: pathlib.Path = DOCS_DIR) -> tuple[str, ...]:
+    all_disk_slugs = {p.parent.name for p in docs_dir.glob("*/index.html") if p.is_file()}
+    return tuple(sorted(all_disk_slugs - set(PACKAGE_MANAGER_SLUGS)))
 
 
 def _load_walk_module():
@@ -74,15 +65,20 @@ def _body_without_faq(doc_html: str) -> str:
 
 class GuideBrewFirstTests(unittest.TestCase):
     def test_target_eleven_guides_put_brew_before_curl_with_truthful_notes(self) -> None:
-        self.assertEqual(len(TARGET_ELEVEN_SLUGS), 11)
         all_disk_slugs = {p.parent.name for p in DOCS_DIR.glob("*/index.html")}
+        self.assertTrue(
+            set(PACKAGE_MANAGER_SLUGS).issubset(all_disk_slugs),
+            msg="package manager guide slugs missing from docs/*/index.html",
+        )
+        general_slugs = _discover_general_guide_slugs()
+        self.assertGreaterEqual(len(general_slugs), 11)
         self.assertEqual(
-            set(TARGET_ELEVEN_SLUGS) | set(PACKAGE_MANAGER_SLUGS),
+            set(general_slugs) | set(PACKAGE_MANAGER_SLUGS),
             all_disk_slugs,
             msg="guide slug partition out of sync with docs/*/index.html",
         )
 
-        for slug in TARGET_ELEVEN_SLUGS:
+        for slug in general_slugs:
             path = DOCS_DIR / slug / "index.html"
             self.assertTrue(path.is_file(), msg=f"missing guide page: {path}")
             raw_html = path.read_text(encoding="utf-8")
@@ -358,7 +354,7 @@ class GuideBrewFirstTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="ward-guide-390-") as tmp:
             tmp_path = pathlib.Path(tmp)
-            for slug in TARGET_ELEVEN_SLUGS:
+            for slug in _discover_general_guide_slugs():
                 raw_html = (DOCS_DIR / slug / "index.html").read_text(encoding="utf-8")
                 page = tmp_path / f"{slug}.html"
                 page.write_text(raw_html.replace("</body>", f"{probe_script}</body>"), encoding="utf-8")

@@ -289,6 +289,71 @@ class KeychainAuditGuideTests(unittest.TestCase):
             with self.subTest(cross_link=rel_href):
                 self.assertIn(rel_href, self.html)
 
+    def test_guide_registered_across_all_repo_indexes_and_l2_table(self) -> None:
+        lidnight_url = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
+
+        def find_index_sync_gaps(
+            readme_guides: str,
+            sitemap_text: str,
+            landing_guides: str,
+            llms_links: str,
+            llms_full_text: str,
+            guide_html: str,
+        ) -> list[str]:
+            gaps: list[str] = []
+            if GUIDE_URL not in readme_guides:
+                gaps.append("missing-readme-guides")
+            if GUIDE_URL not in sitemap_text:
+                gaps.append("missing-sitemap")
+            if 'href="macos-keychain-ai-agent-audit/"' not in landing_guides:
+                gaps.append("missing-landing-guides")
+            if GUIDE_URL not in llms_links:
+                gaps.append("missing-llms-txt")
+            if GUIDE_URL not in llms_full_text:
+                gaps.append("missing-llms-full-txt")
+            if lidnight_url not in guide_html:
+                gaps.append("missing-l2-lidnight-link")
+            return gaps
+
+        readme_text = (ROOT / "README.md").read_text(encoding="utf-8")
+        readme_guides = readme_text.split("## Guides", 1)[1].split("## ", 1)[0]
+        sitemap_text = (ROOT / "docs" / "sitemap.xml").read_text(encoding="utf-8")
+        landing_text = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        m_guides = re.search(r'<section\b[^>]*\bid="guides"[^>]*>(.*?)</section>', landing_text, flags=re.S)
+        self.assertIsNotNone(m_guides)
+        assert m_guides is not None
+        landing_guides = m_guides.group(1)
+        llms_links = (ROOT / "docs" / "llms.txt").read_text(encoding="utf-8").split("## Links", 1)[1]
+        llms_full_text = (ROOT / "docs" / "llms-full.txt").read_text(encoding="utf-8")
+
+        self.assertEqual(
+            find_index_sync_gaps(
+                readme_guides, sitemap_text, landing_guides, llms_links, llms_full_text, self.html
+            ),
+            [],
+        )
+
+        valid_args = (
+            f"- [guide]({GUIDE_URL})",
+            f"<loc>{GUIDE_URL}</loc>",
+            '<a href="macos-keychain-ai-agent-audit/">guide</a>',
+            f"- guide: {GUIDE_URL}",
+            f"15. **guide** (`{GUIDE_URL}`)",
+            f'<a href="{lidnight_url}">Lidnight Pro</a>',
+        )
+        cases = (
+            ("all_synced", valid_args, []),
+            ("missing_readme", ("",) + valid_args[1:], ["missing-readme-guides"]),
+            ("missing_sitemap", valid_args[:1] + ("",) + valid_args[2:], ["missing-sitemap"]),
+            ("missing_landing", valid_args[:2] + ("",) + valid_args[3:], ["missing-landing-guides"]),
+            ("missing_llms", valid_args[:3] + ("",) + valid_args[4:], ["missing-llms-txt"]),
+            ("missing_llms_full", valid_args[:4] + ("",) + valid_args[5:], ["missing-llms-full-txt"]),
+            ("missing_l2_link", valid_args[:5] + ("",), ["missing-l2-lidnight-link"]),
+        )
+        for label, args, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(find_index_sync_gaps(*args), expected)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

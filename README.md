@@ -151,6 +151,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - [mise & Aqua registry AI agent audit install guide](https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/)
 - [Claude Code .claude/settings.local.json & Codex default.rules audit guide](https://whereisdw.github.io/ward/claude-code-settings-local-audit/)
 - [Overnight Claude Code & Codex audit guide (--since-last & --share)](https://whereisdw.github.io/ward/claude-code-overnight-audit/)
+- [macOS Keychain access audit guide (Claude Code & Codex)](https://whereisdw.github.io/ward/macos-keychain-ai-agent-audit/)
 
 ## What's next (planned)
 
