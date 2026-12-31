@@ -2,7 +2,7 @@
 
 > See what your AI coding agents (Claude Code, OpenAI Codex CLI) already did on your machine.
 
-`ward` is a free, MIT-licensed, single-binary Rust CLI (~2.5 MB) that performs fast, read-only local audits of AI coding agent session logs — Claude Code (`~/.claude/projects/**/*.jsonl`) and OpenAI Codex CLI (`~/.codex/sessions/**/*.jsonl`) — in seconds, with zero network calls and zero telemetry.
+`ward` (`v0.1.73`, crates.io package `ward-audit`) is a free, MIT-licensed, single-binary Rust CLI (~2.5 MB) that performs fast, read-only local audits of AI coding agent session logs — Claude Code (`~/.claude/projects/**/*.jsonl`) and OpenAI Codex CLI (`~/.codex/sessions/**/*.jsonl`) — in seconds, with zero network calls and zero telemetry.
 
 ## Install (4 methods)
 
@@ -33,13 +33,15 @@ Requires mise 2026.12.18 or newer (uses the aqua registry backend; `mise use -g`
 mise use -g aqua:whereisdw/ward
 ```
 
-### 4. Build from source with Rust Cargo (Intel Mac, Linux, or any platform with Rust)
+### 4. Build from source with Rust Cargo (Intel Mac, Linux, or any platform with Rust) — and `cargo binstall` (Apple Silicon macOS)
 
 Writes `~/.cargo/bin/ward` and Cargo's own build cache without touching your shell profile:
 
 ```sh
 cargo install --git https://github.com/whereisdw/ward
 ```
+
+`Cargo.toml` also ships `[package.metadata.binstall]` metadata (`disabled-strategies = ["quick-install"]`) with an `aarch64-apple-darwin` override (`pkg-url = "{ repo }/releases/download/v{ version }/ward-darwin-arm64.tar.gz"`, `pkg-fmt = "tgz"`), so Apple Silicon macOS users with `cargo-binstall` can run `cargo binstall ward-audit` to fetch the prebuilt `v0.1.73` Apple Silicon archive directly; Intel Mac and Linux users build from source via `cargo install --git https://github.com/whereisdw/ward`.
 
 ### Integrations: Claude Code plugin, Codex plugin & Raycast extension
 
@@ -65,7 +67,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 - `ward audit --since-last` — daily delta check showing only new risks since your previous local checkpoint (`~/.local/state/ward/last-audit.json`).
 - `ward audit --share` (or `ward audit --share --since-last | pbcopy`) — 5-line anonymous summary (aggregate counts + install URL; never includes repository names, file paths, hostnames, or secrets).
 - `ward audit --share --markdown` (or `ward audit --share --markdown | pbcopy`) — anonymous Markdown table summary suitable for GitHub issues, pull requests, Reddit, or status notes (no paths or secrets).
-- `ward audit --json` — machine-readable JSON counts for shell scripts, `jq` pipelines, and local automation.
+- `ward audit --json` — machine-readable JSON output for shell scripts, `jq` pipelines, and local automation. Emits `version`, `days` (default `7`; `--days 30` for wider history), `sessions`, `actions` (`claude_code`, `codex`), `counts` (`secret_files`, `secrets_in_context`, `destructive`, `network`), `hosts`, `rules_findings`, and `skipped_lines` (count of malformed JSONL lines skipped while reading session/history logs; in terminal output, non-zero skipped lines print `Note: skipped N malformed JSONL lines while reading session logs.` or singular `malformed JSONL line` for 1). With `--since-last --json`, adds `since_last`, `previous_check`, `checked_at`, `new_risks`, `days_checked_7d`, and `checkpoint_saved`.
 
 ## Detection scope & static analysis boundaries
 
@@ -77,6 +79,12 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 4. **Outbound network commands & contacted hosts:** `curl`, `wget`, `ssh`, `git push`, package publishes, and web fetches alongside the distinct host count.
 
 **Chained shell parsing:** `ward` splits compound shell commands on `&&`, `||`, `;`, and `|`, inspects `bash -c` subshells and file redirections (`>`, `>>`, `<`) for secret-file reads/writes and destructive flags, and skips heredoc bodies (`cat > f <<EOF`).
+
+**Wrapped & nested macOS Keychain detection:** `ward` detects both direct and wrapped macOS Keychain reads — `security find-generic-password`, `dump-generic-password`, `find-internet-password`, `dump-internet-password`, `dump-keychain`, `Library/Keychains`, and array-style invocations (`["security", "find-generic-password", ...]`). It unwraps command wrappers (`sudo`, `env`, `command`, `nohup`, `time`, `nice`, `timeout`, `xargs`, `builtin`, `exec`, `caffeinate`, `arch`), subshells (`sh -c`, `bash -c`, `zsh -c`, `dash -c`, `fish -c`), `find -exec`/`-execdir`, remote `ssh`, command/process substitutions (`$(...)`, backticks, `<(...)`, `>(...)`), and inline `python`/`python3 -c` calls (`subprocess`, `os.system`, `os.popen`, `os.exec*`, `os.spawn*`, `os.posix_spawn`, `pty.spawn`, `create_subprocess`, unless stdout is discarded to `DEVNULL` or `/dev/null`).
+
+**Inert wrapper & existence-check false-positive suppression:** `ward` suppresses non-executing Keychain mentions in `echo`, `printf`, `grep`/`egrep`/`fgrep`/`rg`/`ag`/`ack`, and `git` inspection/commit subcommands (`commit`, `log`, `show`, `diff`, `grep`, `tag`, `notes`, `shortlog`, `blame`, `status`) unless they execute a secret-printing command inside `$(...)`, backticks, or process substitutions. It also ignores `--help`/`-h` invocations and stdout-discarded existence checks (`>/dev/null`, `1>/dev/null`, `&>/dev/null`), while still flagging stderr-only `2>/dev/null` or file redirections (`>/tmp/...`).
+
+**Approval rules & malformed JSONL resilience:** Per-project Claude Code `.claude/settings.local.json` (`permissions.allow`) and Codex `~/.codex/rules/default.rules` (`prefix_rule(...)`) findings are reported separately in `rules_findings`. Malformed JSONL lines are skipped safely without aborting the scan and reported via `--json` `skipped_lines` and the terminal `Note: skipped N malformed JSONL lines while reading session logs.` notice.
 
 **Static log analysis only:** `ward` inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (`eval`) are outside its scope.
 
