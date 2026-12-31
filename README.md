@@ -152,6 +152,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - [Claude Code .claude/settings.local.json & Codex default.rules audit guide](https://whereisdw.github.io/ward/claude-code-settings-local-audit/)
 - [Overnight Claude Code & Codex audit guide (--since-last & --share)](https://whereisdw.github.io/ward/claude-code-overnight-audit/)
 - [macOS Keychain access audit guide (Claude Code & Codex)](https://whereisdw.github.io/ward/macos-keychain-ai-agent-audit/)
+- [AI agent destructive command audit guide (rm -rf, git push --force, git reset --hard)](https://whereisdw.github.io/ward/ai-agent-destructive-command-audit/)
 
 ## What's next (planned)
 

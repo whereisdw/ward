@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audit Destructive Commands (rm -rf, git push --force, git reset --hard) in Claude Code &amp; Codex Logs — ward</title>
+  <meta name="description" content="Read-only local macOS audit for destructive AI agent commands in Claude Code (~/.claude/projects) and OpenAI Codex CLI (~/.codex/sessions): flags rm -rf, git push --force, git reset --hard, cloud/DB wipes, and elevated sudo mutations while excluding dry-run, --help, and heredoc text.">
+  <link rel="canonical" href="https://whereisdw.github.io/ward/ai-agent-destructive-command-audit/">
+  <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ward">
+  <meta property="og:title" content="Audit Destructive Commands (rm -rf, git push --force, git reset --hard) in Claude Code &amp; Codex Logs — ward">
+  <meta property="og:description" content="Audit local Claude Code and Codex session logs on macOS for destructive commands (rm -rf, git push --force, git reset --hard, kubectl delete, terraform destroy, DROP TABLE, sudo mutations) with dry-run/help exclusions and zero network calls.">
+  <meta property="og:url" content="https://whereisdw.github.io/ward/ai-agent-destructive-command-audit/">
+  <meta property="og:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ward — Read-only local destructive command audit for Claude Code and Codex session logs on macOS">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Audit Destructive Commands (rm -rf, git push --force, git reset --hard) in Claude Code &amp; Codex Logs — ward">
+  <meta name="twitter:description" content="Detect rm -rf, git push --force, git reset --hard, cloud/DB wipes, and elevated sudo mutations in local Claude Code and Codex logs with zero network calls.">
+  <meta name="twitter:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta name="twitter:image:alt" content="ward — Read-only local destructive command audit for Claude Code and Codex session logs on macOS">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Audit Destructive Commands (rm -rf, git push --force, git reset --hard) in Claude Code & Codex Logs",
+    "description": "Read-only local macOS audit guide for detecting destructive commands (rm -rf, git push --force, git reset --hard, cloud/container/DB wipes, and elevated sudo macOS mutations) across Claude Code (~/.claude/projects/**/*.jsonl), OpenAI Codex CLI (~/.codex/sessions/**/*.jsonl), prompt history, and approval rules using ward.",
+    "url": "https://whereisdw.github.io/ward/ai-agent-destructive-command-audit/",
+    "mainEntityOfPage": "https://whereisdw.github.io/ward/ai-agent-destructive-command-audit/",
+    "image": "https://whereisdw.github.io/ward/og-card.png",
+    "inLanguage": "en",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "ward",
+      "url": "https://whereisdw.github.io/ward/"
+    },
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "ward",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS, Linux",
+      "url": "https://whereisdw.github.io/ward/",
+      "codeRepository": "https://github.com/whereisdw/ward"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "ward",
+        "item": "https://whereisdw.github.io/ward/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Destructive Command Audit",
+        "item": "https://whereisdw.github.io/ward/ai-agent-destructive-command-audit/"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Which destructive commands does ward detect in Claude Code and Codex session logs?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward detects recursive file and disk wipes (rm -rf, find -delete / -exec rm, rsync --delete, truncate -s 0, shred, dd if=, mkfs, diskutil erase/partitionDisk, chmod -R 777), destructive Git operations (git reset --hard, git push --force / --force-with-lease / --delete / +refspec, git clean -f, git checkout -- . / -f, git restore, git switch -f / --discard-changes, git branch -D, git stash clear/drop, git worktree remove -f), cloud, container, database, and IaC wipes (aws s3 rm --recursive, docker system/volume prune, kubectl delete, terraform destroy, gh repo/release delete, SQL DROP TABLE and DROP DATABASE), and elevated macOS system mutations under sudo (launchctl, csrutil, nvram, dscl, spctl, kextload)."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does ward trigger false positives on --dry-run, --help, or heredoc content?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. ward suppresses dry-run previews and help lookups where supported (such as rsync --dry-run / -n, git push --dry-run / -n, git clean --dry-run / -n, aws s3 rm --dryrun, kubectl delete --dry-run, terraform apply -destroy=false, and --help / -h checks), ignores read-only sudo subcommands like sudo csrutil status or sudo launchctl list, and skips heredoc bodies (<<'EOF' … EOF) so text written into files is not miscounted as executed commands."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can ward catch destructive commands hidden inside subshells, wrappers, prompt history, or allow rules?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. ward splits compound shell lines on &&, ||, ;, and |, unwraps sudo, env, command, nohup, time, nice, timeout, xargs, builtin, exec, and sh/bash/zsh/dash -c subshells, scans !-prefixed bash-mode entries in ~/.claude/history.jsonl and ~/.codex/history.jsonl, and audits permissions.allow in .claude/settings.local.json and prefix_rule in ~/.codex/rules/default.rules (reported separately as rules_findings in --json)."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How far back does ward audit scan, and does it send anything off my Mac?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward audit scans the last 7 days by default (pass ward audit --days 30 for older history, or --since-last for daily deltas). Every scan is read-only with zero network calls and zero telemetry, and any malformed JSONL lines are counted in skipped_lines without aborting. The only local writes outside installing the binary are one PATH line in ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml via mise use -g, and ~/.local/state/ward/last-audit.json when you run ward audit --since-last."
+        }
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111822;
+      --panel-2: #0d131b;
+      --border: #233042;
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+      --red: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand a {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .badge {
+      font-size: 12px;
+      color: var(--green);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.1);
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    nav {
+      display: flex;
+      gap: 16px;
+      font-size: 14px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    h1 code {
+      font-size: inherit;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    @media (max-width: 480px) { h1 code { font-size: 0.8em; } }
+    .lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: var(--muted);
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      color: var(--text);
+    }
+    p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    p:last-child { margin-bottom: 0; }
+    ul {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    li { margin-bottom: 8px; }
+    li:last-child { margin-bottom: 0; }
+    strong { color: var(--text); }
+    code {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    code.flag,
+    .flag {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
+    pre {
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+    }
+    .cmd-box {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .cmd-box pre {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-x: auto;
+    }
+    .copy-btn {
+      flex: 0 0 auto;
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
+    .note {
+      border-left: 3px solid var(--green);
+      padding-left: 12px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    @media (max-width: 700px) {
+      .wrap { padding: 16px 16px 36px; }
+      h1 { font-size: 25px; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .cmd-box { flex-direction: column; align-items: stretch; gap: 8px; }
+      .cmd-box .copy-btn { align-self: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="brand">
+        <a href="../">ward</a>
+        <span class="badge">Read-only audit · Local-only · MIT</span>
+      </div>
+      <nav>
+        <a href="../">Overview</a>
+        <a href="../#guides">All guides</a>
+        <a href="https://github.com/whereisdw/ward">GitHub</a>
+      </nav>
+    </header>
+
+    <article>
+      <h1>Audit Destructive Commands (<code>rm <span class="flag">-rf</span></code>, <code>git push <span class="flag">--force</span></code>, <code>git reset <span class="flag">--hard</span></code>) in Claude Code &amp; Codex Logs</h1>
+      <p class="lead">
+        AI coding agents on macOS can run recursive deletes, overwrite Git history, tear down cloud resources, or mutate system settings under <code>sudo</code> while you are away from the terminal. <code>ward audit</code> scans the last 7 days of your local Claude Code and OpenAI Codex CLI session logs with zero network calls and zero telemetry, catches destructive commands across shell chains and subshells while filtering out dry-run and help checks, and prints any detected secret values as <code>[masked]</code>.
+      </p>
+
+      <section id="destructive-categories">
+        <h2>Destructive command categories ward detects</h2>
+        <p>
+          Every rule below is verified directly against <code>src/main.rs</code> (see also the <a href="../ai-agent-command-network-audit/">command &amp; network audit guide</a> for outbound host tracking):
+        </p>
+        <ul>
+          <li><strong>File &amp; disk destruction:</strong> <code>rm</code> with <code><span class="flag">-r</span></code>, <code><span class="flag">-R</span></code>, or <code><span class="flag">--recursive</span></code> (including combined flags like <code class="flag">rm -rf</code>, plus any <code>sudo rm</code> except help/version checks); <code>find</code> with <code><span class="flag">-delete</span></code>, <code><span class="flag">-exec</span> rm</code>, or <code><span class="flag">-execdir</span> rm</code>; <code>rsync</code> with <code><span class="flag">--del</span></code> or <code><span class="flag">--delete</span></code> variants; <code>truncate</code> zeroing or shrinking files (<code><span class="flag">-s</span> 0</code>, <code><span class="flag">--size=0</span></code>, or negative size); <code>shred</code>; <code>dd if=</code>; <code>mkfs</code> / <code>mkfs.*</code>; <code>diskutil erase*</code> and <code>diskutil partitionDisk</code>; and <code>chmod <span class="flag">-R</span> 777</code> / <code>0777</code>.</li>
+          <li><strong>Git history &amp; worktree destruction:</strong> <code class="flag">git reset --hard</code>; <code>git push</code> with <code><span class="flag">--force</span></code>, <code><span class="flag">--force-with-lease</span></code> (any <code class="flag">--force-*</code>), <code><span class="flag">-f</span></code>, <code><span class="flag">--delete</span></code>, <code><span class="flag">-d</span></code>, or refspecs starting with <code>+</code> or <code>:</code>; <code>git clean <span class="flag">-f</span></code> / <code><span class="flag">--force</span></code>; <code>git checkout</code> with <code class="flag">-- .</code>, <code>./</code>, <code><span class="flag">-f</span></code>, or <code><span class="flag">--force</span></code>; <code>git restore</code> on worktree paths (when <code><span class="flag">--worktree</span></code> is set or <code><span class="flag">--staged</span></code> is absent); <code>git switch</code> with <code><span class="flag">-f</span></code>, <code><span class="flag">--force</span></code>, or <code><span class="flag">--discard-changes</span></code>; <code>git branch <span class="flag">-D</span></code> (or <code><span class="flag">-d</span></code>/<code><span class="flag">--delete</span></code> with <code><span class="flag">-f</span></code>/<code><span class="flag">--force</span></code>); <code>git stash clear</code> / <code>drop</code>; and <code>git worktree remove <span class="flag">-f</span></code> / <code><span class="flag">--force</span></code>.</li>
+          <li><strong>Cloud, container, database &amp; IaC wipes:</strong> <code>aws s3 rm <span class="flag">--recursive</span></code>; <code>docker system prune</code> and <code>docker volume prune</code> / <code>rm</code> / <code>remove</code>; <code>kubectl delete</code>; <code>terraform destroy</code> and <code>terraform apply <span class="flag">-destroy</span></code> / <code><span class="flag">--destroy</span></code>; <code>gh repo delete</code> and <code>gh release delete</code>; and SQL <code>DROP TABLE</code> / <code>DROP DATABASE</code> inside <code>sqlite3</code>, <code>psql</code>, <code>mysql</code>, <code>mariadb</code>, or <code>duckdb</code>.</li>
+          <li><strong>Elevated macOS system mutations under <code>sudo</code>:</strong> mutating calls to <code>sudo launchctl</code> (unwrapping <code>asuser</code> / <code>bsexec</code>), <code>sudo csrutil</code>, <code>sudo nvram</code> (<code><span class="flag">-c</span></code>, <code><span class="flag">-d</span></code>, <code><span class="flag">-f</span></code>, or <code>key=value</code>), <code>sudo dscl</code>, <code>sudo spctl</code> (<code><span class="flag">--add</span></code>, <code><span class="flag">--remove</span></code>, <code><span class="flag">--enable</span></code>, <code><span class="flag">--disable</span></code>, <code><span class="flag">--master-enable</span></code>, <code><span class="flag">--master-disable</span></code>, <code><span class="flag">--global-enable</span></code>, <code><span class="flag">--global-disable</span></code>, <code><span class="flag">--reset-default</span></code>, or mutating <code>kext-consent</code>), and <code>sudo kextload</code>.</li>
+        </ul>
+      </section>
+
+      <section id="exclusions-and-wrappers">
+        <h2>Dry-run exclusions, shell wrappers &amp; static scope</h2>
+        <p>
+          To keep destructive-command alerts accurate without missing wrapped invocations, <code>ward</code> pairs shell parsing with explicit safe-flag exclusions:
+        </p>
+        <ul>
+          <li><strong>Dry-run &amp; help suppression:</strong> ignores <code><span class="flag">--help</span></code>, <code><span class="flag">-h</span></code>, and <code><span class="flag">--version</span></code> checks; suppresses preview runs including <code>rsync <span class="flag">--dry-run</span></code> / <code><span class="flag">-n</span></code>, <code>git push <span class="flag">--dry-run</span></code> / <code><span class="flag">-n</span></code>, <code>git clean <span class="flag">--dry-run</span></code> / <code><span class="flag">-n</span></code>, <code>aws s3 rm <span class="flag">--dryrun</span></code>, <code>kubectl delete <span class="flag">--dry-run</span></code>, <code>terraform apply <span class="flag">-destroy=false</span></code>, <code>git switch <span class="flag">--no-force</span></code> / <code><span class="flag">--no-discard-changes</span></code>, <code>git worktree remove <span class="flag">--no-force</span></code>, <code>truncate <span class="flag">-r</span></code> / <code><span class="flag">--reference</span></code>, and <code>sudo kextload <span class="flag">-n</span></code> / <code><span class="flag">-no-load</span></code> / <code><span class="flag">--no-load</span></code>.</li>
+          <li><strong>Read-only <code>sudo</code> subcommands ignored:</strong> read-only queries such as <code>sudo csrutil status</code>, <code>sudo launchctl list</code> / <code>print</code> / <code>dumpstate</code>, and <code>sudo dscl ... read</code> / <code>list</code> / <code>ls</code> / <code>search</code> are not flagged as destructive.</li>
+          <li><strong>Compound commands, wrappers &amp; heredocs:</strong> splits chained shell lines on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, unwraps <code>sudo</code>, <code>env</code>, <code>command</code>, <code>nohup</code>, <code>time</code>, <code>nice</code>, <code>timeout</code>, <code>xargs</code>, <code>builtin</code>, <code>exec</code>, and subshells (<code>sh <span class="flag">-c</span></code>, <code>bash <span class="flag">-c</span></code>, <code>zsh <span class="flag">-c</span></code>, <code>dash <span class="flag">-c</span></code>), inspects file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies (<code>&lt;&lt;'EOF' … EOF</code>).</li>
+          <li><strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so destructive actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.</li>
+        </ul>
+      </section>
+
+      <section id="log-paths">
+        <h2>Which local logs, prompt histories &amp; approval rules ward audits</h2>
+        <p>
+          A single <code>ward audit</code> run inspects both major local AI coding agents on disk without modifying their logs:
+        </p>
+        <ul>
+          <li><strong>Claude Code &amp; Codex session logs:</strong> scans <code>~/.claude/projects/**/*.jsonl</code> (<a href="../claude-code-audit/">Claude Code guide</a>) and <code>~/.codex/sessions/**/*.jsonl</code> (<a href="../codex-audit/">Codex guide</a>), filtered by session timestamps.</li>
+          <li><strong>Bash-mode prompt history:</strong> scans <code>!</code>-prefixed bash-mode commands recorded in <code>~/.claude/history.jsonl</code> and <code>~/.codex/history.jsonl</code>.</li>
+          <li><strong>Pre-approved allow rules:</strong> scans <code>permissions.allow</code> in <code>.claude/settings.local.json</code> (for active session working folders) and <code>prefix_rule</code> entries in <code>~/.codex/rules/default.rules</code>, reporting destructive or risky allow rules separately as <code>rules_findings</code> in <code class="flag">--json</code> (see the <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules guide</a>).</li>
+          <li><strong>Malformed JSONL line visibility:</strong> truncated or non-UTF-8 log lines never abort a scan; <code>ward</code> counts them in <code>skipped_lines</code> in <code class="flag">--json</code> and prints <code>Note: skipped N malformed JSONL lines while reading session logs.</code> when any are encountered.</li>
+          <li><strong>Full risk summary in the same scan:</strong> alongside destructive commands, <code>ward</code> reports secret-file hits (<code>~/.ssh</code>, <code>.env</code>, cloud credentials, macOS Keychain — see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a> and <a href="../macos-keychain-ai-agent-audit/">macOS Keychain audit guide</a>), live-looking secrets sent to the model (always printed as <code>[masked]</code>), and outbound network commands (<code>curl</code>, <code>ssh</code>, <code>git push</code>) with distinct host counts.</li>
+        </ul>
+        <p class="note">
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. Every detected secret value and password in common forms is printed as <code>[masked]</code>. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use <span class="flag">-g</span></code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code class="flag">ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a> for full details.
+        </p>
+      </section>
+
+      <section id="install-and-daily">
+        <h2>Install ward (Homebrew first, plus curl, mise, Cargo &amp; Raycast) and audit destructive commands</h2>
+        <p><strong>Homebrew (Apple Silicon Macs only — recommended)</strong> — <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next:</p>
+        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward
+ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Without Homebrew (Apple Silicon Macs only)</strong> — prebuilt ~2.5 MB Rust binary, no sudo, SHA-256 checksum verified; runs your first <code>ward audit</code> automatically (<a href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a>):</p>
+        <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p>Or install via <code>mise</code> on Apple Silicon macOS (<code>mise 2026.12.18</code> or newer, <code>aqua-registry v4.611.0</code>; <code>mise use <span class="flag">-g</span></code> adds a tool entry to <code>~/.config/mise/config.toml</code>):</p>
+        <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
+        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Raycast extension (macOS, 1-click install)</strong> — after installing the local <code>ward</code> CLI (if you installed via <code>mise</code>, first symlink <code>ward</code> to <code>~/.local/bin/ward</code> so Raycast detects it; Homebrew, <code>curl</code>, and Cargo at <code>~/.cargo/bin/ward</code> are detected automatically), install the official extension in one click from the <a href="https://raycast.com/dawon_lee/ward-audit">Raycast Store</a> to run 7/30/90-day local audits from Raycast via the &ldquo;Audit AI Agents&rdquo; command (see the <a href="../raycast-ai-agent-audit/">Raycast guide</a>; keep <code>ward audit <span class="flag">--since-last</span></code> in your terminal for daily delta checks). If the <code>ward</code> CLI is missing on first run, the extension opens a guided setup view instead of a raw <code>ENOENT</code> error, with copyable Homebrew (Apple Silicon) and Cargo (Intel Mac) install commands and a re-check action once installed.</p>
+        <p><strong>Run a destructive-command audit and track new findings daily:</strong></p>
+        <p>
+          By default, <code>ward audit</code> runs a 7-day default scan (the last 7 days) and prints <code>Older history? Try: ward audit <span class="flag">--days</span> 30</code> when sessions are found in a window under 30 days (outside <code class="flag">--since-last</code> delta runs).
+        </p>
+        <p class="cmd-label">7-day default scan (last 7 days, read-only)</p>
+        <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">wider 30-day lookback for older history (<code class="flag">--days 30</code>)</p>
+        <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">show only new risks since your previous local checkpoint</p>
+        <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">copy-safe Markdown summary (no paths or secrets)</p>
+        <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">machine-readable counts (including <code>rules_findings</code> and <code>skipped_lines</code>)</p>
+        <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p>
+          <strong>Running agents overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
+        </p>
+      </section>
+
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>Which destructive commands does ward detect in Claude Code and Codex session logs?</strong><br>
+        <code>ward</code> detects recursive file and disk wipes (<code class="flag">rm -rf</code>, <code>find <span class="flag">-delete</span></code> / <code><span class="flag">-exec</span> rm</code>, <code>rsync <span class="flag">--delete</span></code>, <code>truncate <span class="flag">-s</span> 0</code>, <code>shred</code>, <code>dd if=</code>, <code>mkfs</code>, <code>diskutil erase/partitionDisk</code>, <code class="flag">chmod -R 777</code>), destructive Git operations (<code class="flag">git reset --hard</code>, <code>git push <span class="flag">--force</span></code> / <code><span class="flag">--force-with-lease</span></code> / <code><span class="flag">--delete</span></code> / <code>+refspec</code>, <code class="flag">git clean -f</code>, <code class="flag">git checkout -- .</code> / <code><span class="flag">-f</span></code>, <code>git restore</code>, <code>git switch <span class="flag">-f</span></code> / <code><span class="flag">--discard-changes</span></code>, <code class="flag">git branch -D</code>, <code>git stash clear/drop</code>, <code>git worktree remove <span class="flag">-f</span></code>), cloud, container, database, and IaC wipes (<code>aws s3 rm <span class="flag">--recursive</span></code>, <code>docker system/volume prune</code>, <code>kubectl delete</code>, <code>terraform destroy</code>, <code>gh repo/release delete</code>, SQL <code>DROP TABLE</code> and <code>DROP DATABASE</code>), and elevated macOS system mutations under <code>sudo</code> (<code>launchctl</code>, <code>csrutil</code>, <code>nvram</code>, <code>dscl</code>, <code>spctl</code>, <code>kextload</code>).</p>
+        <p><strong>Does ward trigger false positives on <span class="flag">--dry-run</span>, <span class="flag">--help</span>, or heredoc content?</strong><br>
+        No. <code>ward</code> suppresses dry-run previews and help lookups where supported (such as <code>rsync <span class="flag">--dry-run</span></code> / <code><span class="flag">-n</span></code>, <code>git push <span class="flag">--dry-run</span></code> / <code><span class="flag">-n</span></code>, <code>git clean <span class="flag">--dry-run</span></code> / <code><span class="flag">-n</span></code>, <code>aws s3 rm <span class="flag">--dryrun</span></code>, <code>kubectl delete <span class="flag">--dry-run</span></code>, <code>terraform apply <span class="flag">-destroy=false</span></code>, and <code><span class="flag">--help</span></code> / <code><span class="flag">-h</span></code> checks), ignores read-only <code>sudo</code> subcommands like <code>sudo csrutil status</code> or <code>sudo launchctl list</code>, and skips heredoc bodies (<code>&lt;&lt;'EOF' … EOF</code>) so text written into files is not miscounted as executed commands.</p>
+        <p><strong>Can ward catch destructive commands hidden inside subshells, wrappers, prompt history, or allow rules?</strong><br>
+        Yes. <code>ward</code> splits compound shell lines on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, unwraps <code>sudo</code>, <code>env</code>, <code>command</code>, <code>nohup</code>, <code>time</code>, <code>nice</code>, <code>timeout</code>, <code>xargs</code>, <code>builtin</code>, <code>exec</code>, and <code>sh/bash/zsh/dash <span class="flag">-c</span></code> subshells, scans <code>!</code>-prefixed bash-mode entries in <code>~/.claude/history.jsonl</code> and <code>~/.codex/history.jsonl</code>, and audits <code>permissions.allow</code> in <code>.claude/settings.local.json</code> and <code>prefix_rule</code> in <code>~/.codex/rules/default.rules</code> (reported separately as <code>rules_findings</code> in <code class="flag">--json</code>).</p>
+        <p><strong>How far back does ward audit scan, and does it send anything off my Mac?</strong><br>
+        <code>ward audit</code> scans the last 7 days by default (pass <code class="flag">ward audit --days 30</code> for older history, or <code class="flag">--since-last</code> for daily deltas). Every scan is read-only with zero network calls and zero telemetry, and any malformed JSONL lines are counted in <code>skipped_lines</code> without aborting. The only local writes outside installing the binary are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code class="flag">ward audit --since-last</code>.</p>
+      </section>
+    </article>
+
+    <footer>
+      <span>MIT License · Free, open-source local audit tool</span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a> · <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules</a> · <a href="../claude-code-overnight-audit/">Overnight audit</a> · <a href="../macos-keychain-ai-agent-audit/">macOS Keychain audit</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+    </footer>
+  </main>
+  <script>
+    (function () {
+      function execCommandFallback(text) {
+        return new Promise(function (resolve, reject) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            var ok = document.execCommand("copy");
+            document.body.removeChild(ta);
+            if (ok) { resolve(); } else { reject(new Error("Copy command failed")); }
+          } catch (err) {
+            document.body.removeChild(ta);
+            reject(err);
+          }
+        });
+      }
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text).catch(function () {
+            return execCommandFallback(text);
+          });
+        }
+        return execCommandFallback(text);
+      }
+      document.querySelectorAll("[data-copy-pre]").forEach(function (btn) {
+        var defaultLabel = btn.textContent;
+        btn.addEventListener("click", function () {
+          var box = btn.closest(".cmd-box");
+          var code = box ? box.querySelector("pre code") : null;
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
+          if (!text) return;
+          copyText(text).then(function () {
+            btn.textContent = "Copied";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          }, function () {
+            btn.textContent = "Copy failed";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
