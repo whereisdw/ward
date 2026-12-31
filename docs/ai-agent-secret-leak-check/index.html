@@ -96,6 +96,22 @@
           "@type": "Answer",
           "text": "ward audit scans the last 7 days by default (pass ward audit --days 30 or --days N for older history, or --since-last for daily deltas). Every scan is read-only with zero network calls and zero telemetry; the only local writes outside installing the binary are one PATH line in ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml via mise use -g, and ~/.local/state/ward/last-audit.json when you run ward audit --since-last."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "Does ward catch wrapped macOS Keychain calls without flagging harmless echo, grep, or >/dev/null checks?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. ward detects security find-generic-password, dump-generic-password, find-internet-password, dump-internet-password, dump-keychain, and Library/Keychains even when wrapped in sh -c, bash -c, zsh -c, sudo, env, xargs, find -exec, ssh, $(...), backticks, <(...) or >(...) process substitutions, or python3 -c (subprocess, os.system). It suppresses inert wrappers (echo, printf, grep, rg, git commit, git log, git diff) unless they contain a nested secret read, along with --help/-h and stdout-discarded existence checks (>/dev/null, 1>/dev/null, &>/dev/null, stdout=subprocess.DEVNULL), while stderr-only 2>/dev/null still flags."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What happens if a session log contains malformed JSONL lines during ward audit?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward skips malformed or non-UTF-8 JSONL lines without aborting the scan, always includes the skipped_lines count in ward audit --json (0 when clean), and prints \"Note: skipped N malformed JSONL lines while reading session logs.\" (singular for 1) in terminal output whenever skipped_lines is greater than 0."
+        }
       }
     ]
   }
@@ -350,7 +366,8 @@
       <section id="secret-leaks-and-risks">
         <h2>What secret leaks and risky actions ward flags</h2>
         <ul>
-          <li><strong>Secret-file reads &amp; writes:</strong> tool calls and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Docker, npm, PyPI), or macOS Keychain dumps (ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>).</li>
+          <li><strong>Secret-file reads &amp; writes:</strong> tool calls and shell redirections touching <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials (AWS, GCP, Docker, npm, PyPI), or macOS Keychain files (<code>Library/Keychains</code>), ignoring public halves such as <code>*.pub</code> and <code>~/.ssh/config</code>.</li>
+          <li><strong>Wrapped &amp; nested macOS Keychain reads (with false-positive suppression):</strong> detects <code>security find-generic-password</code>, <code>dump-generic-password</code>, <code>find-internet-password</code>, <code>dump-internet-password</code>, and <code>dump-keychain</code> even when wrapped in <code>sh -c</code>, <code>bash -c</code>, <code>zsh -c</code>, <code>sudo</code>, <code>env</code>, <code>xargs</code>, <code>find -exec</code>, <code>ssh</code>, <code>$(...)</code>, backticks, <code>&lt;(...)</code>/<code>&gt;(...)</code> process substitutions, or <code>python3 -c</code> (<code>subprocess</code>, <code>os.system</code>, <code>os.popen</code>). Inert wrappers (<code>echo</code>, <code>printf</code>, <code>grep</code>/<code>rg</code>, <code>git commit</code>/<code>log</code>/<code>diff</code>), <code class="flag">--help</code>/<code class="flag">-h</code>, and stdout-discarded existence checks (<code>&gt;/dev/null</code>, <code>1&gt;/dev/null</code>, <code>&amp;&gt;/dev/null</code>, Python <code>stdout=subprocess.DEVNULL</code>) are suppressed, while stderr-only <code>2&gt;/dev/null</code> still flags (see the <a href="../macos-keychain-ai-agent-audit/">macOS Keychain audit guide</a>).</li>
           <li><strong>Live-looking secrets sent to the model:</strong> API keys, tokens, and private keys found in tool input, tool output, or prompt history — detected values (and passwords in common forms) are printed as <code>[masked]</code>.</li>
           <li><strong>Destructive shell commands:</strong> <code class="flag">rm -rf</code>, <code class="flag">git reset --hard</code>, force push, <code class="flag">git clean -f</code>, <code class="flag">chmod -R 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code> / <code>DROP DATABASE</code>.</li>
           <li><strong>Network calls &amp; contacted hosts:</strong> outbound commands such as <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, package publishes, and web fetches alongside the distinct host count so you can spot unexpected exfiltration targets.</li>
@@ -372,6 +389,12 @@
         <h2>Chained shell command parsing &amp; static analysis scope</h2>
         <p>
           Secret reads often hide inside compound shell lines. <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code class="flag">bash -c</code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>) for secret-file reads/writes and destructive flags, and skips heredoc bodies (<code>&lt;&lt;'EOF' … EOF</code>) so written file content is not miscounted as executed commands.
+        </p>
+        <p>
+          For macOS Keychain calls, <code>ward</code> unwraps shell and process wrappers (<code>sh -c</code>, <code>bash -c</code>, <code>zsh -c</code>, <code>sudo</code>, <code>env</code>, <code>xargs</code>, <code>find -exec</code>, <code>ssh</code>, <code>$(...)</code>, backticks, <code>&lt;(...)</code>/<code>&gt;(...)</code>, and <code>python3 -c</code> via <code>subprocess</code>/<code>os.system</code>) while suppressing inert wrappers (<code>echo</code>, <code>printf</code>, <code>grep</code>/<code>rg</code>, <code>git commit</code>/<code>log</code>/<code>diff</code>) unless they embed a nested secret read, along with <code class="flag">--help</code>/<code class="flag">-h</code> and stdout-discarded existence checks (<code>&gt;/dev/null</code>, <code>1&gt;/dev/null</code>, <code>&amp;&gt;/dev/null</code>, <code>stdout=subprocess.DEVNULL</code>; stderr-only <code>2&gt;/dev/null</code> still flags).
+        </p>
+        <p>
+          <strong>Malformed JSONL reporting:</strong> if a session log or prompt history file contains truncated, malformed, or non-UTF-8 JSONL lines, <code>ward</code> skips those lines instead of aborting, reports the count in <code>ward audit <span class="flag">--json</span></code> as <code>skipped_lines</code> (<code>0</code> when clean), and prints <code>Note: skipped N malformed JSONL lines while reading session logs.</code> (singular for 1) in terminal output when <code>skipped_lines &gt; 0</code>.
         </p>
         <p>
           <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.
@@ -417,6 +440,10 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         No. Every detected secret value (and password in common forms) is always printed as <code>[masked]</code> and never echoed raw. For copy-safe sharing without file paths or secrets, run <code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code>.</p>
         <p><strong>How far back does a secret-leak check scan, and does anything leave my machine?</strong><br>
         <code>ward audit</code> scans the last 7 days by default (pass <code class="flag">ward audit --days 30</code> or <code class="flag">--days N</code> for older history, or <code class="flag">--since-last</code> for daily deltas). Every scan is read-only with zero network calls and zero telemetry; the only local writes outside installing the binary are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code class="flag">ward audit --since-last</code>.</p>
+        <p><strong>Does ward catch wrapped macOS Keychain calls without flagging harmless echo, grep, or &gt;/dev/null checks?</strong><br>
+        Yes. <code>ward</code> detects <code>security find-generic-password</code>, <code>dump-generic-password</code>, <code>find-internet-password</code>, <code>dump-internet-password</code>, <code>dump-keychain</code>, and <code>Library/Keychains</code> even when wrapped in <code>sh -c</code>, <code>bash -c</code>, <code>zsh -c</code>, <code>sudo</code>, <code>env</code>, <code>xargs</code>, <code>find -exec</code>, <code>ssh</code>, <code>$(...)</code>, backticks, <code>&lt;(...)</code> or <code>&gt;(...)</code> process substitutions, or <code>python3 -c</code> (<code>subprocess</code>, <code>os.system</code>). It suppresses inert wrappers (<code>echo</code>, <code>printf</code>, <code>grep</code>, <code>rg</code>, <code>git commit</code>, <code>git log</code>, <code>git diff</code>) unless they contain a nested secret read, along with <code class="flag">--help</code>/<code class="flag">-h</code> and stdout-discarded existence checks (<code>&gt;/dev/null</code>, <code>1&gt;/dev/null</code>, <code>&amp;&gt;/dev/null</code>, <code>stdout=subprocess.DEVNULL</code>), while stderr-only <code>2&gt;/dev/null</code> still flags.</p>
+        <p><strong>What happens if a session log contains malformed JSONL lines during ward audit?</strong><br>
+        <code>ward</code> skips malformed or non-UTF-8 JSONL lines without aborting the scan, always includes the <code>skipped_lines</code> count in <code>ward audit <span class="flag">--json</span></code> (<code>0</code> when clean), and prints &quot;Note: skipped N malformed JSONL lines while reading session logs.&quot; (singular for 1) in terminal output whenever <code>skipped_lines</code> is greater than <code>0</code>.</p>
       </section>
     </article>
 

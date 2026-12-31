@@ -403,6 +403,127 @@ class SecretLeakGuideTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertEqual(find_guided_setup_view_violations(sample), expected)
 
+    def test_wrapped_keychain_inert_suppression_and_skipped_lines_match_main_rs(self) -> None:
+        # Ground against src/main.rs so docs cannot drift from binary behavior (all-0010).
+        for rs_token in (
+            "find-generic-password",
+            "dump-generic-password",
+            "find-internet-password",
+            "dump-internet-password",
+            "dump-keychain",
+            "Library/Keychains",
+            "fn is_inert_keychain_wrapper(",
+            "fn keychain_tokens_ask_help(",
+            "fn subcommand_discards_stdout_to_dev_null(",
+            "fn python_script_has_keychain_read(",
+            "fn subcommand_has_secret_print_subst(",
+            "DEVNULL",
+            '"skipped_lines"',
+            "fn skipped_lines_notice(",
+            '"malformed JSONL line"',
+            '"malformed JSONL lines"',
+            "Note: skipped {} {noun} while reading session logs.",
+        ):
+            with self.subTest(main_rs_token=rs_token):
+                self.assertIn(rs_token, self.main_rs)
+
+        def _plain_section(section_id: str) -> str:
+            raw = _section_html(self.html, section_id)
+            return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", raw))).strip()
+
+        secret_risks_plain = _plain_section("secret-leaks-and-risks")
+        shell_scope_plain = _plain_section("shell-scope")
+        faq_plain = _plain_section("faq")
+
+        blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+            self.html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        faq_ld = next(
+            d
+            for d in (json.loads(b) for b in blocks)
+            if isinstance(d, dict) and d.get("@type") == "FAQPage"
+        )
+        faq_ld_plain = " ".join(
+            f"{e.get('name', '')} {e.get('acceptedAnswer', {}).get('text', '')}"
+            for e in faq_ld.get("mainEntity", [])
+        )
+
+        # Wrapped/nested macOS Keychain detection + inert wrapper / existence-check suppression
+        # must appear in body (#secret-leaks-and-risks, #shell-scope), FAQPage JSON-LD, and #faq.
+        keychain_and_suppression_tokens = (
+            "sh -c",
+            "bash -c",
+            "zsh -c",
+            "sudo",
+            "env",
+            "xargs",
+            "find -exec",
+            "ssh",
+            "$(...)",
+            "backticks",
+            "<(...)",
+            ">(...)",
+            "python3 -c",
+            "subprocess",
+            "os.system",
+            "echo",
+            "printf",
+            "grep",
+            "rg",
+            "git commit",
+            "--help",
+            "-h",
+            ">/dev/null",
+            "1>/dev/null",
+            "&>/dev/null",
+            "stdout=subprocess.DEVNULL",
+            "2>/dev/null",
+        )
+        for surface_name, text in (
+            ("#secret-leaks-and-risks", secret_risks_plain),
+            ("#shell-scope", shell_scope_plain),
+            ("FAQPage JSON-LD", faq_ld_plain),
+            ("#faq", faq_plain),
+        ):
+            for token in keychain_and_suppression_tokens:
+                with self.subTest(surface=surface_name, token=token):
+                    self.assertIn(token, text)
+
+        # Specific Keychain subcommands and path in #secret-leaks-and-risks, FAQPage JSON-LD, and #faq.
+        keychain_subcmd_tokens = (
+            "security find-generic-password",
+            "dump-generic-password",
+            "find-internet-password",
+            "dump-internet-password",
+            "dump-keychain",
+            "Library/Keychains",
+        )
+        for surface_name, text in (
+            ("#secret-leaks-and-risks", secret_risks_plain),
+            ("FAQPage JSON-LD", faq_ld_plain),
+            ("#faq", faq_plain),
+        ):
+            for token in keychain_subcmd_tokens:
+                with self.subTest(surface=surface_name, keychain_token=token):
+                    self.assertIn(token, text)
+
+        # Malformed JSONL skipped_lines reporting in #shell-scope, FAQPage JSON-LD, and #faq.
+        skipped_lines_tokens = (
+            "skipped_lines",
+            "ward audit --json",
+            "Note: skipped N malformed JSONL lines while reading session logs.",
+        )
+        for surface_name, text in (
+            ("#shell-scope", shell_scope_plain),
+            ("FAQPage JSON-LD", faq_ld_plain),
+            ("#faq", faq_plain),
+        ):
+            for token in skipped_lines_tokens:
+                with self.subTest(surface=surface_name, skipped_token=token):
+                    self.assertIn(token, text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
