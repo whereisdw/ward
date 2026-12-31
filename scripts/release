@@ -7,9 +7,29 @@ set -eu
 cd "$(dirname "$0")/.."
 v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 [ -z "$(git status --porcelain)" ] || { echo "release: commit first" >&2; exit 1; }
+extract_changes() {
+  printf '%s\n' "$1" | tr -d '\r' | awk '/^- / { rest = substr($0, 3); if (rest !~ /^[[:space:]]*Internal:/ && rest ~ /[^[:space:]]/) print }'
+}
 body=$(git log -1 --format=%b HEAD)
-changes=$(printf '%s\n' "$body" | tr -d '\r' | awk '/^- / { rest = substr($0, 3); if (rest !~ /^[[:space:]]*Internal:/ && rest ~ /[^[:space:]]/) print }')
-[ -n "$changes" ] || { echo "release: HEAD commit body needs at least one '- ' change line for What changed" >&2; exit 1; }
+changes=$(extract_changes "$body")
+if [ -z "$changes" ]; then
+  prev_tag=$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)
+  if [ -n "$prev_tag" ]; then
+    range="${prev_tag}..HEAD"
+  else
+    range="HEAD"
+  fi
+  for rev in $(git rev-list "$range"); do
+    subj=$(git log -1 --format=%s "$rev")
+    case "$subj" in
+      "Release $v"|"Release $v "*)
+        changes=$(extract_changes "$(git log -1 --format=%b "$rev")")
+        break
+        ;;
+    esac
+  done
+fi
+[ -n "$changes" ] || { echo "release: HEAD (or latest Release $v commit since last tag) needs at least one '- ' change line for What changed" >&2; exit 1; }
 cargo test --release -q
 cargo build --release -q
 out=dist; rm -rf "$out"; mkdir -p "$out"

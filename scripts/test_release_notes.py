@@ -35,7 +35,12 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=f"heredoc expansion failed:\n{res.stderr}")
         return res.stdout
 
-    def _run_release_offline(self, subject: str, body: str) -> tuple[subprocess.CompletedProcess[str], str, str, pathlib.Path]:
+    def _run_release_offline(
+        self,
+        subject: str,
+        body: str,
+        prior_commits: list[tuple[str, str, str | None]] | None = None,
+    ) -> tuple[subprocess.CompletedProcess[str], str, str, pathlib.Path]:
         real_git = shutil.which("git")
         self.assertIsNotNone(real_git, msg="git not found on PATH")
         assert real_git is not None
@@ -147,13 +152,39 @@ class ReleaseNotesTests(unittest.TestCase):
         )
         subprocess.run([real_git, "init", "-q"], cwd=repo, env=git_env, check=True)
         subprocess.run([real_git, "add", "."], cwd=repo, env=git_env, check=True)
-        commit_msg = f"{subject}\n\n{body}" if body else subject
-        subprocess.run(
-            [real_git, "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "commit", "-q", "--no-gpg-sign", "--no-verify", "-m", commit_msg],
-            cwd=repo,
-            env=git_env,
-            check=True,
-        )
+
+        def make_commit(subj: str, msg_body: str, tag_name: str | None = None) -> None:
+            full_msg = f"{subj}\n\n{msg_body}" if msg_body else subj
+            subprocess.run(
+                [
+                    real_git,
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "tag.gpgsign=false",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "--no-gpg-sign",
+                    "--no-verify",
+                    "-m",
+                    full_msg,
+                ],
+                cwd=repo,
+                env=git_env,
+                check=True,
+            )
+            if tag_name:
+                subprocess.run(
+                    [real_git, "-c", "tag.gpgsign=false", "tag", tag_name],
+                    cwd=repo,
+                    env=git_env,
+                    check=True,
+                )
+
+        for p_subj, p_body, p_tag in prior_commits or ():
+            make_commit(p_subj, p_body, p_tag)
+        make_commit(subject, body)
 
         env = dict(os.environ, **isolated_git_cfg, PATH=f"{fake_bin}:{os.environ['PATH']}")
         res = subprocess.run(
@@ -327,6 +358,84 @@ class ReleaseNotesTests(unittest.TestCase):
                     self.assertEqual(res.returncode, 0, msg=f"{label}: stdout={res.stdout}\nstderr={res.stderr}")
                     self.assertIn("- Isolated git commit test bullet.", notes)
                     self.assertIn("gh release create", calls)
+
+    def test_fallback_extracts_what_changed_from_latest_release_commit_after_followup_commit(self) -> None:
+        release_body = "\n".join([
+            "Release summary paragraph.",
+            "- Detect wrapped macOS Keychain reads across shell subcommands.",
+            "- Internal: refresh local regression fixtures.",
+            "- Preserve literal $HOME and `ward audit --json` in release notes.",
+        ])
+        prior_commits: list[tuple[str, str, str | None]] = [
+            ("Release 0.1.68", "- Older release bullet before v0.1.68 tag.", "v0.1.68"),
+            ("Release 0.1.69", "- Superseded earlier Release 0.1.69 draft bullet.", None),
+            ("Release 0.1.69", release_body, None),
+        ]
+        res, notes, calls, _ = self._run_release_offline(
+            "test: stabilize release notes offline harness",
+            "Follow-up test fix without any bullet lines.",
+            prior_commits=prior_commits,
+        )
+        self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout}\nstderr={res.stderr}")
+        self.assertIn("gh release create", calls)
+
+        expected_prefix = (
+            "## What changed\n\n"
+            "- Detect wrapped macOS Keychain reads across shell subcommands.\n"
+            "- Preserve literal $HOME and `ward audit --json` in release notes.\n\n"
+        )
+        expected_install = self._render_notes_via_sh()
+        self.assertEqual(
+            notes.encode("utf-8"),
+            (expected_prefix + expected_install).encode("utf-8"),
+            msg="Fallback What changed header/bullets or trailing install guide drifted",
+        )
+        self.assertNotIn("Internal:", notes)
+        self.assertNotIn("Older release bullet", notes)
+        self.assertNotIn("Superseded earlier", notes)
+
+    def test_aborts_when_no_change_lines_exist_since_previous_release_tag(self) -> None:
+        cases: tuple[tuple[str, list[tuple[str, str, str | None]], str, str], ...] = (
+            (
+                "only_followup_commits_after_tag",
+                [
+                    ("Release 0.1.68", "- Prior tag bullet must not leak.", "v0.1.68"),
+                    ("chore: sync docs", "Plain paragraph with no bullets.", None),
+                ],
+                "test: adjust fixture",
+                "",
+            ),
+            (
+                "release_commit_after_tag_has_only_internal_and_blank_bullets",
+                [
+                    ("Release 0.1.68", "- Prior tag bullet must not leak.", "v0.1.68"),
+                    ("Release 0.1.69", "- Internal: bump metadata.\n-   ", None),
+                ],
+                "test: follow-up tweak",
+                "No bullet lines here either.",
+            ),
+            (
+                "wrong_version_release_commit_after_tag",
+                [
+                    ("Release 0.1.68", "- Prior tag bullet.", "v0.1.68"),
+                    ("Release 0.1.68", "- Wrong version bullet.", None),
+                ],
+                "test: follow-up tweak",
+                "",
+            ),
+        )
+        for label, prior_commits, head_subj, head_body in cases:
+            with self.subTest(case=label):
+                res, notes, calls, _ = self._run_release_offline(
+                    head_subj,
+                    head_body,
+                    prior_commits=prior_commits,
+                )
+                self.assertNotEqual(res.returncode, 0, msg=f"expected non-zero exit for {label}")
+                self.assertEqual(notes, "", msg="gh release create must not run when What changed is empty")
+                self.assertEqual(len(res.stderr.strip().splitlines()), 1, msg=f"expected 1-line reason: {res.stderr!r}")
+                self.assertNotIn("cargo", calls, msg=f"cargo ran before What changed check:\n{calls}")
+                self.assertNotIn("git push", calls, msg=f"git push ran before What changed check:\n{calls}")
 
 
 if __name__ == "__main__":
