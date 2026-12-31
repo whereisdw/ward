@@ -88,7 +88,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
   2. A small local checkpoint at `~/.local/state/ward/last-audit.json` containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into `ward audit --since-last`.
 - **Claude Code plugin transmission disclosure:** When you invoke `ward` inside Claude Code via the plugin (`/ward:audit`, `/ward:daily`, `/ward:share`), the scan itself still runs locally, but its output is returned into your Claude conversation and sent to Anthropic. Run `ward audit` directly in your terminal when you want strictly offline, local-only output.
 
-## Guide summaries (14 specialized guides)
+## Guide summaries (15 specialized guides)
 
 1. **Claude Code session log audit guide** (`https://whereisdw.github.io/ward/claude-code-audit/`): How to audit local Claude Code `~/.claude/projects/**/*.jsonl` logs for secret-file hits, `[masked]` keys, destructive commands, and outbound network calls.
 2. **OpenAI Codex CLI session log audit guide** (`https://whereisdw.github.io/ward/codex-audit/`): How to inspect local OpenAI Codex CLI `~/.codex/sessions/**/*.jsonl` transcripts alongside Claude Code in a single read-only scan, plus using the repository's `.codex-plugin/plugin.json` (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`) after installing the local `ward` CLI (with conversation output visibility notice).
@@ -104,6 +104,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 12. **mise & Aqua Registry install guide** (`https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/`): Installing `ward` on Apple Silicon macOS with `mise use -g aqua:whereisdw/ward` (`mise 2026.12.18+`, whose built-in Aqua registry includes `ward`; added in `aqua-registry v4.611.0`), verifying `SHA-256` checksums (`ward-darwin-arm64.tar.gz.sha256`), running the 7-day default read-only scan (or `--days 30`), and building from source with `cargo install --git https://github.com/whereisdw/ward` on Intel Mac and Linux.
 13. **Claude Code settings.local.json & Codex default.rules audit guide** (`https://whereisdw.github.io/ward/claude-code-settings-local-audit/`): Auditing per-project Claude Code `.claude/settings.local.json` (`permissions.allow`, scanned regardless of file `mtime` for active session `cwd`s) and Codex `~/.codex/rules/default.rules` (`prefix_rule(...)`, scanned when `mtime` falls in the active scan window) locally with separate `rules_findings` counts and `[masked]` secrets.
 14. **Overnight Claude Code & Codex audit guide** (`https://whereisdw.github.io/ward/claude-code-overnight-audit/`): Reviewing unattended overnight Claude Code and Codex sessions on macOS in under 1 minute each morning with one `ward audit --since-last` or `ward audit --since-last --share` run (optionally paired with our separate Mac app Lidnight Pro for lid-closed runs).
+15. **macOS Keychain access audit guide** (`https://whereisdw.github.io/ward/macos-keychain-ai-agent-audit/`): Auditing local Claude Code and Codex session logs for direct and wrapped macOS Keychain reads (`security find-generic-password`, `dump-keychain`, `Library/Keychains`, shell wrappers, command substitutions, inline `python3 -c`) with inert-wrapper false-positive suppression, `[masked]` output, and 7-day default scans.
 
 ## FAQ
 
@@ -138,6 +139,7 @@ Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew i
 - mise & Aqua Registry install guide: https://whereisdw.github.io/ward/mise-aqua-ai-agent-audit/
 - Claude Code settings.local.json & Codex default.rules audit guide: https://whereisdw.github.io/ward/claude-code-settings-local-audit/
 - Overnight Claude Code & Codex audit guide: https://whereisdw.github.io/ward/claude-code-overnight-audit/
+- macOS Keychain access audit guide: https://whereisdw.github.io/ward/macos-keychain-ai-agent-audit/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit

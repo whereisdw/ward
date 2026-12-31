@@ -1126,7 +1126,18 @@ class LandingPageTests(unittest.TestCase):
             msg="#guides must expose only the 4 featured guides by default",
         )
         folded_hrefs = re.findall(r'href="([^"]+/)"', more_match.group(1))
-        self.assertEqual(len(folded_hrefs), 10, msg=f"#more-guides must hold the remaining 10 guides: {folded_hrefs}")
+        disk_hrefs = {f"{p.parent.name}/" for p in (ROOT / "docs").glob("*/index.html")}
+        expected_remaining = disk_hrefs - set(exposed_hrefs)
+        self.assertEqual(
+            set(folded_hrefs),
+            expected_remaining,
+            msg=f"#more-guides must hold the remaining {len(expected_remaining)} guides: {folded_hrefs}",
+        )
+        self.assertEqual(
+            len(folded_hrefs),
+            len(expected_remaining),
+            msg=f"#more-guides contains duplicate links: {folded_hrefs}",
+        )
 
     def test_hero_install_links_to_install_sh_and_explains_first_audit(self) -> None:
         self.assertTrue(LANDING_HTML.is_file(), msg=f"missing landing page: {LANDING_HTML}")

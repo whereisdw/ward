@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Offline regression gate for docs/macos-keychain-ai-agent-audit/index.html.
+
+Verifies that the macOS Keychain Access Audit SEO/GEO guide stays aligned with:
+- src/main.rs Keychain subcommand & wrapped execution detection + inert wrapper suppression
+- brew-first install ordering (Homebrew -> curl -> mise -> Cargo -> Raycast Store)
+- 7-day default scan window with --days 30 hint and --since-last delta checks
+- read-only guarantee (zero network calls, zero telemetry, [masked] output) and truthful local-write disclosures
+- OG/Twitter/canonical tags, TechArticle/BreadcrumbList/FAQPage JSON-LD matching #faq, and paste-safe copy boxes
+"""
+import html as html_lib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import unittest
+
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from test_default_window_docs import _find_line_violations
+from test_truthful_write_claims import FORBIDDEN_WRITE_PATTERNS, _plain_text
+
+ROOT = SCRIPTS_DIR.parent
+KEYCHAIN_GUIDE = ROOT / "docs" / "macos-keychain-ai-agent-audit" / "index.html"
+MAIN_RS = ROOT / "src" / "main.rs"
+SCHEME = "https" + "://"
+PAGES_URL = f"{SCHEME}whereisdw.github.io/ward/"
+GUIDE_URL = f"{PAGES_URL}macos-keychain-ai-agent-audit/"
+OG_IMAGE_URL = f"{PAGES_URL}og-card.png"
+REPO_URL = f"{SCHEME}github.com/whereisdw/ward"
+RAYCAST_STORE_URL = f"{SCHEME}raycast.com/dawon_lee/ward-audit"
+BREW_INSTALL = "brew install whereisdw/ward/ward"
+CURL_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
+CARGO_INSTALL = f"cargo install --git {REPO_URL}"
+
+
+def _section_html(html: str, section_id: str) -> str:
+    m = re.search(
+        rf'<section\b[^>]*\bid="{re.escape(section_id)}"[^>]*>(.*?)</section>',
+        html,
+        flags=re.DOTALL,
+    )
+    if m is None:
+        raise AssertionError(
+            f"missing <section id={section_id!r}> in {KEYCHAIN_GUIDE.relative_to(ROOT)}"
+        )
+    return m.group(1)
+
+
+def _strip_tags(fragment: str) -> str:
+    return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", fragment))).strip()
+
+
+class KeychainAuditGuideTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = KEYCHAIN_GUIDE.read_text(encoding="utf-8")
+        cls.html_no_flag_span = re.sub(
+            r'<span class="flag">([^<]*)</span>', r"\1", cls.html
+        )
+        cls.plain = _plain_text(KEYCHAIN_GUIDE)
+        cls.main_rs = MAIN_RS.read_text(encoding="utf-8")
+
+    def test_meta_og_canonical_and_json_ld_schemas(self) -> None:
+        self.assertTrue(self.html.lstrip().lower().startswith("<!doctype html>"))
+        self.assertNotRegex(self.html, r'<script[^>]+src=["\']https?://')
+        self.assertNotRegex(
+            self.html, r'<link[^>]+rel=["\']stylesheet["\'][^>]+href=["\']https?://'
+        )
+
+        for expected in (
+            f'<link rel="canonical" href="{GUIDE_URL}">',
+            f'<meta property="og:url" content="{GUIDE_URL}">',
+            f'<meta property="og:image" content="{OG_IMAGE_URL}">',
+            '<meta property="og:image:width" content="1200">',
+            '<meta property="og:image:height" content="630">',
+            f'<meta name="twitter:image" content="{OG_IMAGE_URL}">',
+            '<meta name="twitter:card" content="summary_large_image">',
+        ):
+            with self.subTest(meta=expected):
+                self.assertIn(expected, self.html)
+
+        blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+            self.html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        self.assertEqual(len(blocks), 3, msg="expected TechArticle, BreadcrumbList, and FAQPage JSON-LD")
+        parsed = [json.loads(b) for b in blocks]
+
+        articles = [d for d in parsed if isinstance(d, dict) and d.get("@type") == "TechArticle"]
+        self.assertEqual(len(articles), 1)
+        self.assertEqual(articles[0].get("@context"), f"{SCHEME}schema.org")
+        self.assertEqual(articles[0].get("url"), GUIDE_URL)
+        self.assertEqual(articles[0].get("mainEntityOfPage"), GUIDE_URL)
+        self.assertIn("Keychain", articles[0].get("headline", ""))
+
+        breadcrumbs = [d for d in parsed if isinstance(d, dict) and d.get("@type") == "BreadcrumbList"]
+        self.assertEqual(len(breadcrumbs), 1)
+        items = breadcrumbs[0].get("itemListElement", [])
+        self.assertTrue(any(item.get("item") == GUIDE_URL for item in items if isinstance(item, dict)))
+
+        faq_blocks = [d for d in parsed if isinstance(d, dict) and d.get("@type") == "FAQPage"]
+        self.assertEqual(len(faq_blocks), 1)
+        entities = faq_blocks[0].get("mainEntity", [])
+        self.assertGreaterEqual(len(entities), 4)
+
+        faq_plain = _strip_tags(_section_html(self.html, "faq"))
+        for entry in entities:
+            self.assertEqual(entry.get("@type"), "Question")
+            q_name = re.sub(r"\s+", " ", entry.get("name", "")).strip()
+            a_text = re.sub(r"\s+", " ", entry.get("acceptedAnswer", {}).get("text", "")).strip()
+            self.assertTrue(q_name)
+            self.assertTrue(a_text)
+            self.assertIn(q_name, faq_plain, msg=f"FAQPage question missing from #faq: {q_name!r}")
+            self.assertIn(a_text, faq_plain, msg=f"FAQPage answer missing from #faq: {a_text!r}")
+
+    def test_brew_first_install_order_and_all_install_paths(self) -> None:
+        m_h1 = re.search(r"</h1>", self.html_no_flag_span, flags=re.IGNORECASE)
+        self.assertIsNotNone(m_h1)
+        assert m_h1 is not None
+        after_h1 = self.html_no_flag_span[m_h1.end() :]
+        raw_boxes = re.findall(
+            r'<div\s+class="cmd-box"><pre><code[^>]*>(.*?)</code></pre>'
+            r'<button\s+type="button"\s+class="copy-btn"\s+data-copy-pre\b[^>]*>Copy</button></div>',
+            after_h1,
+            flags=re.S,
+        )
+        self.assertGreaterEqual(len(raw_boxes), 9)
+        cmds = [_strip_tags(b) if "\n" not in b else html_lib.unescape(re.sub(r"<[^>]+>", "", b)).strip() for b in raw_boxes]
+
+        # Brew-first: very first copyable command box after <h1> is Homebrew two-line install
+        self.assertEqual(cmds[0], f"{BREW_INSTALL}\nward audit")
+
+        section = _section_html(self.html_no_flag_span, "install-and-daily")
+        self.assertLess(section.index(BREW_INSTALL), section.index(CURL_INSTALL))
+        self.assertLess(section.index(CURL_INSTALL), section.index("mise use -g aqua:whereisdw/ward"))
+        self.assertLess(section.index("mise use -g aqua:whereisdw/ward"), section.index(CARGO_INSTALL))
+
+        for token in (
+            BREW_INSTALL,
+            CURL_INSTALL,
+            "mise use -g aqua:whereisdw/ward",
+            "mise 2026.12.18",
+            "aqua-registry v4.611.0",
+            "~/.config/mise/config.toml",
+            CARGO_INSTALL,
+            f'href="{RAYCAST_STORE_URL}"',
+            "guided setup view",
+            "ENOENT",
+            "~/.cargo/bin/ward",
+            "Apple Silicon",
+            "Intel Mac",
+            "Linux",
+        ):
+            with self.subTest(install_token=token):
+                self.assertIn(token, section)
+
+    def test_keychain_detection_and_suppression_match_main_rs(self) -> None:
+        # Verify Keychain subcommands exist in both src/main.rs and the guide
+        keychain_subcmds = (
+            "find-generic-password",
+            "dump-generic-password",
+            "find-internet-password",
+            "dump-internet-password",
+            "dump-keychain",
+            "Library/Keychains",
+        )
+        detection_plain = _strip_tags(_section_html(self.html, "keychain-detection"))
+        for token in keychain_subcmds:
+            with self.subTest(keychain_subcmd=token):
+                self.assertIn(token, self.main_rs, msg=f"src/main.rs missing {token!r}")
+                self.assertIn(token, detection_plain, msg=f"#keychain-detection missing {token!r}")
+
+        # Verify wrapped execution tokens documented match src/main.rs
+        wrapper_tokens = (
+            ("sh -c", '"sh"'),
+            ("bash -c", '"bash"'),
+            ("zsh -c", '"zsh"'),
+            ("sudo", '"sudo"'),
+            ("env", '"env"'),
+            ("xargs", '"xargs"'),
+            ("$(...)", "$("),
+            ("python3 -c", "python_script_has_keychain_read"),
+            ("subprocess", "subprocess"),
+            ("DEVNULL", "DEVNULL"),
+        )
+        for guide_tok, rs_tok in wrapper_tokens:
+            with self.subTest(wrapper=guide_tok):
+                self.assertIn(rs_tok, self.main_rs, msg=f"src/main.rs missing {rs_tok!r}")
+                self.assertIn(guide_tok, detection_plain, msg=f"#keychain-detection missing {guide_tok!r}")
+
+        # Verify inert wrapper & existence-check suppression documented matches src/main.rs
+        suppression_plain = _strip_tags(_section_html(self.html, "false-positive-suppression"))
+        suppression_tokens = (
+            ("echo", '"echo"'),
+            ("printf", '"printf"'),
+            ("grep", '"grep"'),
+            ("rg", '"rg"'),
+            ("git", '"git"'),
+            ("--help", '"--help"'),
+            (">/dev/null", "/dev/null"),
+            ("2>/dev/null", "2>/dev/null"),
+        )
+        for guide_tok, rs_tok in suppression_tokens:
+            with self.subTest(suppression=guide_tok):
+                self.assertIn(rs_tok, self.main_rs, msg=f"src/main.rs missing {rs_tok!r}")
+                self.assertIn(guide_tok, suppression_plain, msg=f"#false-positive-suppression missing {guide_tok!r}")
+
+    def test_seven_day_default_readonly_masking_and_truthful_writes(self) -> None:
+        self.assertIn("const DEFAULT_DAYS: u64 = 7;", self.main_rs)
+        self.assertIn("const WIDER_HISTORY_DAYS: u64 = 30;", self.main_rs)
+
+        violations: list[str] = []
+        for lineno, line in enumerate(self.html.splitlines(), 1):
+            for label in _find_line_violations(line):
+                violations.append(f"line {lineno} ({label}): {line.strip()}")
+        self.assertEqual(violations, [], msg="stale default-window wording:\n" + "\n".join(violations))
+
+        for pattern, reason in FORBIDDEN_WRITE_PATTERNS:
+            with self.subTest(write_claim_rule=reason):
+                m = pattern.search(self.plain)
+                if m is not None:
+                    self.fail(f"forbidden write claim: {reason} (matched {m.group(0)!r})")
+
+        for required in (
+            "last 7 days",
+            "Older history? Try: ward audit --days 30",
+            "ward audit --days 30",
+            "ward audit --since-last",
+            "[masked]",
+            "zero network calls",
+            "zero telemetry",
+            "~/.zshrc",
+            "~/.config/mise/config.toml",
+            "~/.local/state/ward/last-audit.json",
+            "Static log analysis only",
+            "without executing",
+            "external scripts",
+            "eval",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, self.plain)
+
+        for forbidden in (
+            "cargo install ward-audit",
+            "whereisdw/homebrew-tap",
+            "ward Pro",
+            "zero writes",
+            "no writes",
+            "sk-ant-",
+            "AKIA",
+            "ghp_",
+            "Azure",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, self.html)
+
+    def test_copy_boxes_paste_safe_and_internal_cross_links(self) -> None:
+        self.assertIn("execCommandFallback", self.html)
+        self.assertIn("sanitizeCopyText", self.html)
+
+        boxes = re.findall(
+            r'<div\s+class="cmd-box"><pre><code[^>]*>(.*?)</code></pre>'
+            r'<button\s+type="button"\s+class="copy-btn"\s+data-copy-pre\b[^>]*>Copy</button></div>',
+            self.html_no_flag_span,
+            flags=re.S,
+        )
+        self.assertGreater(len(boxes), 0)
+        for idx, raw_code in enumerate(boxes, 1):
+            text = html_lib.unescape(re.sub(r"<[^>]+>", "", raw_code)).strip()
+            for ln in text.splitlines():
+                self.assertFalse(ln.strip().startswith("#"), msg=f"box #{idx} has # comment")
+                self.assertNotRegex(ln, r"\s+#", msg=f"box #{idx} has trailing # comment")
+            res = subprocess.run(["zsh", "-f", "-n", "-c", text], capture_output=True, text=True, timeout=5)
+            self.assertEqual(res.returncode, 0, msg=f"box #{idx} failed zsh -f -n: {res.stderr}")
+
+        for rel_href in (
+            'href="../ai-agent-secret-leak-check/"',
+            'href="../claude-code-audit/"',
+            'href="../codex-audit/"',
+            'href="../claude-code-settings-local-audit/"',
+            'href="../ai-agent-privacy-read-only-audit/"',
+            'href="../raycast-ai-agent-audit/"',
+        ):
+            with self.subTest(cross_link=rel_href):
+                self.assertIn(rel_href, self.html)
+
+    def test_guide_registered_across_all_repo_indexes_and_l2_table(self) -> None:
+        lidnight_url = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
+
+        def find_index_sync_gaps(
+            readme_guides: str,
+            sitemap_text: str,
+            landing_guides: str,
+            llms_links: str,
+            llms_full_text: str,
+            guide_html: str,
+        ) -> list[str]:
+            gaps: list[str] = []
+            if GUIDE_URL not in readme_guides:
+                gaps.append("missing-readme-guides")
+            if GUIDE_URL not in sitemap_text:
+                gaps.append("missing-sitemap")
+            if 'href="macos-keychain-ai-agent-audit/"' not in landing_guides:
+                gaps.append("missing-landing-guides")
+            if GUIDE_URL not in llms_links:
+                gaps.append("missing-llms-txt")
+            if GUIDE_URL not in llms_full_text:
+                gaps.append("missing-llms-full-txt")
+            if lidnight_url not in guide_html:
+                gaps.append("missing-l2-lidnight-link")
+            return gaps
+
+        readme_text = (ROOT / "README.md").read_text(encoding="utf-8")
+        readme_guides = readme_text.split("## Guides", 1)[1].split("## ", 1)[0]
+        sitemap_text = (ROOT / "docs" / "sitemap.xml").read_text(encoding="utf-8")
+        landing_text = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        m_guides = re.search(r'<section\b[^>]*\bid="guides"[^>]*>(.*?)</section>', landing_text, flags=re.S)
+        self.assertIsNotNone(m_guides)
+        assert m_guides is not None
+        landing_guides = m_guides.group(1)
+        llms_links = (ROOT / "docs" / "llms.txt").read_text(encoding="utf-8").split("## Links", 1)[1]
+        llms_full_text = (ROOT / "docs" / "llms-full.txt").read_text(encoding="utf-8")
+
+        self.assertEqual(
+            find_index_sync_gaps(
+                readme_guides, sitemap_text, landing_guides, llms_links, llms_full_text, self.html
+            ),
+            [],
+        )
+
+        valid_args = (
+            f"- [guide]({GUIDE_URL})",
+            f"<loc>{GUIDE_URL}</loc>",
+            '<a href="macos-keychain-ai-agent-audit/">guide</a>',
+            f"- guide: {GUIDE_URL}",
+            f"15. **guide** (`{GUIDE_URL}`)",
+            f'<a href="{lidnight_url}">Lidnight Pro</a>',
+        )
+        cases = (
+            ("all_synced", valid_args, []),
+            ("missing_readme", ("",) + valid_args[1:], ["missing-readme-guides"]),
+            ("missing_sitemap", valid_args[:1] + ("",) + valid_args[2:], ["missing-sitemap"]),
+            ("missing_landing", valid_args[:2] + ("",) + valid_args[3:], ["missing-landing-guides"]),
+            ("missing_llms", valid_args[:3] + ("",) + valid_args[4:], ["missing-llms-txt"]),
+            ("missing_llms_full", valid_args[:4] + ("",) + valid_args[5:], ["missing-llms-full-txt"]),
+            ("missing_l2_link", valid_args[:5] + ("",), ["missing-l2-lidnight-link"]),
+        )
+        for label, args, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(find_index_sync_gaps(*args), expected)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

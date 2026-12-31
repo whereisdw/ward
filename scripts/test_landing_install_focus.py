@@ -223,7 +223,39 @@ class LandingInstallFocusTest(unittest.TestCase):
             "copy-share-btn must live inside .below-fold Anonymous sharing card",
         )
 
-    def test_guides_exposes_four_featured_and_folds_ten_in_more_guides(self) -> None:
+    def test_guides_exposes_four_featured_and_folds_remaining_in_more_guides(self) -> None:
+        featured = [
+            "claude-code-audit/",
+            "codex-audit/",
+            "ai-agent-secret-leak-check/",
+            "daily-ai-agent-audit/",
+        ]
+
+        def validate_guides_partition(
+            disk_hrefs: set[str],
+            exposed_hrefs: list[str],
+            folded_hrefs: list[str],
+            summary_text: str,
+        ) -> list[str]:
+            errors: list[str] = []
+            if exposed_hrefs != featured:
+                errors.append(f"featured-mismatch:{exposed_hrefs}")
+            if len(folded_hrefs) != len(set(folded_hrefs)):
+                errors.append("duplicate-folded")
+            overlap = set(exposed_hrefs) & set(folded_hrefs)
+            if overlap:
+                errors.append(f"overlap:{sorted(overlap)}")
+            expected_remaining = disk_hrefs - set(featured)
+            if set(folded_hrefs) != expected_remaining:
+                errors.append(
+                    f"remaining-mismatch:missing={sorted(expected_remaining - set(folded_hrefs))},"
+                    f"extra={sorted(set(folded_hrefs) - expected_remaining)}"
+                )
+            m_count = re.search(r"More guides \((\d+)\)", summary_text)
+            if m_count is None or int(m_count.group(1)) != len(folded_hrefs):
+                errors.append(f"summary-count-mismatch:{summary_text!r}")
+            return errors
+
         guides_section = _extract_block(
             self.html,
             r'<section\b[^>]*\bid="guides"[^>]*>.*?</section>',
@@ -244,27 +276,35 @@ class LandingInstallFocusTest(unittest.TestCase):
         summary_match = re.search(r"<summary\b[^>]*>(.*?)</summary>", more_details, re.DOTALL)
         self.assertIsNotNone(summary_match, "#more-guides must have a <summary>")
         assert summary_match is not None
-        self.assertTrue(summary_match.group(1).strip(), "#more-guides <summary> must not be empty")
+        summary_text = summary_match.group(1).strip()
+        self.assertTrue(summary_text, "#more-guides <summary> must not be empty")
 
         exposed_guides = guides_section.replace(more_details, "")
         exposed_hrefs = re.findall(r'href="([^"]+/)"', exposed_guides)
-        self.assertEqual(
-            exposed_hrefs,
-            [
-                "claude-code-audit/",
-                "codex-audit/",
-                "ai-agent-secret-leak-check/",
-                "daily-ai-agent-audit/",
-            ],
-            f"#guides must expose exactly the 4 featured guides, got: {exposed_hrefs}",
-        )
         folded_hrefs = re.findall(r'href="([^"]+/)"', more_details)
+        disk_hrefs = {f"{p.parent.name}/" for p in (REPO_ROOT / "docs").glob("*/index.html")}
+
         self.assertEqual(
-            len(folded_hrefs),
-            10,
-            f"#more-guides must contain the remaining 10 guides, got {len(folded_hrefs)}: {folded_hrefs}",
+            validate_guides_partition(disk_hrefs, exposed_hrefs, folded_hrefs, summary_text),
+            [],
+            f"#guides partition out of sync with docs/*/index.html (disk={len(disk_hrefs)}, folded={len(folded_hrefs)})",
         )
-        self.assertEqual(len(set(exposed_hrefs) | set(folded_hrefs)), 14)
+
+        # Table-driven verification across 7 synthetic partition cases
+        sample_disk = set(featured) | {"g1/", "g2/", "g3/"}
+        cases = (
+            ("valid_partition", sample_disk, featured, ["g1/", "g2/", "g3/"], "More guides (3) — more", False),
+            ("missing_disk_guide", sample_disk, featured, ["g1/", "g2/"], "More guides (2) — more", True),
+            ("orphan_folded_guide", sample_disk, featured, ["g1/", "g2/", "g3/", "ghost/"], "More guides (4) — more", True),
+            ("stale_summary_count", sample_disk, featured, ["g1/", "g2/", "g3/"], "More guides (2) — more", True),
+            ("duplicate_in_folded", sample_disk, featured, ["g1/", "g2/", "g3/", "g3/"], "More guides (4) — more", True),
+            ("overlap_with_featured", sample_disk, featured, ["g1/", "g2/", "g3/", "codex-audit/"], "More guides (4) — more", True),
+            ("extra_featured_guide", sample_disk, featured + ["g1/"], ["g2/", "g3/"], "More guides (2) — more", True),
+        )
+        for label, d_hrefs, e_hrefs, f_hrefs, s_text, expect_err in cases:
+            with self.subTest(case=label):
+                errs = validate_guides_partition(d_hrefs, e_hrefs, f_hrefs, s_text)
+                self.assertEqual(bool(errs), expect_err, msg=f"{label}: {errs}")
 
     def test_faq_and_json_ld_put_homebrew_before_curl_and_match_verbatim(self) -> None:
         raw_html = LANDING_HTML.read_text(encoding="utf-8")
