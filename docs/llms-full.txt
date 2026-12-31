@@ -96,7 +96,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
   2. A small local checkpoint at `~/.local/state/ward/last-audit.json` containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into `ward audit --since-last`.
 - **Claude Code plugin transmission disclosure:** When you invoke `ward` inside Claude Code via the plugin (`/ward:audit`, `/ward:daily`, `/ward:share`), the scan itself still runs locally, but its output is returned into your Claude conversation and sent to Anthropic. Run `ward audit` directly in your terminal when you want strictly offline, local-only output.
 
-## Guide summaries (16 specialized guides)
+## Guide summaries (17 specialized guides)
 
 1. **Claude Code session log audit guide** (`https://whereisdw.github.io/ward/claude-code-audit/`): How to audit local Claude Code `~/.claude/projects/**/*.jsonl` logs for secret-file hits, `[masked]` keys, destructive commands, and outbound network calls.
 2. **OpenAI Codex CLI session log audit guide** (`https://whereisdw.github.io/ward/codex-audit/`): How to inspect local OpenAI Codex CLI `~/.codex/sessions/**/*.jsonl` transcripts alongside Claude Code in a single read-only scan, plus using the repository's `.codex-plugin/plugin.json` (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`) after installing the local `ward` CLI (with conversation output visibility notice).
@@ -114,6 +114,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 14. **Overnight Claude Code & Codex audit guide** (`https://whereisdw.github.io/ward/claude-code-overnight-audit/`): Reviewing unattended overnight Claude Code and Codex sessions on macOS in under 1 minute each morning with one `ward audit --since-last` or `ward audit --since-last --share` run (optionally paired with our separate Mac app Lidnight Pro for lid-closed runs).
 15. **macOS Keychain access audit guide** (`https://whereisdw.github.io/ward/macos-keychain-ai-agent-audit/`): Auditing local Claude Code and Codex session logs for direct and wrapped macOS Keychain reads (`security find-generic-password`, `dump-keychain`, `Library/Keychains`, shell wrappers, command substitutions, inline `python3 -c`) with inert-wrapper false-positive suppression, `[masked]` output, and 7-day default scans.
 16. **AI agent destructive command audit guide** (`https://whereisdw.github.io/ward/ai-agent-destructive-command-audit/`): Auditing local Claude Code and Codex session logs, prompt history, and approval rules for destructive commands (`rm -rf`, `git push --force`, `git reset --hard`, cloud/container/DB wipes, and elevated `sudo` macOS mutations) with dry-run/help/heredoc exclusions, `rules_findings`, and `skipped_lines`.
+17. **Claude Code & Codex JSONL session log audit guide** (`https://whereisdw.github.io/ward/claude-codex-session-jsonl-audit/`): Source-verified guide to Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session log locations, JSONL event schemas (`tool_use`/`tool_result`, `function_call`/`local_shell_call`), 8 MiB parallel chunking, `skipped_lines`, safe manual inspection without printing secrets, and read-only `ward audit` scans.
 
 ## FAQ
 
@@ -150,6 +151,7 @@ Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew i
 - Overnight Claude Code & Codex audit guide: https://whereisdw.github.io/ward/claude-code-overnight-audit/
 - macOS Keychain access audit guide: https://whereisdw.github.io/ward/macos-keychain-ai-agent-audit/
 - AI agent destructive command audit guide: https://whereisdw.github.io/ward/ai-agent-destructive-command-audit/
+- Claude Code & Codex JSONL session log audit guide: https://whereisdw.github.io/ward/claude-codex-session-jsonl-audit/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit
