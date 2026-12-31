@@ -14,6 +14,45 @@ RAYCAST_URL = f"{SCHEME}github.com/whereisdw/raycast-ward"
 BREW_INSTALL = "brew install whereisdw/ward/ward"
 ONE_LINE_INSTALL = f"curl -fsSL {REPO_URL}/releases/latest/download/install.sh | sh"
 INSPECT_INSTALL_LINK = f"[Inspect install.sh]({REPO_URL}/blob/main/install.sh)"
+NON_GUIDE_BASELINE_LINES = 148
+
+
+def _count_seo_guides() -> int:
+    return len(list((ROOT / "docs").glob("*/index.html")))
+
+
+def _check_readme_line_budget(
+    text: str,
+    guide_count: int,
+    non_guide_baseline: int = NON_GUIDE_BASELINE_LINES,
+) -> list[str]:
+    """Validate README line budget: fixed non-guide baseline + 1 line per SEO guide."""
+    total_lines = len(text.splitlines())
+    guides_section = (
+        text.split("## Guides", 1)[1].split("## ", 1)[0]
+        if "## Guides" in text
+        else ""
+    )
+    guide_bullet_lines = sum(
+        1 for ln in guides_section.splitlines() if ln.strip().startswith("- [")
+    )
+    non_guide_lines = total_lines - guide_bullet_lines
+    max_total = non_guide_baseline + guide_count
+
+    errors: list[str] = []
+    if non_guide_lines > non_guide_baseline:
+        errors.append(
+            f"non-guide-bloat: {non_guide_lines} > {non_guide_baseline}"
+        )
+    if guide_bullet_lines > guide_count:
+        errors.append(
+            f"extra-guide-bullets: {guide_bullet_lines} > {guide_count}"
+        )
+    if total_lines > max_total:
+        errors.append(
+            f"total-line-budget: {total_lines} > {max_total} ({non_guide_baseline} + {guide_count} guides)"
+        )
+    return errors
 
 
 class ReadmeReachTests(unittest.TestCase):
@@ -64,11 +103,43 @@ class ReadmeReachTests(unittest.TestCase):
             install_sec,
             msg="## Install must keep curl in a fenced sh block for GitHub copy button",
         )
-        self.assertLessEqual(
-            len(text.splitlines()),
-            162,
-            msg="README.md line count must not grow beyond baseline (162 lines)",
+        budget_errors = _check_readme_line_budget(text, _count_seo_guides())
+        self.assertEqual(
+            budget_errors,
+            [],
+            msg="README.md line budget exceeded: " + "; ".join(budget_errors),
         )
+
+    def test_readme_line_budget_scales_with_guides_and_catches_bloat(self) -> None:
+        def build_readme(non_guide_lines: int, guide_bullets: int, extra_in_guides: int = 0, include_heading: bool = True) -> str:
+            if not include_heading:
+                return "\n".join(f"line {i}" for i in range(non_guide_lines))
+            # "## Guides" and "## License" occupy 2 of the non_guide_lines
+            body_count = non_guide_lines - 2 - extra_in_guides
+            lines = [f"body {i}" for i in range(body_count)]
+            lines.append("## Guides")
+            lines.extend(
+                f"- [Guide {i}]({PAGES_URL}guide-{i}/)" for i in range(guide_bullets)
+            )
+            lines.extend(f"extra note {i}" for i in range(extra_in_guides))
+            lines.append("## License")
+            return "\n".join(lines)
+
+        cases = (
+            ("baseline_14_guides", build_readme(148, 14), 14, []),
+            ("baseline_15_guides", build_readme(148, 15), 15, []),
+            ("future_20_guides", build_readme(148, 20), 20, []),
+            ("compact_under_baseline", build_readme(140, 15), 15, []),
+            ("non_guide_bloat_by_1", build_readme(149, 15), 15, ["non-guide-bloat", "total-line-budget"]),
+            ("extra_guide_bullet", build_readme(148, 16), 15, ["extra-guide-bullets", "total-line-budget"]),
+            ("stray_line_inside_guides", build_readme(149, 15, extra_in_guides=1), 15, ["non-guide-bloat", "total-line-budget"]),
+            ("missing_guides_heading_bloat", build_readme(150, 0, include_heading=False), 15, ["non-guide-bloat"]),
+        )
+        for label, sample, guide_count, expected_prefixes in cases:
+            with self.subTest(case=label):
+                errs = _check_readme_line_budget(sample, guide_count)
+                actual_prefixes = [e.split(":", 1)[0] for e in errs]
+                self.assertEqual(actual_prefixes, expected_prefixes)
 
     def test_readme_anchor_targets_and_channel_sections_exist(self) -> None:
         text = README_MD.read_text(encoding="utf-8")
