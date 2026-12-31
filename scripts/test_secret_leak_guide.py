@@ -18,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from test_default_window_docs import _find_line_violations
+from test_flag_nowrap import find_flag_nowrap_violations
 from test_truthful_write_claims import FORBIDDEN_WRITE_PATTERNS, _plain_text
 
 ROOT = SCRIPTS_DIR.parent
@@ -523,6 +524,44 @@ class SecretLeakGuideTests(unittest.TestCase):
             for token in skipped_lines_tokens:
                 with self.subTest(surface=surface_name, skipped_token=token):
                     self.assertIn(token, text)
+
+    def test_guide_visible_cli_flags_are_nowrap_protected_table(self) -> None:
+        self.assertEqual(
+            find_flag_nowrap_violations(self.html, str(SECRET_LEAK_GUIDE.relative_to(ROOT))),
+            [],
+            msg="unprotected or overwide CLI flag in secret-leak guide",
+        )
+
+        base_css = (
+            "<style>"
+            "code { overflow-wrap: anywhere; word-break: break-word; } "
+            "code.flag, .flag { white-space: nowrap; overflow-wrap: normal; word-break: normal; }"
+            "</style>"
+        )
+        table_cases = (
+            ("wrapped_shell_and_exec_flags", '<p><code class="flag">sh -c</code>, <code class="flag">bash -c</code>, <code class="flag">zsh -c</code>, <code class="flag">find -exec</code>, <code class="flag">python3 -c</code>, <code class="flag">--help</code>/<code class="flag">-h</code>, <code>ward audit <span class="flag">--json</span></code></p>', None),
+            ("unwrapped_sh_c", "<p>Wrapped in <code>sh -c</code></p>", "-c"),
+            ("unwrapped_zsh_c", "<p>Wrapped in <code>zsh -c</code></p>", "-c"),
+            ("unwrapped_find_exec", "<p>Wrapped in <code>find -exec</code></p>", "-exec"),
+            ("unwrapped_python3_c", "<p>Wrapped in <code>python3 -c</code></p>", "-c"),
+            ("unwrapped_help_short_h", "<p>Ignores <code>--help</code>/<code>-h</code></p>", "--help"),
+            ("unwrapped_json_flag", "<p>Run <code>ward audit --json</code></p>", "--json"),
+            ("overwide_flag_span", '<p><code class="flag">security find-generic-password -w</code></p>', "too wide for 390px"),
+        )
+        for case_name, snippet, expected_substr in table_cases:
+            with self.subTest(flag_case=case_name):
+                doc = (
+                    f"<html><head>{base_css}</head><body>"
+                    f'{snippet}<p><span class="flag">--ok</span></p></body></html>'
+                )
+                violations = find_flag_nowrap_violations(doc, case_name)
+                if expected_substr is None:
+                    self.assertEqual(violations, [], msg=f"{case_name}: {violations}")
+                else:
+                    self.assertTrue(
+                        any(expected_substr in v for v in violations),
+                        msg=f"{case_name}: expected {expected_substr!r} in {violations}",
+                    )
 
 
 if __name__ == "__main__":
