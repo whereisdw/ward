@@ -678,6 +678,7 @@ class SeoGuideTests(unittest.TestCase):
             ("claude-codex-session-jsonl-audit", "Session JSONL audit"),
             ("ai-agent-share-markdown-report", "Share &amp; Markdown report"),
             ("codex-plugin", "Codex plugin guide"),
+            ("cargo-binstall-rust-ai-agent-audit", "cargo-binstall guide"),
         ]
         disk_slugs = sorted(p.parent.name for p in (ROOT / "docs").glob("*/index.html"))
         self.assertEqual(

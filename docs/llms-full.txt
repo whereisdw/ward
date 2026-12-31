@@ -96,7 +96,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
   2. A small local checkpoint at `~/.local/state/ward/last-audit.json` containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into `ward audit --since-last`.
 - **Claude Code plugin transmission disclosure:** When you invoke `ward` inside Claude Code via the plugin (`/ward:audit`, `/ward:daily`, `/ward:share`), the scan itself still runs locally, but its output is returned into your Claude conversation and sent to Anthropic. Run `ward audit` directly in your terminal when you want strictly offline, local-only output.
 
-## Guide summaries (19 specialized guides)
+## Guide summaries (20 specialized guides)
 
 1. **Claude Code session log audit guide** (`https://whereisdw.github.io/ward/claude-code-audit/`): How to audit local Claude Code `~/.claude/projects/**/*.jsonl` logs for secret-file hits, `[masked]` keys, destructive commands, and outbound network calls.
 2. **OpenAI Codex CLI session log audit guide** (`https://whereisdw.github.io/ward/codex-audit/`): How to inspect local OpenAI Codex CLI `~/.codex/sessions/**/*.jsonl` transcripts alongside Claude Code in a single read-only scan, plus using the repository's `.codex-plugin/plugin.json` (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`) after installing the local `ward` CLI (with conversation output visibility notice).
@@ -117,6 +117,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 17. **Claude Code & Codex JSONL session log audit guide** (`https://whereisdw.github.io/ward/claude-codex-session-jsonl-audit/`): Source-verified guide to Claude Code (`~/.claude/projects/**/*.jsonl`) and Codex (`~/.codex/sessions/**/*.jsonl`) session log locations, JSONL event schemas (`tool_use`/`tool_result`, `function_call`/`local_shell_call`), 8 MiB parallel chunking, `skipped_lines`, safe manual inspection without printing secrets, and read-only `ward audit` scans.
 18. **Auto-masked ([masked]) Markdown audit report sharing guide** (`https://whereisdw.github.io/ward/ai-agent-share-markdown-report/`): Generating and copying anonymous 5-line summaries (`ward audit --share`) and Markdown tables (`ward audit --share --markdown`) with `--since-last` daily delta streaks (`checked N/7 days`), zero paths/hostnames/raw secrets, and automatic `[masked]` credential redaction.
 19. **OpenAI Codex plugin & ward-audit skill guide** (`https://whereisdw.github.io/ward/codex-plugin/`): Installing and running the repository root `.codex-plugin/plugin.json` (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`) and `skills/ward-audit/SKILL.md` skill (explicit user confirmation before install, pinned `v0.1.73` SHA-256 archive or `cargo install --git --tag v0.1.73 --locked`, `[masked]` secrets, zero network calls, zero telemetry, and Codex conversation visibility notice).
+20. **cargo-binstall (crates.io ward-audit) prebuilt Apple Silicon install & audit guide** (`https://whereisdw.github.io/ward/cargo-binstall-rust-ai-agent-audit/`): Installing the prebuilt `v0.1.73` Apple Silicon macOS binary via `cargo binstall ward-audit` (using `Cargo.toml` `[package.metadata.binstall]` with `disabled-strategies = ["quick-install"]` and the `aarch64-apple-darwin` `ward-darwin-arm64.tar.gz` override), alongside Homebrew, `curl`, `mise`, and `cargo install --git` source builds for Intel Mac and Linux.
 
 ## FAQ
 
@@ -156,6 +157,7 @@ Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew i
 - Claude Code & Codex JSONL session log audit guide: https://whereisdw.github.io/ward/claude-codex-session-jsonl-audit/
 - Auto-masked ([masked]) Markdown audit report sharing guide: https://whereisdw.github.io/ward/ai-agent-share-markdown-report/
 - OpenAI Codex plugin & ward-audit skill guide: https://whereisdw.github.io/ward/codex-plugin/
+- cargo-binstall (crates.io ward-audit) prebuilt Apple Silicon install & audit guide: https://whereisdw.github.io/ward/cargo-binstall-rust-ai-agent-audit/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit

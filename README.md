@@ -156,6 +156,7 @@ Prebuilt binaries are provided for Apple Silicon macOS via `curl -fsSL https://g
 - [Claude Code & Codex JSONL session log locations, schema & local audit guide](https://whereisdw.github.io/ward/claude-codex-session-jsonl-audit/)
 - [Auto-masked ([masked]) Markdown audit report sharing guide (ward audit --share & --since-last)](https://whereisdw.github.io/ward/ai-agent-share-markdown-report/)
 - [OpenAI Codex plugin & ward-audit skill guide](https://whereisdw.github.io/ward/codex-plugin/)
+- [cargo-binstall (crates.io ward-audit) prebuilt Apple Silicon install & audit guide](https://whereisdw.github.io/ward/cargo-binstall-rust-ai-agent-audit/)
 
 ## What's next (planned)
 

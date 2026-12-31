@@ -117,6 +117,7 @@ Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew i
 - Claude Code & Codex JSONL session log audit guide: https://whereisdw.github.io/ward/claude-codex-session-jsonl-audit/
 - Auto-masked ([masked]) Markdown audit report sharing guide: https://whereisdw.github.io/ward/ai-agent-share-markdown-report/
 - OpenAI Codex plugin & ward-audit skill guide: https://whereisdw.github.io/ward/codex-plugin/
+- cargo-binstall (crates.io ward-audit) prebuilt Apple Silicon install & audit guide: https://whereisdw.github.io/ward/cargo-binstall-rust-ai-agent-audit/
 - GitHub repository: https://github.com/whereisdw/ward
 - Releases: https://github.com/whereisdw/ward/releases/latest
 - crates.io package: https://crates.io/crates/ward-audit
