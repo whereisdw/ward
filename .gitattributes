@@ -1,3 +1,5 @@
 # Keep GitHub Linguist language statistics focused on the Rust CLI codebase.
 scripts/** linguist-detectable=false
+scripts/* linguist-vendored
+scripts/** linguist-vendored
 docs/** linguist-documentation

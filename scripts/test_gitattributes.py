@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Offline regression tests for root .gitattributes Linguist rules (ward-0440)."""
+"""Offline regression tests for root .gitattributes Linguist rules (ward-0440, ward-0441)."""
 
 from __future__ import annotations
 
 import fnmatch
 import pathlib
+import subprocess
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -12,6 +13,8 @@ GITATTRIBUTES = REPO_ROOT / ".gitattributes"
 
 REQUIRED_RULES = (
     ("scripts/**", "linguist-detectable=false"),
+    ("scripts/*", "linguist-vendored"),
+    ("scripts/**", "linguist-vendored"),
     ("docs/**", "linguist-documentation"),
 )
 
@@ -78,6 +81,19 @@ def effective_attrs(
     return set(applied.values())
 
 
+def git_check_attr(attr: str, rel_path: str) -> str:
+    """Query git check-attr for a single attribute on rel_path."""
+    proc = subprocess.run(
+        ["git", "check-attr", attr, "--", rel_path],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    line = proc.stdout.strip().splitlines()[-1]
+    return line.rsplit(": ", 1)[-1]
+
+
 class GitattributesLinguistTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -106,16 +122,35 @@ class GitattributesLinguistTests(unittest.TestCase):
                 msg=f".gitattributes missing required rule: {expected!r}",
             )
 
+        script_attrs = effective_attrs(self.entries, "scripts/test_gitattributes.py")
         self.assertIn(
             "linguist-detectable=false",
-            effective_attrs(self.entries, "scripts/test_gitattributes.py"),
+            script_attrs,
             msg="scripts/ files must receive linguist-detectable=false",
+        )
+        self.assertIn(
+            "linguist-vendored",
+            script_attrs,
+            msg="scripts/ files must receive linguist-vendored",
         )
         self.assertIn(
             "linguist-documentation",
             effective_attrs(self.entries, "docs/index.html"),
             msg="docs/ files must receive linguist-documentation",
         )
+
+    def test_git_check_attr_linguist_vendored(self) -> None:
+        self.assertEqual(
+            git_check_attr("linguist-vendored", "scripts/test_gitattributes.py"),
+            "set",
+            msg="git check-attr must report linguist-vendored=set for scripts/test_gitattributes.py",
+        )
+        for rel_path in ("src/main.rs", "Cargo.toml"):
+            self.assertEqual(
+                git_check_attr("linguist-vendored", rel_path),
+                "unspecified",
+                msg=f"git check-attr must report linguist-vendored=unspecified for {rel_path}",
+            )
 
     def test_rust_source_and_cargo_toml_not_excluded(self) -> None:
         self.assertTrue(
