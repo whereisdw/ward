@@ -600,6 +600,19 @@ class SettingsLocalGuideTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertEqual(find_guided_setup_view_violations(sample), expected)
 
+    def test_json_example_version_matches_cargo_toml(self) -> None:
+        cargo_toml = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        m = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml, flags=re.MULTILINE)
+        self.assertIsNotNone(m, msg="missing version in Cargo.toml")
+        assert m is not None
+        expected_version = m.group(1)
+        output_sec = _section_html(self.html, "rules-findings-output")
+        self.assertIn(
+            f'"version": "{expected_version}"',
+            output_sec,
+            msg=f"JSON example version in #rules-findings-output must match Cargo.toml ({expected_version})",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
