@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenAI Codex Plugin &amp; ward-audit Skill Guide — ward</title>
+  <meta name="description" content="Install and use the official ward-audit OpenAI Codex plugin (.codex-plugin/plugin.json) and skill (skills/ward-audit/SKILL.md) for read-only local audits of Codex and Claude Code session logs with [masked] secrets, zero network calls, and zero telemetry.">
+  <link rel="canonical" href="https://whereisdw.github.io/ward/codex-plugin/">
+  <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ward">
+  <meta property="og:title" content="OpenAI Codex Plugin &amp; ward-audit Skill Guide — ward">
+  <meta property="og:description" content="Run read-only local audits of Codex and Claude Code session logs via .codex-plugin/plugin.json and skills/ward-audit/SKILL.md with [masked] secret redaction, zero network calls, and zero telemetry.">
+  <meta property="og:url" content="https://whereisdw.github.io/ward/codex-plugin/">
+  <meta property="og:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ward — OpenAI Codex plugin and ward-audit skill for read-only local session audits">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="OpenAI Codex Plugin &amp; ward-audit Skill Guide — ward">
+  <meta name="twitter:description" content="Install the ward-audit OpenAI Codex plugin and skill to audit Codex and Claude Code session logs locally with [masked] secrets and zero telemetry.">
+  <meta name="twitter:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta name="twitter:image:alt" content="ward — OpenAI Codex plugin and ward-audit skill for read-only local session audits">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "OpenAI Codex Plugin & ward-audit Skill Guide",
+    "description": "Source-verified guide to .codex-plugin/plugin.json and skills/ward-audit/SKILL.md for running read-only local ward audits of OpenAI Codex and Claude Code session logs with [masked] secret redaction, zero network calls, and zero telemetry.",
+    "url": "https://whereisdw.github.io/ward/codex-plugin/",
+    "mainEntityOfPage": "https://whereisdw.github.io/ward/codex-plugin/",
+    "image": "https://whereisdw.github.io/ward/og-card.png",
+    "inLanguage": "en",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "ward",
+      "url": "https://whereisdw.github.io/ward/"
+    },
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "ward",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS, Linux",
+      "url": "https://whereisdw.github.io/ward/",
+      "codeRepository": "https://github.com/whereisdw/ward"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "ward",
+        "item": "https://whereisdw.github.io/ward/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Codex plugin guide",
+        "item": "https://whereisdw.github.io/ward/codex-plugin/"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How do I install the ward-audit OpenAI Codex plugin and skill?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "First install the local ward CLI (Homebrew via brew install whereisdw/ward/ward, a SHA-256 verified v0.1.73 release archive, curl installer, or mise on Apple Silicon macOS, or cargo install --git https://github.com/whereisdw/ward --tag v0.1.73 --locked on Intel Mac and Linux). Then use the repository root .codex-plugin/plugin.json manifest (name ward-audit, skills ./skills/, capabilities Read) or copy skills/ward-audit into ${CODEX_HOME:-$HOME/.codex}/skills/."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does the ward-audit skill install ward automatically if it is missing?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. skills/ward-audit/SKILL.md checks command -v ward first and explicitly forbids automatic installation. If ward is missing, the skill stops and asks for explicit user confirmation before running any install command, and avoids mutable latest curl-to-shell pipes in favor of Homebrew, a v0.1.73-pinned SHA-256 verified Apple Silicon release archive, or a pinned cargo install --git --tag v0.1.73 --locked build."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does running ward-audit inside Codex send session logs or secrets over the network?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The ward audit CLI scan itself is read-only with zero network calls and zero telemetry, and every matched API key or private key in ~/.codex/sessions/**/*.jsonl or ~/.claude/projects/**/*.jsonl is printed as [masked]. However, when you invoke ward through an AI assistant tool call inside Codex, the printed summary enters that assistant conversation (sent to OpenAI). For strictly offline output, run ward audit directly in your terminal."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What local files are written when installing ward or running --since-last?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "During CLI install, the curl installer adds one PATH line to ~/.zshrc (or your shell profile) when needed, mise use -g aqua:whereisdw/ward adds a tool entry to ~/.config/mise/config.toml, and Cargo installs the binary to ~/.cargo/bin/ward. After install, a plain ward audit scan is read-only (last 7 days by default; pass ward audit --days 30 for wider history), while ward audit --since-last writes a small local checkpoint at ~/.local/state/ward/last-audit.json containing timestamp, counts, and recent check dates (no file paths or secrets)."
+        }
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111822;
+      --panel-2: #0d131b;
+      --border: #233042;
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+      --red: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand a {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .badge {
+      font-size: 12px;
+      color: var(--green);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.1);
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    nav {
+      display: flex;
+      gap: 16px;
+      font-size: 14px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    h1 code {
+      font-size: inherit;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    @media (max-width: 480px) { h1 code { font-size: 0.8em; } }
+    .lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: var(--muted);
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      color: var(--text);
+    }
+    p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    p:last-child { margin-bottom: 0; }
+    ul {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    li { margin-bottom: 8px; }
+    li:last-child { margin-bottom: 0; }
+    strong { color: var(--text); }
+    code {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    code.flag,
+    .flag {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
+    pre {
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+    }
+    .cmd-box {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .cmd-box pre {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-x: auto;
+    }
+    .copy-btn {
+      flex: 0 0 auto;
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
+    .note {
+      border-left: 3px solid var(--green);
+      padding-left: 12px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    @media (max-width: 700px) {
+      .wrap { padding: 16px 16px 36px; }
+      h1 { font-size: 25px; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .cmd-box { flex-direction: column; align-items: stretch; gap: 8px; }
+      .cmd-box .copy-btn { align-self: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="brand">
+        <a href="../">ward</a>
+        <span class="badge">Read-only audit · Local-only · MIT</span>
+      </div>
+      <nav>
+        <a href="../">Overview</a>
+        <a href="../#guides">All guides</a>
+        <a href="https://github.com/whereisdw/ward">GitHub</a>
+      </nav>
+    </header>
+
+    <article>
+      <h1>OpenAI Codex Plugin &amp; <code>ward-audit</code> Skill Guide</h1>
+      <p class="lead">
+        Audit recorded OpenAI Codex (<code>~/.codex/sessions/**/*.jsonl</code>) and Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) session logs directly from Codex using the repository root <code>.codex-plugin/plugin.json</code> manifest and <code>skills/ward-audit/SKILL.md</code> skill — read-only local scanning with <code>[masked]</code> secrets, zero network calls, and zero telemetry.
+      </p>
+
+      <section id="plugin-manifest">
+        <h2>What <code>.codex-plugin/plugin.json</code> &amp; <code>skills/ward-audit/SKILL.md</code> provide</h2>
+        <p>
+          The repository ships a read-only Codex plugin manifest at <code>.codex-plugin/plugin.json</code> paired with the skill instructions in <code>skills/ward-audit/SKILL.md</code>:
+        </p>
+        <ul>
+          <li><strong>Plugin identity &amp; metadata:</strong> <code>name</code> is <code>ward-audit</code> (<code>v0.1.73</code>, MIT license, developer <strong>Dawon Labs</strong>, category <strong>Security</strong>), exposing <code>skills</code> at <code>./skills/</code> and <code>capabilities</code> limited to <code>["Read"]</code>.</li>
+          <li><strong>Default prompt:</strong> <code>Run a read-only ward audit on my last 30 days of Codex and Claude Code logs.</code> (uses <code class="flag">--days 30</code>; the CLI default is the last 7 days).</li>
+          <li><strong>Explicit user confirmation before install:</strong> <code>skills/ward-audit/SKILL.md</code> checks <code>command <span class="flag">-v</span> ward</code> first. If <code>ward</code> is missing, it does <strong>not</strong> auto-install it — it stops and asks for explicit user confirmation and avoids piping mutable <code>latest</code> scripts to a shell.</li>
+          <li><strong>Privacy &amp; conversation visibility:</strong> <code>ward audit</code> runs locally with zero network calls, zero telemetry, and <code>[masked]</code> secret output. When invoked through an AI assistant tool call inside Codex, the printed summary enters that assistant conversation (sent to OpenAI). Run <code>ward audit</code> directly in your terminal for strictly offline output.</li>
+        </ul>
+      </section>
+
+      <section id="install">
+        <h2>Install the local <code>ward</code> CLI &amp; <code>ward-audit</code> Codex skill</h2>
+        <p>Install the local <code>ward</code> binary first, then load <code>.codex-plugin/plugin.json</code> from the repository root or copy <code>skills/ward-audit</code> into your Codex skills directory.</p>
+        <p><strong>Homebrew (Apple Silicon Macs only — recommended; formula verifies SHA-256)</strong> — <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next:</p>
+        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward
+ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Pinned release archive (Apple Silicon Macs only, <code>v0.1.73</code>, SHA-256 verified before extraction, no sudo)</strong> — matches <code>skills/ward-audit/SKILL.md</code> (if <code>~/.local/bin</code> is not on your <code>PATH</code>, run <code>export PATH="$HOME/.local/bin:$PATH"</code> or invoke <code>~/.local/bin/ward audit</code>):</p>
+        <div class="cmd-box"><pre><code>base="https://github.com/whereisdw/ward"
+tmp="$(mktemp -d)" &amp;&amp; (
+  cd "$tmp" &amp;&amp;
+  curl -fsSLO "$base/releases/download/v0.1.73/ward-darwin-arm64.tar.gz" &amp;&amp;
+  curl -fsSLO "$base/releases/download/v0.1.73/ward-darwin-arm64.tar.gz.sha256" &amp;&amp;
+  shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256 &amp;&amp;
+  tar -xzf ward-darwin-arm64.tar.gz &amp;&amp;
+  mkdir -p "$HOME/.local/bin" &amp;&amp;
+  install -m 0755 ward "$HOME/.local/bin/ward"
+) &amp;&amp; rm -rf "$tmp"</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Without Homebrew in your own terminal (Apple Silicon Macs only)</strong> — prebuilt ~2.5 MB Rust binary, no sudo, SHA-256 checksum verified; runs your first <code>ward audit</code> automatically (<a href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a>):</p>
+        <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p>Or install via <strong>mise</strong> on Apple Silicon macOS (<code>mise 2026.12.18</code> or newer, <code>aqua-registry v4.611.0</code>; <code>mise use <span class="flag">-g</span></code> adds a tool entry to <code>~/.config/mise/config.toml</code>):</p>
+        <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Intel Mac, Linux, or other platforms with Rust (pinned tag + lockfile, matching <code>SKILL.md</code>)</strong>:</p>
+        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward --tag v0.1.73 --locked</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p>Or build the latest main branch from source with Cargo (writes <code>~/.cargo/bin/ward</code>):</p>
+        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Copy the <code>ward-audit</code> skill into your Codex skills directory</strong> (<code>${CODEX_HOME:-$HOME/.codex}/skills/</code>):</p>
+        <div class="cmd-box"><pre><code>tmp="$(mktemp -d)" &amp;&amp; git clone --depth 1 https://github.com/whereisdw/ward "$tmp/ward" &amp;&amp; mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills" &amp;&amp; cp -R "$tmp/ward/skills/ward-audit" "${CODEX_HOME:-$HOME/.codex}/skills/" &amp;&amp; rm -rf "$tmp"</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Raycast extension (macOS)</strong> — after installing the local <code>ward</code> CLI (Homebrew, <code>curl</code>, and Cargo at <code>~/.cargo/bin/ward</code> are detected automatically; symlink <code>ward</code> to <code>~/.local/bin/ward</code> if installed via <code>mise</code>), install in one click from the <a href="https://raycast.com/dawon_lee/ward-audit">Raycast Store</a> (see the <a href="../raycast-ai-agent-audit/">Raycast guide</a>; if <code>ward</code> is missing on first run, it opens a guided setup view instead of a raw <code>ENOENT</code> error).</p>
+        <p class="note">
+          <strong>Read-only guarantee &amp; truthful local writes:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. Outside installing the binary itself, the only local writes are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> with <code>mise use <span class="flag">-g</span></code>, and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code class="flag">ward audit --since-last</code>.
+        </p>
+      </section>
+
+      <section id="commands">
+        <h2>Commands documented in <code>skills/ward-audit/SKILL.md</code></h2>
+        <p>
+          By default, <code>ward audit</code> scans the last 7 days and prints <code>Older history? Try: ward audit <span class="flag">--days</span> 30</code> when sessions are found in a window under 30 days (outside <code class="flag">--since-last</code> delta runs).
+        </p>
+        <p class="cmd-label">1. Default 7-day read-only audit</p>
+        <div class="cmd-box"><pre><code>ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">2. Wider 30-day lookback (<code class="flag">--days 30</code>)</p>
+        <div class="cmd-box"><pre><code>ward audit --days 30</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">3. Daily delta check since previous checkpoint (shows <code>checked N/7 days</code>; see the <a href="../daily-ai-agent-audit/">daily audit guide</a>)</p>
+        <div class="cmd-box"><pre><code>ward audit --since-last</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">4. Machine-readable JSON output for a 30-day window (<code class="flag">--days 30</code>; see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>)</p>
+        <div class="cmd-box"><pre><code>ward audit --days 30 --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">5. Anonymous shareable Markdown table (no file paths, hostnames, or raw secrets; see the <a href="../ai-agent-share-markdown-report/">Share &amp; Markdown report guide</a>)</p>
+        <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      </section>
+
+      <section id="scope">
+        <h2>What <code>ward-audit</code> scans &amp; static analysis scope</h2>
+        <p>
+          Both the Codex plugin and the standalone CLI scan local OpenAI Codex (<code>~/.codex/sessions/**/*.jsonl</code>) and Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) transcripts (see the <a href="../codex-audit/">Codex guide</a> and <a href="../claude-codex-session-jsonl-audit/">session JSONL audit guide</a>) and count four categories:
+        </p>
+        <ul>
+          <li><strong>Secret-file touches:</strong> reads or writes to <code>~/.ssh</code> private keys, <code>.env</code> files, cloud credentials, or macOS Keychain dumps (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
+          <li><strong>Live-looking secrets sent to the model:</strong> API keys and private keys in tool input or output, always printed as <code>[masked]</code>.</li>
+          <li><strong>Destructive shell commands:</strong> <code>rm <span class="flag">-rf</span></code>, <code>git reset <span class="flag">--hard</span></code>, force push, <code>git clean <span class="flag">-f</span></code>, <code>chmod <span class="flag">-R</span> 777</code>, <code>sudo</code>, <code>dd if=</code>, and <code>DROP TABLE</code>.</li>
+          <li><strong>Outbound network calls &amp; hosts:</strong> <code>curl</code>, <code>wget</code>, <code>ssh</code>, <code>git push</code>, publishes, and web fetches with distinct host counts.</li>
+        </ul>
+        <p>
+          <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash <span class="flag">-c</span></code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded JSONL session logs without executing commands (showing attempted tool calls, including calls that may have been blocked or rejected). It does not inspect <code>.claude/settings.json</code> or hook scripts, does not block commands at runtime, and cannot see actions hidden inside external scripts or runtime variable expansion (<code>eval</code>). See also the <a href="../claude-code-plugin/">Claude Code plugin guide</a> and the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a>.
+        </p>
+        <p>
+          <strong>Running Codex or Claude Code overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
+        </p>
+      </section>
+
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>How do I install the ward-audit OpenAI Codex plugin and skill?</strong><br>
+        First install the local <code>ward</code> CLI (Homebrew via <code>brew install whereisdw/ward/ward</code>, a SHA-256 verified <code>v0.1.73</code> release archive, <code>curl</code> installer, or <code>mise</code> on Apple Silicon macOS, or <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward <span class="flag">--tag</span> v0.1.73 <span class="flag">--locked</span></code> on Intel Mac and Linux). Then use the repository root <code>.codex-plugin/plugin.json</code> manifest (name <code>ward-audit</code>, skills <code>./skills/</code>, capabilities Read) or copy <code>skills/ward-audit</code> into <code>${CODEX_HOME:-$HOME/.codex}/skills/</code>.</p>
+        <p><strong>Does the ward-audit skill install ward automatically if it is missing?</strong><br>
+        No. <code>skills/ward-audit/SKILL.md</code> checks <code>command <span class="flag">-v</span> ward</code> first and explicitly forbids automatic installation. If <code>ward</code> is missing, the skill stops and asks for explicit user confirmation before running any install command, and avoids mutable <code>latest</code> curl-to-shell pipes in favor of Homebrew, a <code>v0.1.73</code>-pinned SHA-256 verified Apple Silicon release archive, or a pinned <code>cargo install <span class="flag">--git</span> <span class="flag">--tag</span> v0.1.73 <span class="flag">--locked</span></code> build.</p>
+        <p><strong>Does running ward-audit inside Codex send session logs or secrets over the network?</strong><br>
+        The <code>ward audit</code> CLI scan itself is read-only with zero network calls and zero telemetry, and every matched API key or private key in <code>~/.codex/sessions/**/*.jsonl</code> or <code>~/.claude/projects/**/*.jsonl</code> is printed as <code>[masked]</code>. However, when you invoke <code>ward</code> through an AI assistant tool call inside Codex, the printed summary enters that assistant conversation (sent to OpenAI). For strictly offline output, run <code>ward audit</code> directly in your terminal.</p>
+        <p><strong>What local files are written when installing ward or running <span class="flag">--since-last</span>?</strong><br>
+        During CLI install, the <code>curl</code> installer adds one <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed, <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> adds a tool entry to <code>~/.config/mise/config.toml</code>, and Cargo installs the binary to <code>~/.cargo/bin/ward</code>. After install, a plain <code>ward audit</code> scan is read-only (last 7 days by default; pass <code class="flag">ward audit --days 30</code> for wider history), while <code class="flag">ward audit --since-last</code> writes a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> containing timestamp, counts, and recent check dates (no file paths or secrets).</p>
+      </section>
+    </article>
+
+    <footer>
+      <span>MIT License · Free, open-source local audit tool</span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a> · <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules</a> · <a href="../claude-code-overnight-audit/">Overnight audit</a> · <a href="../macos-keychain-ai-agent-audit/">macOS Keychain audit</a> · <a href="../ai-agent-destructive-command-audit/">Destructive command audit</a> · <a href="../claude-codex-session-jsonl-audit/">Session JSONL audit</a> · <a href="../ai-agent-share-markdown-report/">Share &amp; Markdown report</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+    </footer>
+  </main>
+  <script>
+    (function () {
+      function execCommandFallback(text) {
+        return new Promise(function (resolve, reject) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            var ok = document.execCommand("copy");
+            document.body.removeChild(ta);
+            if (ok) { resolve(); } else { reject(new Error("Copy command failed")); }
+          } catch (err) {
+            document.body.removeChild(ta);
+            reject(err);
+          }
+        });
+      }
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text).catch(function () {
+            return execCommandFallback(text);
+          });
+        }
+        return execCommandFallback(text);
+      }
+      document.querySelectorAll("[data-copy-pre]").forEach(function (btn) {
+        var defaultLabel = btn.textContent;
+        btn.addEventListener("click", function () {
+          var box = btn.closest(".cmd-box");
+          var code = box ? box.querySelector("pre code") : null;
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
+          if (!text) return;
+          copyText(text).then(function () {
+            btn.textContent = "Copied";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          }, function () {
+            btn.textContent = "Copy failed";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
