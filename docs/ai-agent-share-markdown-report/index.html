@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Share Auto-Masked ([masked]) Markdown AI Agent Audit Reports (ward audit --share &amp; --since-last) — ward</title>
+  <meta name="description" content="Generate and share anonymous 5-line or Markdown table AI agent audit reports from local Claude Code and Codex session logs using ward audit --share, --share --markdown, and --since-last — zero paths, hostnames, or raw secrets, with automatic [masked] redaction.">
+  <link rel="canonical" href="https://whereisdw.github.io/ward/ai-agent-share-markdown-report/">
+  <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="ward">
+  <meta property="og:title" content="Share Auto-Masked ([masked]) Markdown AI Agent Audit Reports (ward audit --share &amp; --since-last) — ward">
+  <meta property="og:description" content="Copy-safe 5-line and Markdown table audit summaries for GitHub PRs, issues, team check-ins, and daily --since-last streaks — zero paths, hostnames, or raw secrets, with automatic [masked] redaction.">
+  <meta property="og:url" content="https://whereisdw.github.io/ward/ai-agent-share-markdown-report/">
+  <meta property="og:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ward — Auto-masked [masked] Markdown and 5-line AI agent audit report sharing on macOS">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Share Auto-Masked ([masked]) Markdown AI Agent Audit Reports (ward audit --share &amp; --since-last) — ward">
+  <meta name="twitter:description" content="Share anonymous 5-line or Markdown table audit reports for Claude Code and Codex with ward audit --share --markdown and --since-last.">
+  <meta name="twitter:image" content="https://whereisdw.github.io/ward/og-card.png">
+  <meta name="twitter:image:alt" content="ward — Auto-masked [masked] Markdown and 5-line AI agent audit report sharing on macOS">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Share Auto-Masked ([masked]) Markdown AI Agent Audit Reports (ward audit --share & --since-last)",
+    "description": "Source-verified guide to generating copy-safe 5-line summaries and Markdown tables with ward audit --share, --share --markdown, and --since-last, plus how ward automatically redacts secrets as [masked] across Claude Code and Codex session logs.",
+    "url": "https://whereisdw.github.io/ward/ai-agent-share-markdown-report/",
+    "mainEntityOfPage": "https://whereisdw.github.io/ward/ai-agent-share-markdown-report/",
+    "image": "https://whereisdw.github.io/ward/og-card.png",
+    "inLanguage": "en",
+    "isPartOf": {
+      "@type": "WebSite",
+      "name": "ward",
+      "url": "https://whereisdw.github.io/ward/"
+    },
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "ward",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS, Linux",
+      "url": "https://whereisdw.github.io/ward/",
+      "codeRepository": "https://github.com/whereisdw/ward"
+    }
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {
+        "@type": "ListItem",
+        "position": 1,
+        "name": "ward",
+        "item": "https://whereisdw.github.io/ward/"
+      },
+      {
+        "@type": "ListItem",
+        "position": 2,
+        "name": "Share & Markdown Report",
+        "item": "https://whereisdw.github.io/ward/ai-agent-share-markdown-report/"
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What does ward audit --share --markdown include, and what does it omit?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ward audit --share --markdown outputs a Markdown table containing only aggregate counts (Sessions scanned, Agent actions, Secret-file hits, Live-looking secrets sent to model, Destructive commands, Network commands with distinct host count, and an Approval-rule findings row when non-zero) plus the install link. It never includes repository names, file paths, hostnames, command snippets, or raw secret values."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does --since-last change the shared summary and 7-day check count?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Combining --share with --since-last scopes the counts to new activity since your previous local checkpoint in ~/.local/state/ward/last-audit.json and adds checked N/7 days to the status line or Markdown heading. Progress messages are suppressed under --share so stdout stays clean for piping into pbcopy, and any checkpoint write error is sent to stderr."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does ward automatically mask secrets as [masked] in local terminal reports?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Even in full local terminal output without --share, ward replaces PEM private keys, recognized API key and token patterns, and common credential forms (password=/token=/api_key= assignments, Authorization and X-API-Key headers, --password and --token flags, URL userinfo credentials, curl -u, and mysql -p) with [masked], while leaving shell variable references and PWD/OLDPWD intact."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does ward audit --share upload anything or modify my session logs?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. ward audit scans the last 7 days by default (pass ward audit --days 30 for older history) with zero network calls and zero telemetry — --share only prints text to stdout so you decide where to paste it. The only local writes outside installing the binary are one PATH line in ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml via mise use -g, and ~/.local/state/ward/last-audit.json when you run ward audit --since-last."
+        }
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111822;
+      --panel-2: #0d131b;
+      --border: #233042;
+      --text: #e6edf3;
+      --muted: #93a4b8;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --amber: #d29922;
+      --red: #f85149;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand a {
+      font-family: var(--mono);
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .badge {
+      font-size: 12px;
+      color: var(--green);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      background: rgba(63, 185, 80, 0.1);
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    nav {
+      display: flex;
+      gap: 16px;
+      font-size: 14px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    h1 code {
+      font-size: inherit;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    @media (max-width: 480px) { h1 code { font-size: 0.8em; } }
+    .lead {
+      margin: 0 0 24px;
+      font-size: 16px;
+      color: var(--muted);
+    }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      color: var(--text);
+    }
+    p {
+      margin: 0 0 10px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    p:last-child { margin-bottom: 0; }
+    ul {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+    li { margin-bottom: 8px; }
+    li:last-child { margin-bottom: 0; }
+    strong { color: var(--text); }
+    code {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    code.flag,
+    .flag {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
+    pre {
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+    }
+    .cmd-box {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .cmd-box pre {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-x: auto;
+    }
+    .copy-btn {
+      flex: 0 0 auto;
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-label {
+      margin: 12px 0 4px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .cmd-label + .cmd-box { margin-top: 4px; }
+    .note {
+      border-left: 3px solid var(--green);
+      padding-left: 12px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    footer {
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    @media (max-width: 700px) {
+      .wrap { padding: 16px 16px 36px; }
+      h1 { font-size: 25px; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .cmd-box { flex-direction: column; align-items: stretch; gap: 8px; }
+      .cmd-box .copy-btn { align-self: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="brand">
+        <a href="../">ward</a>
+        <span class="badge">Read-only audit · Local-only · MIT</span>
+      </div>
+      <nav>
+        <a href="../">Overview</a>
+        <a href="../#guides">All guides</a>
+        <a href="https://github.com/whereisdw/ward">GitHub</a>
+      </nav>
+    </header>
+
+    <article>
+      <h1>Share Auto-Masked (<code>[masked]</code>) Markdown AI Agent Audit Reports (<code>ward audit <span class="flag">--share</span></code> &amp; <code><span class="flag">--since-last</span></code>)</h1>
+      <p class="lead">
+        Want to paste a Claude Code and OpenAI Codex CLI security check into a GitHub pull request, issue, Reddit thread, or team stand-up without leaking repository names, file paths, hostnames, or API keys? <code>ward audit <span class="flag">--share</span></code> and <code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code> generate copy-safe aggregate reports straight to <code>stdout</code> while keeping every detected secret <code>[masked]</code> in local scans — with zero network calls and zero telemetry.
+      </p>
+
+      <section id="share-formats">
+        <h2>Two copy-safe share formats verified against <code>src/main.rs</code></h2>
+        <p>
+          Both share modes output aggregate counts and the install link only — never file paths, repository names, contacted hostnames, command snippets, or secret values:
+        </p>
+        <ul>
+          <li><strong>5-line plain-text summary (<code>ward audit <span class="flag">--share</span></code>):</strong> ideal for Slack, Discord, X, or quick terminal check-ins. Prints sessions, agent actions, secret-file hits, live-looking secrets sent to model, destructive commands, network commands with distinct host count, <code>Read-only local scan · no paths or secrets included</code>, and the install URL. When approval-rule findings exist in <code>.claude/settings.local.json</code> or <code>~/.codex/rules/default.rules</code>, it appends the count (<code>approval-rule finding</code> / <code>findings</code>).</li>
+          <li><strong>Markdown table (<code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code>):</strong> ready for GitHub PRs, issues, or status notes. Emits a <code>| Metric | Count |</code> table with rows for <code>Sessions scanned</code>, <code>Agent actions</code>, <code>Secret-file hits</code>, <code>Live-looking secrets sent to model</code>, <code>Destructive commands</code>, <code>Network commands</code> (with host count), and an optional <code>Approval-rule findings</code> row when non-zero, closing with <code>Read-only local scan — no paths, hostnames, or raw secrets included.</code></li>
+          <li><strong>Daily delta &amp; 7-day check streak (<code><span class="flag">--since-last</span></code>):</strong> adding <code class="flag">--since-last</code> scopes counts to new activity since your previous checkpoint in <code>~/.local/state/ward/last-audit.json</code> and includes <code>checked N/7 days</code> in the status line or Markdown heading (see the <a href="../daily-ai-agent-audit/">daily audit guide</a>).</li>
+          <li><strong>Clean <code>stdout</code> for <code>pbcopy</code> &amp; scripts:</strong> under <code class="flag">--share</code> or <code class="flag">--json</code>, <code>ward</code> suppresses progress output so piping into <code>pbcopy</code> never captures progress lines, and writes any checkpoint save warning to <code>stderr</code>.</li>
+        </ul>
+        <p class="cmd-label">Sample output from <code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code> (aggregate counts only):</p>
+        <pre class="sample">### ward audit (last 7 days)
+
+| Metric | Count |
+| --- | ---: |
+| Sessions scanned | 412 |
+| Agent actions | 18,204 |
+| Secret-file hits | 37 |
+| Live-looking secrets sent to model | 4 |
+| Destructive commands | 61 |
+| Network commands | 904 (58 hosts) |
+
+Read-only local scan — no paths, hostnames, or raw secrets included. Install: [whereisdw/ward](https://github.com/whereisdw/ward)</pre>
+      </section>
+
+      <section id="auto-masking">
+        <h2>How <code>ward</code> automatically masks secrets as <code>[masked]</code></h2>
+        <p>
+          Even when you run a normal local <code>ward audit</code> without <code class="flag">--share</code> (for example, to review recent examples before rotating a key or running inside the <a href="../claude-code-plugin/">Claude Code plugin</a>), <code>src/main.rs</code> strips secret values before printing any line:
+        </p>
+        <ul>
+          <li><strong>PEM private keys &amp; known token patterns:</strong> multi-line <code>PRIVATE KEY</code> blocks and recognized API key / token formats (Anthropic, OpenAI, GitHub, AWS, Slack, Google, Stripe, GitLab, npm, SendGrid, Hugging Face, DigitalOcean) are replaced with <code>[masked]</code> (see the <a href="../ai-agent-secret-leak-check/">secret leak check guide</a>).</li>
+          <li><strong>Common credential forms without key prefixes:</strong> <code>mask_credentials</code> also replaces values after <code>password=</code>, <code>passwd=</code>, <code>pwd=</code>, <code>secret=</code>, <code>token=</code>, <code>api_key=</code>, <code>apikey=</code>, and <code>access_key=</code> (while leaving directory variables <code>PWD</code> and <code>OLDPWD</code> untouched), HTTP headers (<code>Authorization:</code> Bearer/Basic/Token and <code>X-API-Key:</code>), CLI flags (<code><span class="flag">--password</span></code>, <code><span class="flag">--token</span></code>), URL userinfo credentials, <code>curl <span class="flag">-u</span></code> / <code><span class="flag">--user</span></code>, and <code>mysql</code> / <code>mysqldump</code> / <code>mariadb</code> <code><span class="flag">-p</span></code> passwords with <code>[masked]</code>.</li>
+          <li><strong>Shell variable references preserved:</strong> variable references like <code>$API_KEY</code> or <code>$(...)</code> are kept readable so you can distinguish safe env lookups from hardcoded values, and <code>$HOME</code> is shortened to <code>~</code>.</li>
+          <li><strong>Static log analysis scope:</strong> <code>ward</code> scans <code>~/.claude/projects/**/*.jsonl</code>, <code>~/.codex/sessions/**/*.jsonl</code>, prompt histories, <code>.claude/settings.local.json</code>, and <code>~/.codex/rules/default.rules</code> (see the <a href="../claude-codex-session-jsonl-audit/">session JSONL audit guide</a> and <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules guide</a>), splitting compound shell lines on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspecting <code>bash <span class="flag">-c</span></code> subshells and redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skipping heredoc bodies. Static log analysis only: <code>ward</code> inspects recorded session JSONL without executing commands, so actions hidden inside external scripts or runtime variable expansion (<code>eval</code>) are outside its scope.</li>
+        </ul>
+        <p class="note">
+          <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your Mac. The only local writes outside installing the binary are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code class="flag">ward audit --since-last</code>. See the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a> for full details.
+        </p>
+      </section>
+
+      <section id="install-and-share">
+        <h2>Install ward (Homebrew first, plus curl, mise, Cargo &amp; Raycast) and copy a shareable report</h2>
+        <p><strong>Homebrew (Apple Silicon Macs only — recommended)</strong> — <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next:</p>
+        <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward
+ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Without Homebrew (Apple Silicon Macs only)</strong> — prebuilt ~2.5 MB Rust binary, no sudo, SHA-256 checksum verified; runs your first <code>ward audit</code> automatically (<a href="https://github.com/whereisdw/ward/blob/main/install.sh">Inspect install.sh</a>):</p>
+        <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p>Or install via <code>mise</code> on Apple Silicon macOS (<code>mise 2026.12.18</code> or newer, <code>aqua-registry v4.611.0</code>; <code>mise use <span class="flag">-g</span></code> adds a tool entry to <code>~/.config/mise/config.toml</code>):</p>
+        <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Intel Mac, Linux, or any platform with Rust</strong> (build from source):</p>
+        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Raycast extension (macOS, 1-click install)</strong> — after installing the local <code>ward</code> CLI (if you installed via <code>mise</code>, first symlink <code>ward</code> to <code>~/.local/bin/ward</code> so Raycast detects it; Homebrew, <code>curl</code>, and Cargo at <code>~/.cargo/bin/ward</code> are detected automatically), install the official extension in one click from the <a href="https://raycast.com/dawon_lee/ward-audit">Raycast Store</a> to run 7/30/90-day local audits from Raycast (see the <a href="../raycast-ai-agent-audit/">Raycast guide</a>; keep <code>ward audit <span class="flag">--since-last</span></code> in your terminal for daily delta checks). If the <code>ward</code> CLI is missing on first run, the extension opens a guided setup view instead of a raw <code>ENOENT</code> error, with copyable Homebrew (Apple Silicon) and Cargo (Intel Mac) install commands and a re-check action once installed.</p>
+        <p>
+          By default, <code>ward audit</code> scans the last 7 days and prints <code>Older history? Try: ward audit <span class="flag">--days</span> 30</code> when sessions are found in a window under 30 days (outside <code class="flag">--since-last</code> delta runs).
+        </p>
+        <p class="cmd-label">Copy a 5-line anonymous summary to your macOS clipboard (last 7 days)</p>
+        <div class="cmd-box"><pre><code>ward audit --share | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Copy a Markdown table for GitHub PRs, issues, or status notes</p>
+        <div class="cmd-box"><pre><code>ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Copy a daily delta summary with your 7-day check streak (<code>checked N/7 days</code>)</p>
+        <div class="cmd-box"><pre><code>ward audit --share --since-last | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Copy a daily delta Markdown table</p>
+        <div class="cmd-box"><pre><code>ward audit --share --markdown --since-last | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Wider 30-day lookback in Markdown table format (<code class="flag">--days 30</code>)</p>
+        <div class="cmd-box"><pre><code>ward audit --days 30 --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Machine-readable JSON counts for CI or local scripts (see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>)</p>
+        <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p>
+          <strong>Running agents overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
+        </p>
+      </section>
+
+      <section id="faq">
+        <h2>Frequently asked questions</h2>
+        <p><strong>What does ward audit <span class="flag">--share</span> <span class="flag">--markdown</span> include, and what does it omit?</strong><br>
+        <code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code> outputs a Markdown table containing only aggregate counts (Sessions scanned, Agent actions, Secret-file hits, Live-looking secrets sent to model, Destructive commands, Network commands with distinct host count, and an Approval-rule findings row when non-zero) plus the install link. It never includes repository names, file paths, hostnames, command snippets, or raw secret values.</p>
+        <p><strong>How does <span class="flag">--since-last</span> change the shared summary and 7-day check count?</strong><br>
+        Combining <code class="flag">--share</code> with <code class="flag">--since-last</code> scopes the counts to new activity since your previous local checkpoint in <code>~/.local/state/ward/last-audit.json</code> and adds <code>checked N/7 days</code> to the status line or Markdown heading. Progress messages are suppressed under <code class="flag">--share</code> so <code>stdout</code> stays clean for piping into <code>pbcopy</code>, and any checkpoint write error is sent to <code>stderr</code>.</p>
+        <p><strong>How does ward automatically mask secrets as [masked] in local terminal reports?</strong><br>
+        Even in full local terminal output without <code class="flag">--share</code>, <code>ward</code> replaces PEM private keys, recognized API key and token patterns, and common credential forms (<code>password=</code>/<code>token=</code>/<code>api_key=</code> assignments, <code>Authorization</code> and <code>X-API-Key</code> headers, <code class="flag">--password</code> and <code class="flag">--token</code> flags, URL userinfo credentials, <code class="flag">curl -u</code>, and <code class="flag">mysql -p</code>) with <code>[masked]</code>, while leaving shell variable references and <code>PWD</code>/<code>OLDPWD</code> intact.</p>
+        <p><strong>Does ward audit <span class="flag">--share</span> upload anything or modify my session logs?</strong><br>
+        No. <code>ward audit</code> scans the last 7 days by default (pass <code class="flag">ward audit --days 30</code> for older history) with zero network calls and zero telemetry — <code class="flag">--share</code> only prints text to <code>stdout</code> so you decide where to paste it. The only local writes outside installing the binary are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code class="flag">ward audit --since-last</code>.</p>
+      </section>
+    </article>
+
+    <footer>
+      <span>MIT License · Free, open-source local audit tool</span>
+      <span><a href="../">Landing page</a> · <a href="../claude-code-audit/">Claude Code guide</a> · <a href="../codex-audit/">Codex guide</a> · <a href="../ai-agent-secret-leak-check/">Secret leak check</a> · <a href="../claude-code-plugin/">Plugin guide</a> · <a href="../daily-ai-agent-audit/">Daily audit</a> · <a href="../ai-agent-command-network-audit/">Command &amp; network audit</a> · <a href="../raycast-ai-agent-audit/">Raycast guide</a> · <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON</a> · <a href="../ai-agent-privacy-read-only-audit/">Privacy &amp; read-only</a> · <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac (Cargo)</a> · <a href="../session-log-audit-vs-config-hooks/">Session log vs. hooks</a> · <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a> · <a href="../claude-code-settings-local-audit/">settings.local.json &amp; default.rules</a> · <a href="../claude-code-overnight-audit/">Overnight audit</a> · <a href="../macos-keychain-ai-agent-audit/">macOS Keychain audit</a> · <a href="../ai-agent-destructive-command-audit/">Destructive command audit</a> · <a href="../claude-codex-session-jsonl-audit/">Session JSONL audit</a> · <a href="../llms.txt">llms.txt</a> · <a href="https://crates.io/crates/ward-audit">crates.io</a> · <a href="https://github.com/whereisdw/ward">GitHub</a></span>
+    </footer>
+  </main>
+  <script>
+    (function () {
+      function execCommandFallback(text) {
+        return new Promise(function (resolve, reject) {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            var ok = document.execCommand("copy");
+            document.body.removeChild(ta);
+            if (ok) { resolve(); } else { reject(new Error("Copy command failed")); }
+          } catch (err) {
+            document.body.removeChild(ta);
+            reject(err);
+          }
+        });
+      }
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          return navigator.clipboard.writeText(text).catch(function () {
+            return execCommandFallback(text);
+          });
+        }
+        return execCommandFallback(text);
+      }
+      document.querySelectorAll("[data-copy-pre]").forEach(function (btn) {
+        var defaultLabel = btn.textContent;
+        btn.addEventListener("click", function () {
+          var box = btn.closest(".cmd-box");
+          var code = box ? box.querySelector("pre code") : null;
+          function sanitizeCopyText(raw) {
+        return raw.split(/\r?\n/).map(function (line) {
+          return line.replace(/\s+#.*$/, "").trim();
+        }).filter(function (line) {
+          return line && line.charAt(0) !== "#";
+        }).join("\n");
+      }
+      var text = code ? sanitizeCopyText(code.textContent) : "";
+          if (!text) return;
+          copyText(text).then(function () {
+            btn.textContent = "Copied";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          }, function () {
+            btn.textContent = "Copy failed";
+            setTimeout(function () { btn.textContent = defaultLabel; }, 1600);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

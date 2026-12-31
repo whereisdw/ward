@@ -676,6 +676,7 @@ class SeoGuideTests(unittest.TestCase):
             ("macos-keychain-ai-agent-audit", "macOS Keychain audit"),
             ("ai-agent-destructive-command-audit", "Destructive command audit"),
             ("claude-codex-session-jsonl-audit", "Session JSONL audit"),
+            ("ai-agent-share-markdown-report", "Share &amp; Markdown report"),
         ]
         disk_slugs = sorted(p.parent.name for p in (ROOT / "docs").glob("*/index.html"))
         self.assertEqual(
