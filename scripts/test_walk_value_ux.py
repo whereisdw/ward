@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Offline tests for scripts/walk PTY stderr progress capture and above-the-fold checkout link check."""
+"""Offline tests for scripts/walk PTY stdout/stderr capture and last-line checkout link check."""
 import html as html_lib
 import importlib.machinery
 import importlib.util
 import os
 import pathlib
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -79,6 +80,7 @@ class WalkValueUxTests(unittest.TestCase):
         *,
         audit_body: str,
         capture_wait_html: pathlib.Path | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         landing_page = tmp / "landing.html"
         landing_page.write_text(LANDING_HTML, encoding="utf-8")
@@ -164,6 +166,8 @@ esac
         env["WARD_WALK_SESSION_HOME"] = str(empty_home)
         env["WARD_BIN"] = str(fake_ward)
         env.pop("WARD_WALK_LANDING_ONLY", None)
+        if extra_env:
+            env.update(extra_env)
 
         return subprocess.run(
             [sys.executable, str(WALK_SCRIPT)],
@@ -328,27 +332,65 @@ esac
                 msg=f"expected single latest progress line, got: {pre_text!r}",
             )
 
-    def test_value_fails_when_checkout_link_is_below_line_15(self) -> None:
-        filler = "\n".join(f'    echo "  example finding line {i}"' for i in range(1, 15))
-        audit_body = f"""    printf "\\r\\033[2KScanning 62/100 session logs (62%% · ~15s left · 16.4 GB)..." >&2
-    printf "\\r\\033[2K" >&2
-    echo "ward audit · last 7 days · 1 sessions · 2 agent actions"
-    echo "Read-only. Nothing left this Mac."
-    echo "  x 1 agent actions that named a secret file"
-    echo "  ! 1 destructive commands"
-{filler}
-    echo "Overnight MacBook runs? __BUY_URL__"
-"""
-        with tempfile.TemporaryDirectory(prefix="ward-test-ux-fold-fail-") as td:
-            res = self._run_walk(pathlib.Path(td), audit_body=audit_body)
-            self.assertNotEqual(res.returncode, 0, msg=f"expected FAIL for checkout link below line 15: {res.stdout!r}")
-            lines = _extract_step_lines(res.stdout)
-            self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
-            self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"), msg=lines["value"])
-            self.assertIn("15", lines["value"])
+    def test_run_with_first_output_stdout_and_stderr_pty_separate_crlf_and_no_hang(self) -> None:
+        walk = _load_walk()
+        rc, out, err, first_ms = walk.run_with_first_output(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; "
+                    "print('out_tty=' + str(sys.stdout.isatty())); "
+                    "print('err_tty=' + str(sys.stderr.isatty())); "
+                    "sys.stderr.write('\\r\\x1b[2KScanning 1/1...\\n'); "
+                    "sys.stderr.flush()"
+                ),
+            ],
+            dict(os.environ),
+            5,
+            stdout_pty=True,
+            stderr_pty=True,
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn("out_tty=True", out)
+        self.assertIn("err_tty=True", out)
+        self.assertNotIn("\r\n", out)
+        self.assertNotIn("Scanning", out)
+        self.assertIn("Scanning 1/1", err)
+        self.assertGreaterEqual(first_ms, 0)
 
-    def test_value_passes_when_checkout_link_is_within_top_15_lines(self) -> None:
-        filler = "\n".join(f'    echo "  example finding line {i}"' for i in range(1, 11))
+        with tempfile.TemporaryDirectory(prefix="ward-test-stdout-pty-gc-") as td:
+            pid_file = pathlib.Path(td) / "gc.pid"
+            try:
+                rc, out, err, _ = walk.run_with_first_output(
+                    [
+                        sys.executable,
+                        "-c",
+                        (
+                            "import pathlib, subprocess, sys; "
+                            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                            "pathlib.Path(sys.argv[1]).write_text(str(p.pid), encoding='utf-8'); "
+                            "print('tty-parent-done')"
+                        ),
+                        str(pid_file),
+                    ],
+                    dict(os.environ),
+                    timeout=5,
+                    stdout_pty=True,
+                    stderr_pty=True,
+                )
+            finally:
+                if pid_file.is_file():
+                    try:
+                        os.kill(int(pid_file.read_text(encoding="utf-8").strip()), signal.SIGKILL)
+                    except (ValueError, ProcessLookupError, PermissionError, OSError):
+                        pass
+            self.assertEqual(rc, 0)
+            self.assertIn("tty-parent-done", out)
+            self.assertNotIn("\r\n", out)
+
+    def test_value_passes_when_tty_only_last_line_link_emitted_even_past_line_15_and_under_ci_no_tips(self) -> None:
+        filler = "\n".join(f'    echo "  example finding line {i}"' for i in range(1, 20))
         audit_body = f"""    printf "\\r\\033[2KScanning 62/100 session logs (62%% · ~15s left · 16.4 GB)..." >&2
     printf "\\r\\033[2K" >&2
     echo "ward audit · last 7 days · 1 sessions · 2 agent actions"
@@ -356,13 +398,207 @@ esac
     echo "  x 1 agent actions that named a secret file"
     echo "  ! 1 destructive commands"
 {filler}
-    echo "Overnight MacBook runs? __BUY_URL__"
+    echo "     2027-01-01  Claude Code  curl -s __BUY_URL__"
+    if [ -t 1 ] && [ -z "${{CI:-}}" ] && [ -z "${{WARD_NO_TIPS:-}}" ]; then
+      echo "Overnight MacBook runs? __BUY_URL__"
+      echo ""
+    fi
 """
-        with tempfile.TemporaryDirectory(prefix="ward-test-ux-fold-ok-") as td:
-            res = self._run_walk(pathlib.Path(td), audit_body=audit_body)
+        with tempfile.TemporaryDirectory(prefix="ward-test-ux-last-ok-") as td:
+            res = self._run_walk(
+                pathlib.Path(td),
+                audit_body=audit_body,
+                extra_env={"CI": "true", "WARD_NO_TIPS": "1"},
+            )
             self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout!r} stderr={res.stderr!r}")
             lines = _extract_step_lines(res.stdout)
             self.assertTrue(lines["value"].startswith("OK\tvalue\t"), msg=lines["value"])
+
+    def test_value_fails_when_checkout_link_missing_duplicate_or_middle(self) -> None:
+        cases = (
+            (
+                "missing",
+                "",
+                "missing shared-wallet",
+            ),
+            (
+                "duplicate",
+                (
+                    '    if [ -t 1 ]; then echo "Overnight MacBook runs? __BUY_URL__"; fi\n'
+                    '    echo "  extra detail line"\n'
+                    '    if [ -t 1 ]; then echo "Overnight MacBook runs? __BUY_URL__"; fi\n'
+                ),
+                "expected exactly 1 checkout link line",
+            ),
+            (
+                "middle",
+                (
+                    '    if [ -t 1 ]; then echo "Overnight MacBook runs? __BUY_URL__"; fi\n'
+                    '    echo "  trailing summary line after link"\n'
+                ),
+                "last non-empty line",
+            ),
+        )
+        for label, tail, expected_msg in cases:
+            with self.subTest(case=label):
+                audit_body = (
+                    '    printf "\\r\\033[2KScanning 62/100 session logs (62%% · ~15s left · 16.4 GB)..." >&2\n'
+                    '    printf "\\r\\033[2K" >&2\n'
+                    '    echo "ward audit · last 7 days · 1 sessions · 2 agent actions"\n'
+                    '    echo "Read-only. Nothing left this Mac."\n'
+                    '    echo "  x 1 agent actions that named a secret file"\n'
+                    '    echo "  ! 1 destructive commands"\n'
+                    f"{tail}"
+                )
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-ux-link-{label}-") as td:
+                    res = self._run_walk(pathlib.Path(td), audit_body=audit_body)
+                    self.assertNotEqual(res.returncode, 0, msg=f"case={label} expected FAIL: {res.stdout!r}")
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertIn("value", lines, msg=f"stdout={res.stdout!r}")
+                    self.assertTrue(lines["value"].startswith("FAIL\tvalue\t"), msg=lines["value"])
+                    self.assertIn(expected_msg, lines["value"])
+
+    def test_brew_and_curl_paths_run_audit_on_stdout_pty_without_ci_or_no_tips(self) -> None:
+        for method in ("brew", "curl"):
+            with self.subTest(install_method=method):
+                with tempfile.TemporaryDirectory(prefix=f"ward-test-ux-tty-{method}-") as td:
+                    tmp = pathlib.Path(td)
+                    landing_page = tmp / "landing.html"
+                    landing_page.write_text(LANDING_HTML, encoding="utf-8")
+                    buy_dir = tmp / "buy"
+                    buy_dir.mkdir()
+                    buy_page = buy_dir / "index.html"
+                    buy_page.write_text(BUY_HTML, encoding="utf-8")
+                    shot_dir = tmp / "shots"
+                    caller_home = tmp / "caller-home"
+                    caller_home.mkdir()
+                    empty_home = tmp / "empty-home"
+                    empty_home.mkdir()
+                    brew_prefix = tmp / "homebrew"
+                    brew_prefix.mkdir()
+
+                    browser = _make_exec(
+                        tmp / "mock-browser.py",
+                        f"""#!{sys.executable}
+import pathlib, sys
+for a in sys.argv[1:]:
+    if a.startswith("--screenshot="):
+        pathlib.Path(a.split("=", 1)[1]).write_bytes({VALID_PNG!r})
+""",
+                    )
+                    ward_payload = _make_exec(
+                        tmp / "payload-ward.sh",
+                        f"""#!/bin/sh
+set -eu
+case "$*" in
+  *--version*)
+    echo "ward 0.1.71-test"
+    ;;
+  *not-a-command*)
+    echo "ward: unknown command 'not-a-command'" >&2
+    echo "Usage: ward audit [--days N] [--since-last] [--share] [--json]"
+    exit 2
+    ;;
+  *--since-last*--json*)
+    cp="$HOME/.local/state/ward/last-audit.json"
+    mkdir -p "$(dirname "$cp")"
+    if [ -f "$cp" ]; then
+      prev='"2026-12-20T01:00:00Z"'
+      iso="2026-12-20T01:00:05Z"
+    else
+      prev="null"
+      iso="2026-12-20T01:00:00Z"
+    fi
+    printf '{{"iso":"%s"}}\n' "$iso" > "$cp"
+    printf '{{"sessions":1,"counts":{{"secret_files":1,"destructive":1}},"since_last":true,"previous_check":%s,"new_risks":2,"days_checked_7d":1}}\n' "$prev"
+    ;;
+  *--json*)
+    printf '{{"sessions":1,"counts":{{"secret_files":1,"destructive":1}}}}\n'
+    ;;
+  *--days*)
+    echo "ward audit · last 7 days · no Claude Code or Codex sessions found"
+    if [ -f "$HOME/.claude/projects/bad/broken.jsonl" ]; then
+      echo "Note: skipped 1 malformed JSONL line while reading session logs."
+    fi
+    ;;
+  *)
+    echo "Scanning 1 session logs..." >&2
+    echo "ward audit · last 7 days · 1 sessions · 2 agent actions"
+    echo "Read-only. Nothing left this Mac."
+    echo "  x 1 agent actions that named a secret file"
+    echo "  ! 1 destructive commands"
+    if [ -t 1 ] && [ -z "${{CI:-}}" ] && [ -z "${{WARD_NO_TIPS:-}}" ]; then
+      echo "Overnight MacBook runs? {buy_page.as_uri()}"
+    fi
+    ;;
+esac
+""",
+                    )
+                    bin_dir = tmp / "bin"
+                    bin_dir.mkdir()
+                    _make_exec(
+                        bin_dir / "brew",
+                        f"""#!/bin/sh
+set -eu
+case "${{1:-}}" in
+  install)
+    mkdir -p "{brew_prefix}/bin"
+    cp "{ward_payload}" "{brew_prefix}/bin/ward"
+    chmod +x "{brew_prefix}/bin/ward"
+    echo "==> Pouring ward--0.1.71.arm64.bottle.tar.gz"
+    ;;
+  --prefix)
+    printf '%s\n' "{brew_prefix}"
+    ;;
+esac
+""",
+                    )
+                    fake_install_sh = tmp / "fake-install.sh"
+                    fake_install_sh.write_text(
+                        f"""#!/bin/sh
+set -eu
+mkdir -p "$HOME/.local/bin"
+cp "{ward_payload}" "$HOME/.local/bin/ward"
+chmod +x "$HOME/.local/bin/ward"
+echo "ward installed: $HOME/.local/bin/ward"
+if [ "${{WARD_SKIP_AUDIT:-0}}" != "1" ]; then
+  "$HOME/.local/bin/ward" audit
+fi
+""",
+                        encoding="utf-8",
+                    )
+                    _make_exec(
+                        bin_dir / "curl",
+                        f'#!/bin/sh\nset -eu\ncat "{fake_install_sh}"\n',
+                    )
+
+                    env = dict(os.environ)
+                    env["HOME"] = str(caller_home)
+                    env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+                    env["WARD_WALK_REPO_URL"] = landing_page.as_uri()
+                    env["WARD_WALK_BROWSER"] = str(browser)
+                    env["WARD_WALK_SHOT_DIR"] = str(shot_dir)
+                    env["WARD_WALK_ALLOW_LOCAL_URLS"] = "1"
+                    env["WARD_WALK_SESSION_HOME"] = str(empty_home)
+                    env["WARD_WALK_INSTALL_METHOD"] = method
+                    env["WARD_WALK_MAX_INSTALL_FIRST_OUTPUT_MS"] = "5000"
+                    env["WARD_WALK_MAX_AUDIT_FIRST_OUTPUT_MS"] = "5000"
+                    env["CI"] = "1"
+                    env["WARD_NO_TIPS"] = "1"
+                    env.pop("WARD_BIN", None)
+                    env.pop("WARD_WALK_LANDING_ONLY", None)
+                    env.pop("WARD_WALK_BREW_WARD_BIN", None)
+
+                    res = subprocess.run(
+                        [sys.executable, str(WALK_SCRIPT)],
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=test_timeout(),
+                    )
+                    self.assertEqual(res.returncode, 0, msg=f"method={method} stdout={res.stdout!r} stderr={res.stderr!r}")
+                    lines = _extract_step_lines(res.stdout)
+                    self.assertTrue(lines["value"].startswith("OK\tvalue\t"), msg=lines["value"])
 
     def test_walk_subprocess_and_wait_receive_env_timeout_table(self) -> None:
         def invoke_walk() -> None:

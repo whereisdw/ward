@@ -38,7 +38,8 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DEFAULT_MAX_INSTALL_FIRST_OUTPUT_MS = 2000
 DEFAULT_MAX_BREW_INSTALL_FIRST_OUTPUT_MS = 10000
 DEFAULT_MAX_AUDIT_FIRST_OUTPUT_MS = 100
-DEFAULT_MAX_CHECKOUT_LINK_LINE = 15
+AUDIT_TIP_SUPPRESSOR_ENV_KEYS = ("CI", "WARD_NO_TIPS")
+AUDIT_EXAMPLE_LINE_RE = re.compile(r"\d{4}-\d{2}-\d{2}\s{2,}(?:Claude Code|Codex)\s")
 # Must equal NON_TTY_PROGRESS_INTERVAL_MS in src/main.rs (checked by test_walk_scan_rate.py).
 NON_TTY_PROGRESS_INTERVAL_MS = 2000
 DEFAULT_SHOT_TIMEOUT = 30.0
@@ -1125,43 +1126,61 @@ def has_local_sessions(home_dir: pathlib.Path) -> bool:
     return False
 
 
+def sanitize_audit_env(env: Mapping[str, str]) -> dict[str, str]:
+    cleaned = dict(env)
+    for key in AUDIT_TIP_SUPPRESSOR_ENV_KEYS:
+        cleaned.pop(key, None)
+    return cleaned
+
+
 def run_with_first_output(
     cmd: list[str],
     env: dict[str, str],
     timeout: float,
     *,
+    stdout_pty: bool = False,
     stderr_pty: bool = False,
 ) -> tuple[int, str, str, int]:
     t_start = time.monotonic()
-    pty_master: int | None = None
-    pty_slave: int | None = None
-    if stderr_pty:
-        pty_master, pty_slave = pty.openpty()
+    out_pty_master: int | None = None
+    out_pty_slave: int | None = None
+    err_pty_master: int | None = None
+    err_pty_slave: int | None = None
     try:
+        if stdout_pty:
+            out_pty_master, out_pty_slave = pty.openpty()
+        if stderr_pty:
+            err_pty_master, err_pty_slave = pty.openpty()
         proc = subprocess.Popen(
             cmd,
             env=env,
-            stdout=subprocess.PIPE,
-            stderr=pty_slave if pty_slave is not None else subprocess.PIPE,
+            stdout=out_pty_slave if out_pty_slave is not None else subprocess.PIPE,
+            stderr=err_pty_slave if err_pty_slave is not None else subprocess.PIPE,
             bufsize=0,
         )
     except Exception:
-        if pty_slave is not None:
-            os.close(pty_slave)
-        if pty_master is not None:
-            os.close(pty_master)
+        for fd in (out_pty_slave, out_pty_master, err_pty_slave, err_pty_master):
+            if fd is not None:
+                os.close(fd)
         raise
-    assert proc.stdout is not None
-    os.set_blocking(proc.stdout.fileno(), False)
-    if pty_master is not None:
-        os.set_blocking(pty_master, False)
+    if out_pty_master is not None:
+        os.set_blocking(out_pty_master, False)
+    else:
+        assert proc.stdout is not None
+        os.set_blocking(proc.stdout.fileno(), False)
+    if err_pty_master is not None:
+        os.set_blocking(err_pty_master, False)
     else:
         assert proc.stderr is not None
         os.set_blocking(proc.stderr.fileno(), False)
     sel = selectors.DefaultSelector()
-    sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
-    if pty_master is not None:
-        sel.register(pty_master, selectors.EVENT_READ, "stderr")
+    if out_pty_master is not None:
+        sel.register(out_pty_master, selectors.EVENT_READ, "stdout")
+    else:
+        assert proc.stdout is not None
+        sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
+    if err_pty_master is not None:
+        sel.register(err_pty_master, selectors.EVENT_READ, "stderr")
     else:
         assert proc.stderr is not None
         sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
@@ -1208,34 +1227,49 @@ def run_with_first_output(
                 if _drain_fd(key.fd, target):
                     sel.unregister(key.fileobj)
         rc = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
-        _drain_fd(proc.stdout.fileno(), out_chunks)
-        if pty_master is not None:
-            # Keep pty_slave open until after draining pty_master so macOS XNU
+        if out_pty_master is not None:
+            # Keep out_pty_slave open until after draining out_pty_master so macOS XNU
             # does not discard unread PTY output when the child closes the last slave fd.
-            _drain_fd(pty_master, err_chunks)
-            if pty_slave is not None:
-                os.close(pty_slave)
-                pty_slave = None
-            _drain_fd(pty_master, err_chunks)
+            _drain_fd(out_pty_master, out_chunks)
+            if out_pty_slave is not None:
+                os.close(out_pty_slave)
+                out_pty_slave = None
+            _drain_fd(out_pty_master, out_chunks)
+        elif proc.stdout is not None:
+            _drain_fd(proc.stdout.fileno(), out_chunks)
+        if err_pty_master is not None:
+            # Keep err_pty_slave open until after draining err_pty_master so macOS XNU
+            # does not discard unread PTY output when the child closes the last slave fd.
+            _drain_fd(err_pty_master, err_chunks)
+            if err_pty_slave is not None:
+                os.close(err_pty_slave)
+                err_pty_slave = None
+            _drain_fd(err_pty_master, err_chunks)
         elif proc.stderr is not None:
             _drain_fd(proc.stderr.fileno(), err_chunks)
     finally:
         sel.close()
-        proc.stdout.close()
-        if pty_slave is not None:
-            os.close(pty_slave)
-        if pty_master is not None:
-            os.close(pty_master)
+        if out_pty_slave is not None:
+            os.close(out_pty_slave)
+        if out_pty_master is not None:
+            os.close(out_pty_master)
+        elif proc.stdout is not None:
+            proc.stdout.close()
+        if err_pty_slave is not None:
+            os.close(err_pty_slave)
+        if err_pty_master is not None:
+            os.close(err_pty_master)
         elif proc.stderr is not None:
             proc.stderr.close()
     if first_output_ms is None:
         first_output_ms = int((time.monotonic() - t_start) * 1000)
-    return (
-        rc,
-        b"".join(out_chunks).decode("utf-8", errors="replace"),
-        b"".join(err_chunks).decode("utf-8", errors="replace"),
-        first_output_ms,
-    )
+    out_text = b"".join(out_chunks).decode("utf-8", errors="replace")
+    err_text = b"".join(err_chunks).decode("utf-8", errors="replace")
+    if stdout_pty:
+        out_text = out_text.replace("\r\n", "\n")
+    if stderr_pty:
+        err_text = err_text.replace("\r\n", "\n")
+    return (rc, out_text, err_text, first_output_ms)
 
 
 def parse_progress_lines(raw: str) -> list[str]:
@@ -1339,13 +1373,34 @@ def extract_wait_progress_lines(raw: str) -> list[str]:
     return other_lines
 
 
-def find_checkout_url_line(output: str, url_pat: str) -> tuple[str | None, int | None]:
-    """Return (url, 1-based line number) of the first checkout URL in output."""
-    for lineno, line in enumerate(output.splitlines(), start=1):
-        m = re.search(url_pat, line)
+def validate_checkout_url_line(output: str, url_pat: str) -> tuple[str | None, str | None]:
+    """Require exactly one checkout link line, and require it to be the last non-empty line."""
+    nonempty_lines: list[tuple[int, str]] = []
+    for lineno, raw_line in enumerate(output.replace("\r\n", "\n").splitlines(), start=1):
+        clean_line = ANSI_CSI_RE.sub("", raw_line).strip()
+        if clean_line:
+            nonempty_lines.append((lineno, clean_line))
+    matches: list[tuple[int, str]] = []
+    for lineno, clean_line in nonempty_lines:
+        # Dated example lines quote the user's own past commands, which may mention the same site.
+        if AUDIT_EXAMPLE_LINE_RE.match(clean_line):
+            continue
+        m = re.search(url_pat, clean_line)
         if m:
-            return m.group(0), lineno
-    return None, None
+            matches.append((lineno, m.group(0)))
+    if not matches:
+        return None, "ward audit output missing shared-wallet (Lidnight) URL"
+    if len(matches) > 1:
+        found_lines = ", ".join(str(lineno) for lineno, _ in matches)
+        return None, f"expected exactly 1 checkout link line, found {len(matches)} (lines {found_lines})"
+    match_lineno, url = matches[0]
+    last_lineno = nonempty_lines[-1][0]
+    if match_lineno != last_lineno:
+        return (
+            None,
+            f"checkout link must be on the last non-empty line (found on line {match_lineno}, last non-empty line is {last_lineno})",
+        )
+    return url, None
 
 
 def count_scanning_lines(lines: list[str]) -> int:
@@ -1557,8 +1612,15 @@ def main() -> None:
         session_mode = "real" if use_real else "sample"
         if not use_real:
             ensure_sample_session()
-        audit_env = dict(os.environ)
+        audit_env = sanitize_audit_env(os.environ)
         audit_env["HOME"] = str(session_home) if use_real else tmp
+
+        local_http_pat = "http" + r"://(?:127\.0\.0\.1|localhost)(?::\d+)?"
+        url_pat = (
+            rf"(?:https://lidnight\.app|file://|{local_http_pat})[^\s)]*"
+            if os.environ.get("WARD_WALK_ALLOW_LOCAL_URLS") == "1"
+            else r"https://lidnight\.app[^\s)]*"
+        )
 
         candidate = os.environ.get("WARD_BIN")
         audit_timeout = _audit_timeout()
@@ -1585,6 +1647,7 @@ def main() -> None:
                     [str(target_bin), "audit"],
                     audit_env,
                     audit_timeout,
+                    stdout_pty=True,
                     stderr_pty=True,
                 )
                 audit_elapsed_ms += int((time.monotonic() - t_audit) * 1000)
@@ -1720,6 +1783,15 @@ def main() -> None:
                             "ward audit output missing read-only promise or expected findings",
                             ok=False,
                         )
+                    b_pricing_url, b_link_err = validate_checkout_url_line(b_audit_out, url_pat)
+                    if b_pricing_url is None:
+                        emit(
+                            "brew-install",
+                            b_ms,
+                            2,
+                            b_link_err or "ward audit output missing shared-wallet (Lidnight) URL",
+                            ok=False,
+                        )
                     emit(
                         "brew-install",
                         b_ms,
@@ -1730,7 +1802,7 @@ def main() -> None:
                     audit_elapsed_ms = 0
 
                 log_self_download("install.sh")
-                install_env = dict(env)
+                install_env = sanitize_audit_env(env)
                 if use_real:
                     install_env["WARD_SKIP_AUDIT"] = "1"
                 t_install = time.monotonic()
@@ -1738,6 +1810,8 @@ def main() -> None:
                     ["sh", "-c", f"curl -fsSL {INSTALL_URL} | sh"],
                     install_env,
                     60,
+                    stdout_pty=True,
+                    stderr_pty=True,
                 )
                 if not use_real:
                     # install.sh runs the audit itself here, so its progress lines span this call.
@@ -1813,23 +1887,9 @@ def main() -> None:
             ver = subprocess.run([str(ward_bin), "--version"], env=env, capture_output=True, text=True, timeout=15)
         if "Read-only. Nothing left this Mac." not in out or "secret file" not in out or "destructive" not in out:
             emit("value", ms, value_touches, "ward audit output missing read-only promise or expected findings", ok=False)
-        local_http_pat = "http" + r"://(?:127\.0\.0\.1|localhost)(?::\d+)?"
-        url_pat = (
-            rf"(?:https://lidnight\.app|file://|{local_http_pat})[^\s)]*"
-            if os.environ.get("WARD_WALK_ALLOW_LOCAL_URLS") == "1"
-            else r"https://lidnight\.app[^\s)]*"
-        )
-        pricing_url, checkout_line = find_checkout_url_line(out, url_pat)
-        if pricing_url is None or checkout_line is None:
-            emit("value", ms, value_touches, "ward audit output missing shared-wallet (Lidnight) URL", ok=False)
-        if checkout_line > DEFAULT_MAX_CHECKOUT_LINK_LINE:
-            emit(
-                "value",
-                ms,
-                value_touches,
-                f"checkout link appears on line {checkout_line} (> {DEFAULT_MAX_CHECKOUT_LINK_LINE}), below the fold",
-                ok=False,
-            )
+        pricing_url, link_err = validate_checkout_url_line(out, url_pat)
+        if pricing_url is None:
+            emit("value", ms, value_touches, link_err or "ward audit output missing shared-wallet (Lidnight) URL", ok=False)
         t_shot = time.monotonic()
         try:
             wait_shot = capture_value_wait_screenshot(

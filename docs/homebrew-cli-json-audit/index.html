@@ -366,10 +366,10 @@
       </section>
 
       <section id="json-schema">
-        <h2>Exact <code>ward audit <span class="flag">--json</span></code> output schema (v0.1.73)</h2>
+        <h2>Exact <code>ward audit <span class="flag">--json</span></code> output schema (v0.1.74)</h2>
         <p>Running <code>ward audit <span class="flag">--json</span></code> prints a single JSON object with exact count summaries and no raw secrets or private file paths:</p>
         <pre><code class="language-json">{
-  "version": "0.1.73",
+  "version": "0.1.74",
   "days": 7,
   "sessions": 12,
   "actions": {
@@ -387,7 +387,7 @@
   "skipped_lines": 0
 }</code></pre>
         <ul>
-          <li><code>version</code> — installed <code>ward</code> release version string (e.g., <code>"0.1.73"</code>).</li>
+          <li><code>version</code> — installed <code>ward</code> release version string (e.g., <code>"0.1.74"</code>).</li>
           <li><code>days</code> — lookback window in days (default <code>7</code>, or the value passed to <code><span class="flag">--days</span></code>).</li>
           <li><code>sessions</code> — total Claude Code and Codex sessions scanned in the window.</li>
           <li><code>actions</code> — total tool actions inspected per agent: <code>claude_code</code> and <code>codex</code>.</li>
@@ -398,7 +398,7 @@
         </ul>
         <p>When you add <code><span class="flag">--since-last</span></code> (<code>ward audit <span class="flag">--since-last</span> <span class="flag">--json</span></code>), six additional top-level fields are appended to the same JSON object:</p>
         <pre><code class="language-json">{
-  "version": "0.1.73",
+  "version": "0.1.74",
   "days": 7,
   "sessions": 4,
   "actions": {

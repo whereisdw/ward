@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Install ward-audit via cargo binstall on Apple Silicon macOS — ward</title>
-  <meta name="description" content="Install the prebuilt v0.1.73 Apple Silicon ward binary via cargo binstall ward-audit (crates.io) or Homebrew, and run read-only local audits of Claude Code and Codex session logs with [masked] secrets, zero network calls, and zero telemetry.">
+  <meta name="description" content="Install the prebuilt v0.1.74 Apple Silicon ward binary via cargo binstall ward-audit (crates.io) or Homebrew, and run read-only local audits of Claude Code and Codex session logs with [masked] secrets, zero network calls, and zero telemetry.">
   <link rel="canonical" href="https://whereisdw.github.io/ward/cargo-binstall-rust-ai-agent-audit/">
   <link rel="alternate" type="text/plain" href="../llms.txt" title="LLMs summary">
   <link rel="icon" type="image/svg+xml" href="../favicon.svg">
@@ -28,7 +28,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "Install ward-audit via cargo binstall on Apple Silicon macOS",
-    "description": "Source-verified guide to Cargo.toml [package.metadata.binstall] and the crates.io ward-audit package for fetching the prebuilt v0.1.73 Apple Silicon macOS binary with cargo binstall ward-audit, alongside Homebrew, curl, mise, and cargo install --git for Intel Mac and Linux.",
+    "description": "Source-verified guide to Cargo.toml [package.metadata.binstall] and the crates.io ward-audit package for fetching the prebuilt v0.1.74 Apple Silicon macOS binary with cargo binstall ward-audit, alongside Homebrew, curl, mise, and cargo install --git for Intel Mac and Linux.",
     "url": "https://whereisdw.github.io/ward/cargo-binstall-rust-ai-agent-audit/",
     "mainEntityOfPage": "https://whereisdw.github.io/ward/cargo-binstall-rust-ai-agent-audit/",
     "image": "https://whereisdw.github.io/ward/og-card.png",
@@ -78,7 +78,7 @@
         "name": "How does cargo binstall ward-audit fetch the prebuilt Apple Silicon binary?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Cargo.toml defines [package.metadata.binstall] with disabled-strategies = [\"quick-install\"] and an aarch64-apple-darwin override pointing pkg-url at { repo }/releases/download/v{ version }/ward-darwin-arm64.tar.gz with pkg-fmt = \"tgz\" and bin-dir = \"{ bin }{ binary-ext }\". Running cargo binstall ward-audit on Apple Silicon macOS downloads that official v0.1.73 GitHub release archive and installs the ward binary into ~/.cargo/bin/ward without compiling from source."
+          "text": "Cargo.toml defines [package.metadata.binstall] with disabled-strategies = [\"quick-install\"] and an aarch64-apple-darwin override pointing pkg-url at { repo }/releases/download/v{ version }/ward-darwin-arm64.tar.gz with pkg-fmt = \"tgz\" and bin-dir = \"{ bin }{ binary-ext }\". Running cargo binstall ward-audit on Apple Silicon macOS downloads that official v0.1.74 GitHub release archive and installs the ward binary into ~/.cargo/bin/ward without compiling from source."
         }
       },
       {
@@ -86,7 +86,7 @@
         "name": "What should Intel Mac and Linux users run instead of cargo binstall ward-audit?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Prebuilt release binaries target Apple Silicon macOS (aarch64-apple-darwin) only. On Intel Mac, Linux, or any other platform with a Rust toolchain, build directly from source with cargo install --git https://github.com/whereisdw/ward (or pin the release with cargo install --git https://github.com/whereisdw/ward --tag v0.1.73 --locked). The installed binary is still ~/.cargo/bin/ward."
+          "text": "Prebuilt release binaries target Apple Silicon macOS (aarch64-apple-darwin) only. On Intel Mac, Linux, or any other platform with a Rust toolchain, build directly from source with cargo install --git https://github.com/whereisdw/ward (or pin the release with cargo install --git https://github.com/whereisdw/ward --tag v0.1.74 --locked). The installed binary is still ~/.cargo/bin/ward."
         }
       },
       {
@@ -335,12 +335,12 @@
     <article>
       <h1>Install <code>ward-audit</code> via <code>cargo binstall</code> on Apple Silicon macOS</h1>
       <p class="lead">
-        Install the prebuilt <code>v0.1.73</code> Apple Silicon macOS binary directly from the <a href="https://crates.io/crates/ward-audit"><code>ward-audit</code> crates.io package</a> using <code>cargo binstall ward-audit</code> — powered by <code>Cargo.toml</code> <code>[package.metadata.binstall]</code> — then audit local Claude Code and OpenAI Codex CLI session logs offline with <code>[masked]</code> secrets, zero network calls, and zero telemetry.
+        Install the prebuilt <code>v0.1.74</code> Apple Silicon macOS binary directly from the <a href="https://crates.io/crates/ward-audit"><code>ward-audit</code> crates.io package</a> using <code>cargo binstall ward-audit</code> — powered by <code>Cargo.toml</code> <code>[package.metadata.binstall]</code> — then audit local Claude Code and OpenAI Codex CLI session logs offline with <code>[masked]</code> secrets, zero network calls, and zero telemetry.
       </p>
 
       <section id="install">
         <h2>Install via <code>cargo binstall</code>, Homebrew, <code>curl</code>, <code>mise</code>, or Cargo</h2>
-        <p><strong>Apple Silicon macOS via <code>cargo-binstall</code> (prebuilt <code>aarch64-apple-darwin</code> archive, no local compile):</strong> installs <code>~/.cargo/bin/ward</code> from the official <code>v0.1.73</code> GitHub release tarball without editing <code>~/.zshrc</code>:</p>
+        <p><strong>Apple Silicon macOS via <code>cargo-binstall</code> (prebuilt <code>aarch64-apple-darwin</code> archive, no local compile):</strong> installs <code>~/.cargo/bin/ward</code> from the official <code>v0.1.74</code> GitHub release tarball without editing <code>~/.zshrc</code>:</p>
         <div class="cmd-box"><pre><code>cargo binstall ward-audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Homebrew (Apple Silicon Macs only — recommended if you do not use <code>cargo-binstall</code>; formula verifies SHA-256)</strong> — <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next (see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>):</p>
         <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward
@@ -349,8 +349,8 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <div class="cmd-box"><pre><code>curl -fsSL https://github.com/whereisdw/ward/releases/latest/download/install.sh | sh</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Or install via <strong>mise</strong> on Apple Silicon macOS (<code>mise 2026.12.18+</code> / <code>aqua-registry v4.611.0</code>; <code>mise use <span class="flag">-g</span></code> adds a tool entry to <code>~/.config/mise/config.toml</code>; see the <a href="../mise-aqua-ai-agent-audit/">mise &amp; Aqua guide</a>):</p>
         <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
-        <p><strong>Intel Mac, Linux, or any platform with Rust (build from source, pinned <code>v0.1.73</code> tag + lockfile):</strong> prebuilt release archives target Apple Silicon macOS only, so Intel Mac and Linux users compile directly from the MIT repository into <code>~/.cargo/bin/ward</code> (see the <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac Cargo guide</a>):</p>
-        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward --tag v0.1.73 --locked</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p><strong>Intel Mac, Linux, or any platform with Rust (build from source, pinned <code>v0.1.74</code> tag + lockfile):</strong> prebuilt release archives target Apple Silicon macOS only, so Intel Mac and Linux users compile directly from the MIT repository into <code>~/.cargo/bin/ward</code> (see the <a href="../linux-intel-mac-cargo-audit/">Linux &amp; Intel Mac Cargo guide</a>):</p>
+        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward --tag v0.1.74 --locked</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Or build the latest <code>main</code> branch from source with Cargo:</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Raycast extension (macOS)</strong> — both <code>cargo binstall ward-audit</code> and <code>cargo install <span class="flag">--git</span></code> place the binary at <code>~/.cargo/bin/ward</code>, which the official <a href="https://raycast.com/dawon_lee/ward-audit">Raycast Store</a> extension detects automatically (Homebrew and <code>curl</code> are detected automatically too; only <code>mise</code> installs need a symlink to <code>~/.local/bin/ward</code>). If <code>ward</code> is missing on first run, it opens a guided setup view instead of a raw <code>ENOENT</code> error (see the <a href="../raycast-ai-agent-audit/">Raycast guide</a>).</p>
@@ -362,7 +362,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
       <section id="binstall-metadata">
         <h2>How <code>Cargo.toml</code> <code>[package.metadata.binstall]</code> works</h2>
         <p>
-          The crates.io package name is <code>ward-audit</code> (<code>v0.1.73</code>, Rust <code>edition = "2024"</code>, MIT license) and its binary target is <code>[[bin]] name = "ward"</code> (<code>src/main.rs</code>), so the CLI command is always <code>ward</code>. In <code>Cargo.toml</code>:
+          The crates.io package name is <code>ward-audit</code> (<code>v0.1.74</code>, Rust <code>edition = "2024"</code>, MIT license) and its binary target is <code>[[bin]] name = "ward"</code> (<code>src/main.rs</code>), so the CLI command is always <code>ward</code>. In <code>Cargo.toml</code>:
         </p>
         <ul>
           <li><strong>Disabled third-party quick-install:</strong> <code>[package.metadata.binstall]</code> sets <code>disabled-strategies = ["quick-install"]</code> so <code>cargo-binstall</code> only fetches the official release asset defined in the manifest.</li>
@@ -410,9 +410,9 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
       <section id="faq">
         <h2>Frequently asked questions</h2>
         <p><strong>How does cargo binstall ward-audit fetch the prebuilt Apple Silicon binary?</strong><br>
-        <code>Cargo.toml</code> defines <code>[package.metadata.binstall]</code> with <code>disabled-strategies = ["quick-install"]</code> and an <code>aarch64-apple-darwin</code> override pointing <code>pkg-url</code> at <code>{ repo }/releases/download/v{ version }/ward-darwin-arm64.tar.gz</code> with <code>pkg-fmt = "tgz"</code> and <code>bin-dir = "{ bin }{ binary-ext }"</code>. Running <code>cargo binstall ward-audit</code> on Apple Silicon macOS downloads that official <code>v0.1.73</code> GitHub release archive and installs the <code>ward</code> binary into <code>~/.cargo/bin/ward</code> without compiling from source.</p>
+        <code>Cargo.toml</code> defines <code>[package.metadata.binstall]</code> with <code>disabled-strategies = ["quick-install"]</code> and an <code>aarch64-apple-darwin</code> override pointing <code>pkg-url</code> at <code>{ repo }/releases/download/v{ version }/ward-darwin-arm64.tar.gz</code> with <code>pkg-fmt = "tgz"</code> and <code>bin-dir = "{ bin }{ binary-ext }"</code>. Running <code>cargo binstall ward-audit</code> on Apple Silicon macOS downloads that official <code>v0.1.74</code> GitHub release archive and installs the <code>ward</code> binary into <code>~/.cargo/bin/ward</code> without compiling from source.</p>
         <p><strong>What should Intel Mac and Linux users run instead of cargo binstall ward-audit?</strong><br>
-        Prebuilt release binaries target Apple Silicon macOS (<code>aarch64-apple-darwin</code>) only. On Intel Mac, Linux, or any other platform with a Rust toolchain, build directly from source with <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code> (or pin the release with <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward <span class="flag">--tag</span> v0.1.73 <span class="flag">--locked</span></code>). The installed binary is still <code>~/.cargo/bin/ward</code>.</p>
+        Prebuilt release binaries target Apple Silicon macOS (<code>aarch64-apple-darwin</code>) only. On Intel Mac, Linux, or any other platform with a Rust toolchain, build directly from source with <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code> (or pin the release with <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward <span class="flag">--tag</span> v0.1.74 <span class="flag">--locked</span></code>). The installed binary is still <code>~/.cargo/bin/ward</code>.</p>
         <p><strong>Does ward audit make network calls or send telemetry after installing from crates.io?</strong><br>
         No. <code>Cargo.toml</code> depends only on <code>rayon</code>, <code>regex</code>, and <code>serde_json</code> (zero HTTP or telemetry crates). Plain <code>ward audit</code> is read-only during a scan with zero network calls and zero telemetry, and every detected API key or private key in <code>~/.claude/projects/**/*.jsonl</code> or <code>~/.codex/sessions/**/*.jsonl</code> is printed as <code>[masked]</code>.</p>
         <p><strong>What local files are written during cargo binstall, Homebrew, curl, mise, or <span class="flag">--since-last</span>?</strong><br>

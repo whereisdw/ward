@@ -6424,6 +6424,7 @@ fn main() {
                 print!("{rules_block}");
             }
             println!();
+            emit_lidnight_tip_if_eligible(now_secs, json, share);
             return;
         }
     } else {
@@ -6440,6 +6441,7 @@ fn main() {
                 println!("{}", checkpoint_empty_baseline_line(sp, res));
             }
             println!("Older history? Try: ward audit --days 365\n");
+            emit_lidnight_tip_if_eligible(now_secs, json, share);
             return;
         }
         println!(
@@ -6463,6 +6465,78 @@ fn main() {
         }
     }
     print!("{}", format_audit_body(&hits, total.hosts.len(), &rules_hits, days, prev.is_some()));
+    emit_lidnight_tip_if_eligible(now_secs, json, share);
+}
+
+const LIDNIGHT_BUY_URL: &str = "https://lidnight.app/en/buy/?from=ward-audit";
+// 2027-01-16 17:00 KST == 2027-01-16 08:00:00 UTC
+const LIDNIGHT_HALF_PRICE_END_UTC_SECS: u64 = 1_800_086_400;
+
+fn env_flag_enabled(val: Option<&str>) -> bool {
+    match val.map(str::trim) {
+        None | Some("") => false,
+        Some(v) => !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"),
+    }
+}
+
+fn is_ci_env_with<F>(mut get_env: F) -> bool
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    const CI_VARS: [&str; 9] = [
+        "CI",
+        "GITHUB_ACTIONS",
+        "GITLAB_CI",
+        "CIRCLECI",
+        "TRAVIS",
+        "BUILDKITE",
+        "JENKINS_URL",
+        "TEAMCITY_VERSION",
+        "TF_BUILD",
+    ];
+    CI_VARS.iter().any(|k| env_flag_enabled(get_env(k).as_deref()))
+}
+
+fn format_lidnight_tip(now_secs: u64) -> String {
+    if now_secs < LIDNIGHT_HALF_PRICE_END_UTC_SECS {
+        format!(
+            "Tip: ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase; half price until Jan 16, 2027, 08:00 UTC): {LIDNIGHT_BUY_URL} (set WARD_NO_TIPS=1 to hide)"
+        )
+    } else {
+        format!(
+            "Tip: ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed (one-time purchase): {LIDNIGHT_BUY_URL} (set WARD_NO_TIPS=1 to hide)"
+        )
+    }
+}
+
+fn maybe_lidnight_tip_with(
+    now_secs: u64,
+    json: bool,
+    share: bool,
+    stdout_is_tty: bool,
+    is_ci: bool,
+    no_tips: bool,
+) -> Option<String> {
+    if json || share || !stdout_is_tty || is_ci || no_tips {
+        return None;
+    }
+    Some(format_lidnight_tip(now_secs))
+}
+
+fn emit_lidnight_tip_if_eligible(now_secs: u64, json: bool, share: bool) {
+    let stdout_is_tty = std::io::stdout().is_terminal();
+    let is_ci = is_ci_env_with(|k| std::env::var(k).ok());
+    let no_tips = env_flag_enabled(std::env::var("WARD_NO_TIPS").ok().as_deref());
+    if let Some(tip) = maybe_lidnight_tip_with(
+        now_secs,
+        json,
+        share,
+        stdout_is_tty,
+        is_ci,
+        no_tips,
+    ) {
+        println!("{tip}\n");
+    }
 }
 
 fn format_audit_body(hits: &[Hit], total_hosts: usize, rules_hits: &[Hit], days: u64, is_since_last_delta: bool) -> String {
@@ -6475,7 +6549,6 @@ fn format_audit_body(hits: &[Hit], total_hosts: usize, rules_hits: &[Hit], days:
         let _ = writeln!(out, "  {mark} {:>6}  {:<40} ({}{extra})", thousands(c), k.label(), k.hint());
     }
     let _ = writeln!(out, "\nDaily check: run `ward audit --since-last` tomorrow to see only new risks since today.");
-    let _ = writeln!(out, "ward is free (MIT). For overnight MacBook runs, our separate Mac app Lidnight Pro keeps your Mac awake with the lid closed ($9.99 one-time purchase): https://lidnight.app/en/buy/?from=ward-audit");
     for k in Kind::ALL {
         let mut grouped: Vec<(&Hit, usize)> = Vec::new();
         let mut index_by_key: HashMap<(&str, &str), usize> = HashMap::new();
@@ -8635,7 +8708,7 @@ mod tests {
         assert!(tty_out.contains("\r\x1b[2KScanning 60% · ~4s left · 6/10 session logs"), "got: {tty_out:?}");
         assert!(tty_out.ends_with("\r\x1b[2K"), "TTY completion must clear progress line: {tty_out:?}");
 
-        // 3) Checkout link appears right after the 4 summary rows and above the latest examples (above the fold).
+        // 3) Lidnight tip is no longer embedded mid-body; it is emitted once at the end of interactive output.
         let mut hits = Vec::new();
         for k in Kind::ALL {
             for i in 0..EXAMPLES {
@@ -8648,33 +8721,18 @@ mod tests {
             }
         }
         let body = format_audit_body(&hits, 3, &[], DEFAULT_DAYS, false);
-        let lines: Vec<&str> = body.lines().collect();
-        let checkout_idx = lines
-            .iter()
-            .position(|l| l.contains("https://lidnight.app/en/buy/?from=ward-audit"))
-            .expect("audit output must include Lidnight Pro checkout link");
-        let first_example_idx = lines
-            .iter()
-            .position(|l| l.contains(" — latest "))
-            .expect("audit output must include latest examples");
         assert!(
-            checkout_idx < first_example_idx,
-            "checkout link (line {checkout_idx}) must appear above latest examples (line {first_example_idx})\n{body}"
+            !body.contains("lidnight.app"),
+            "audit body must not embed Lidnight link mid-body:\n{body}"
         );
-        assert!(
-            checkout_idx <= 7,
-            "checkout link should appear within top lines of audit body (got line {checkout_idx})\n{body}"
-        );
-        assert!(
-            lines[checkout_idx].contains("separate Mac app Lidnight Pro"),
-            "ward-0088 wording must stay intact: {}",
-            lines[checkout_idx]
-        );
-        assert!(
-            lines[checkout_idx].contains("($9.99 one-time purchase)"),
-            "ward-0376 checkout price disclosure must show ($9.99 one-time purchase): {}",
-            lines[checkout_idx]
-        );
+        let tip = format_lidnight_tip(LIDNIGHT_HALF_PRICE_END_UTC_SECS - 60);
+        let combined = format!("{body}{tip}\n\n");
+        let non_empty: Vec<&str> = combined.lines().filter(|l| !l.trim().is_empty()).collect();
+        let last_line = *non_empty.last().expect("expected non-empty output");
+        assert!(last_line.contains("https://lidnight.app/en/buy/?from=ward-audit"), "got: {last_line}");
+        assert!(last_line.contains("separate Mac app Lidnight Pro"), "ward-0088 wording must stay intact: {last_line}");
+        assert!(last_line.contains("WARD_NO_TIPS=1"), "tip must include opt-out hint: {last_line}");
+        assert!(!last_line.contains('$'), "tip must not disclose a price amount: {last_line}");
     }
 
     #[test]
@@ -10663,3 +10721,96 @@ fn json_output_reports_skipped_lines() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(test)]
+mod lidnight_tip_tests {
+    use super::*;
+
+    #[test]
+    fn lidnight_tip_deadline_switches_from_half_price_to_normal_without_price_or_code() {
+        assert_eq!(
+            format_utc_iso(LIDNIGHT_HALF_PRICE_END_UTC_SECS),
+            "2027-01-16T08:00:00Z",
+            "deadline must be 2027-01-16 08:00:00 UTC (17:00 KST)"
+        );
+
+        let before = format_lidnight_tip(LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1);
+        assert!(!before.contains('\n'), "tip must be a single line: {before:?}");
+        assert!(before.contains("half price until Jan 16, 2027, 08:00 UTC"), "got: {before}");
+        assert!(before.contains("one-time purchase"), "got: {before}");
+        assert!(before.contains("https://lidnight.app/en/buy/?from=ward-audit"), "got: {before}");
+        assert!(before.contains("WARD_NO_TIPS=1"), "got: {before}");
+        assert!(before.contains("free (MIT)"), "got: {before}");
+        assert!(before.contains("separate Mac app Lidnight Pro"), "got: {before}");
+        assert!(!before.contains('$'), "tip must not include any dollar amount: {before}");
+        assert!(!before.contains("9.99"), "tip must not include price: {before}");
+        assert!(!before.to_ascii_lowercase().contains("code"), "tip must not include a discount code: {before}");
+
+        for ts in [LIDNIGHT_HALF_PRICE_END_UTC_SECS, LIDNIGHT_HALF_PRICE_END_UTC_SECS + 1] {
+            let after = format_lidnight_tip(ts);
+            assert!(!after.contains('\n'), "tip must be a single line: {after:?}");
+            assert!(!after.to_ascii_lowercase().contains("half price"), "half-price wording must disappear after deadline: {after}");
+            assert!(after.contains("(one-time purchase)"), "got: {after}");
+            assert!(after.contains("https://lidnight.app/en/buy/?from=ward-audit"), "got: {after}");
+            assert!(after.contains("WARD_NO_TIPS=1"), "got: {after}");
+            assert!(after.contains("free (MIT)"), "got: {after}");
+            assert!(after.contains("separate Mac app Lidnight Pro"), "got: {after}");
+            assert!(!after.contains('$'), "tip must not include any dollar amount: {after}");
+            assert!(!after.contains("9.99"), "tip must not include price: {after}");
+            assert!(!after.to_ascii_lowercase().contains("code"), "tip must not include a discount code: {after}");
+        }
+    }
+
+    #[test]
+    fn lidnight_tip_suppressed_for_pipe_json_share_ci_and_opt_out() {
+        let before_ts = LIDNIGHT_HALF_PRICE_END_UTC_SECS - 3_600;
+
+        // Piped / non-TTY
+        assert_eq!(maybe_lidnight_tip_with(before_ts, false, false, false, false, false), None);
+        // JSON
+        assert_eq!(maybe_lidnight_tip_with(before_ts, true, false, true, false, false), None);
+        // Share
+        assert_eq!(maybe_lidnight_tip_with(before_ts, false, true, true, false, false), None);
+        // CI
+        assert_eq!(maybe_lidnight_tip_with(before_ts, false, false, true, true, false), None);
+        // WARD_NO_TIPS=1
+        assert_eq!(maybe_lidnight_tip_with(before_ts, false, false, true, false, true), None);
+
+        // Env flag & CI env detection helpers
+        assert!(env_flag_enabled(Some("1")));
+        assert!(env_flag_enabled(Some("true")));
+        assert!(env_flag_enabled(Some("YES")));
+        assert!(!env_flag_enabled(None));
+        assert!(!env_flag_enabled(Some("")));
+        assert!(!env_flag_enabled(Some("0")));
+        assert!(!env_flag_enabled(Some("false")));
+        assert!(is_ci_env_with(|k| (k == "CI").then(|| "true".to_string())));
+        assert!(is_ci_env_with(|k| (k == "GITHUB_ACTIONS").then(|| "1".to_string())));
+        assert!(!is_ci_env_with(|k| (k == "CI").then(|| "false".to_string())));
+        assert!(!is_ci_env_with(|_| None));
+    }
+
+    #[test]
+    fn lidnight_tip_emits_exactly_one_line_at_end_of_each_interactive_run() {
+        let body = format_audit_body(&[], 0, &[], DEFAULT_DAYS, false);
+        assert!(!body.contains("lidnight.app"), "audit body must not contain Lidnight link: {body}");
+
+        for ts in [LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1, LIDNIGHT_HALF_PRICE_END_UTC_SECS] {
+            let tip = maybe_lidnight_tip_with(ts, false, false, true, false, false)
+                .expect("interactive non-CI run must emit tip");
+            assert_eq!(tip.lines().count(), 1, "tip must be exactly one line: {tip:?}");
+            let full_output = format!("{body}{tip}\n\n");
+            let lidnight_lines: Vec<&str> = full_output
+                .lines()
+                .filter(|l| l.contains("lidnight.app"))
+                .collect();
+            assert_eq!(lidnight_lines.len(), 1, "expected exactly 1 Lidnight line per run: {lidnight_lines:?}");
+            let last_non_empty = full_output
+                .lines()
+                .rfind(|l| !l.trim().is_empty())
+                .expect("expected non-empty output");
+            assert_eq!(last_non_empty, tip.as_str(), "tip must be the last non-empty line");
+        }
+    }
+}
+
