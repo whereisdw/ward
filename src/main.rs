@@ -6200,7 +6200,7 @@ fn format_share_markdown(days: u64, since_last: bool, sessions: usize, actions: 
 
 const DEFAULT_DAYS: u64 = 7;
 const WIDER_HISTORY_DAYS: u64 = 30;
-const USAGE: &str = "Usage: ward audit [--days N] [--since-last] [--share [--markdown]] [--json]";
+const USAGE: &str = "Usage: ward audit [--days N] [--since-last] [--share [--markdown]] [--json] [--no-promo]";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct AuditOpts {
@@ -6209,6 +6209,7 @@ struct AuditOpts {
     share: bool,
     markdown: bool,
     since_last: bool,
+    no_promo: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6235,7 +6236,7 @@ fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
             return Err(format!("ward: unknown command '{}'. {USAGE}", first.escape_debug()));
         }
     }
-    let mut opts = AuditOpts { days: DEFAULT_DAYS, json: false, share: false, markdown: false, since_last: false };
+    let mut opts = AuditOpts { days: DEFAULT_DAYS, json: false, share: false, markdown: false, since_last: false, no_promo: false };
     let mut seen_audit = false;
     let mut i = 0;
     while i < args.len() {
@@ -6247,6 +6248,7 @@ fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
             "--share" => opts.share = true,
             "--markdown" => opts.markdown = true,
             "--since-last" => opts.since_last = true,
+            "--no-promo" => opts.no_promo = true,
             _ if arg == "--days" || arg.starts_with("--days=") => {
                 let val = if let Some(v) = arg.strip_prefix("--days=") {
                     if v.is_empty() {
@@ -6284,13 +6286,13 @@ fn skipped_lines_notice(skipped: usize) -> Option<String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let AuditOpts { days, json, share, markdown, since_last } = match parse_args(&args) {
+    let AuditOpts { days, json, share, markdown, since_last, no_promo } = match parse_args(&args) {
         Ok(Command::Version) => {
             println!("ward {VERSION}");
             return;
         }
         Ok(Command::Help) => {
-            println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\n{USAGE}\n\nRead-only by default. Reads ~/.claude/projects, ~/.claude/history.jsonl, per-project .claude/settings.local.json (from session cwd), ~/.codex/sessions, ~/.codex/history.jsonl, and ~/.codex/rules/default.rules. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets); add --markdown for a Markdown table.\n{REPO}");
+            println!("ward {VERSION} — see what your AI coding agents did on this Mac\n\n{USAGE}\n\nRead-only by default. Reads ~/.claude/projects, ~/.claude/history.jsonl, per-project .claude/settings.local.json (from session cwd), ~/.codex/sessions, ~/.codex/history.jsonl, and ~/.codex/rules/default.rules. Nothing leaves this machine.\n--since-last shows only new risks since your previous check and saves a local timestamp & counts in ~/.local/state/ward/last-audit.json.\n--share prints a 5-line shareable summary with counts and install URL only (no paths or secrets); add --markdown for a Markdown table.\n--no-promo (or WARD_NO_PROMO=1 / WARD_NO_TIPS=1) hides the interactive Lidnight tip.\n{REPO}");
             return;
         }
         Ok(Command::Audit(opts)) => opts,
@@ -6424,7 +6426,7 @@ fn main() {
                 print!("{rules_block}");
             }
             println!();
-            emit_lidnight_tip_if_eligible(now_secs, json, share);
+            emit_lidnight_tip_if_eligible(now_secs, json, share, no_promo);
             return;
         }
     } else {
@@ -6441,7 +6443,7 @@ fn main() {
                 println!("{}", checkpoint_empty_baseline_line(sp, res));
             }
             println!("Older history? Try: ward audit --days 365\n");
-            emit_lidnight_tip_if_eligible(now_secs, json, share);
+            emit_lidnight_tip_if_eligible(now_secs, json, share, no_promo);
             return;
         }
         println!(
@@ -6465,7 +6467,7 @@ fn main() {
         }
     }
     print!("{}", format_audit_body(&hits, total.hosts.len(), &rules_hits, days, prev.is_some()));
-    emit_lidnight_tip_if_eligible(now_secs, json, share);
+    emit_lidnight_tip_if_eligible(now_secs, json, share, no_promo);
 }
 
 const LIDNIGHT_BUY_URL: &str = "https://lidnight.app/en/buy/?from=ward-audit";
@@ -6523,10 +6525,22 @@ fn maybe_lidnight_tip_with(
     Some(format_lidnight_tip(now_secs))
 }
 
-fn emit_lidnight_tip_if_eligible(now_secs: u64, json: bool, share: bool) {
+fn tip_disabled_by_opt_out(
+    no_promo_flag: bool,
+    ward_no_tips: Option<&str>,
+    ward_no_promo: Option<&str>,
+) -> bool {
+    no_promo_flag || env_flag_enabled(ward_no_tips) || env_flag_enabled(ward_no_promo)
+}
+
+fn emit_lidnight_tip_if_eligible(now_secs: u64, json: bool, share: bool, no_promo: bool) {
     let stdout_is_tty = std::io::stdout().is_terminal();
     let is_ci = is_ci_env_with(|k| std::env::var(k).ok());
-    let no_tips = env_flag_enabled(std::env::var("WARD_NO_TIPS").ok().as_deref());
+    let no_tips = tip_disabled_by_opt_out(
+        no_promo,
+        std::env::var("WARD_NO_TIPS").ok().as_deref(),
+        std::env::var("WARD_NO_PROMO").ok().as_deref(),
+    );
     if let Some(tip) = maybe_lidnight_tip_with(
         now_secs,
         json,
@@ -8737,19 +8751,20 @@ mod tests {
 
     #[test]
     fn parse_args_valid_cases() {
-        let default = AuditOpts { days: DEFAULT_DAYS, json: false, share: false, markdown: false, since_last: false };
+        let default = AuditOpts { days: DEFAULT_DAYS, json: false, share: false, markdown: false, since_last: false, no_promo: false };
         assert_eq!(parse_args::<&str>(&[]), Ok(Command::Audit(default)));
         assert_eq!(parse_args(&["audit"]), Ok(Command::Audit(default)));
         assert_eq!(parse_args(&["--days", "7"]), Ok(Command::Audit(AuditOpts { days: 7, ..default })));
         assert_eq!(parse_args(&["audit", "--days", "7"]), Ok(Command::Audit(AuditOpts { days: 7, ..default })));
         assert_eq!(parse_args(&["audit", "--days=7"]), Ok(Command::Audit(AuditOpts { days: 7, ..default })));
+        assert_eq!(parse_args(&["audit", "--no-promo"]), Ok(Command::Audit(AuditOpts { no_promo: true, ..default })));
         assert_eq!(
             parse_args(&["audit", "--json", "--since-last", "--days", "14"]),
             Ok(Command::Audit(AuditOpts { days: 14, json: true, since_last: true, ..default }))
         );
         assert_eq!(
             parse_args(&["--markdown", "--share", "--days", "365", "--since-last"]),
-            Ok(Command::Audit(AuditOpts { days: 365, share: true, markdown: true, since_last: true, json: false }))
+            Ok(Command::Audit(AuditOpts { days: 365, share: true, markdown: true, since_last: true, json: false, no_promo: false }))
         );
         assert_eq!(
             parse_args(&["audit", "--days", "30", "--days", "7", "--since-last", "--since-last"]),
@@ -9774,7 +9789,7 @@ prefix_rule(\n\
 #[test]
 fn default_window_is_7_days_and_excludes_older_sessions() {
     assert_eq!(DEFAULT_DAYS, 7);
-    let expected = Command::Audit(AuditOpts { days: 7, json: false, share: false, markdown: false, since_last: false });
+    let expected = Command::Audit(AuditOpts { days: 7, json: false, share: false, markdown: false, since_last: false, no_promo: false });
     assert_eq!(parse_args::<&str>(&[]), Ok(expected));
     assert_eq!(parse_args(&["audit"]), Ok(expected));
 
@@ -10810,6 +10825,87 @@ mod lidnight_tip_tests {
                 .rfind(|l| !l.trim().is_empty())
                 .expect("expected non-empty output");
             assert_eq!(last_non_empty, tip.as_str(), "tip must be the last non-empty line");
+        }
+    }
+
+    #[test]
+    fn lidnight_promo_line() {
+        // 1. CLI parsing & USAGE contract for --no-promo (table-driven)
+        assert!(USAGE.contains("--no-promo"), "USAGE must document --no-promo: {USAGE}");
+        let parse_cases: &[(&[&str], bool, u64, bool)] = &[
+            (&["audit"], false, DEFAULT_DAYS, false),
+            (&["audit", "--no-promo"], true, DEFAULT_DAYS, false),
+            (&["--no-promo", "audit", "--days", "14"], true, 14, false),
+            (&["audit", "--json", "--no-promo"], true, DEFAULT_DAYS, true),
+            (&["audit", "--no-promo", "#", "quiet"], true, DEFAULT_DAYS, false),
+        ];
+        for (argv, want_no_promo, want_days, want_json) in parse_cases {
+            match parse_args(*argv) {
+                Ok(Command::Audit(opts)) => {
+                    assert_eq!(opts.no_promo, *want_no_promo, "argv={argv:?}");
+                    assert_eq!(opts.days, *want_days, "argv={argv:?}");
+                    assert_eq!(opts.json, *want_json, "argv={argv:?}");
+                }
+                other => panic!("expected Audit for {argv:?}, got {other:?}"),
+            }
+        }
+
+        // 2. Unified opt-out helper reusing env_flag_enabled for --no-promo, WARD_NO_PROMO, WARD_NO_TIPS
+        let opt_out_cases: &[(bool, Option<&str>, Option<&str>, bool)] = &[
+            (false, None, None, false),
+            (true, None, None, true),
+            (false, None, Some("1"), true),
+            (false, None, Some("true"), true),
+            (false, None, Some(" YES "), true),
+            (false, None, Some("0"), false),
+            (false, None, Some("false"), false),
+            (false, None, Some("off"), false),
+            (false, None, Some(""), false),
+            (false, Some("1"), Some("0"), true),
+            (false, Some("0"), Some("1"), true),
+        ];
+        for (no_promo_flag, ward_no_tips, ward_no_promo, expected) in opt_out_cases {
+            assert_eq!(
+                tip_disabled_by_opt_out(*no_promo_flag, *ward_no_tips, *ward_no_promo),
+                *expected,
+                "opt-out mismatch for flag={no_promo_flag} tips={ward_no_tips:?} promo={ward_no_promo:?}"
+            );
+        }
+
+        // 3. Single last-line, no-price, auto-revert, and suppression matrix (no mid-body duplication)
+        let body = format_audit_body(&[], 0, &[], DEFAULT_DAYS, false);
+        assert!(!body.contains("lidnight.app"), "format_audit_body must not contain lidnight.app: {body}");
+        let forbidden_product = ["ward", " pro"].concat();
+
+        let render_cases: &[(u64, bool, bool, bool, bool, bool, Option<&str>, Option<&str>, bool, bool)] = &[
+            // (ts, json, share, tty, ci, no_promo, WARD_NO_TIPS, WARD_NO_PROMO, expect_some, expect_half_price)
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1, false, false, true, false, false, None, None, true, true),
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS, false, false, true, false, false, None, None, true, false),
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS + 86_400, false, false, true, false, false, None, None, true, false),
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1, false, false, true, false, true, None, None, false, false),
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1, false, false, true, false, false, None, Some("1"), false, false),
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1, false, false, true, false, false, Some("1"), None, false, false),
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1, false, false, false, false, false, None, None, false, false),
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1, true, false, true, false, false, None, None, false, false),
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1, false, true, true, false, false, None, None, false, false),
+            (LIDNIGHT_HALF_PRICE_END_UTC_SECS - 1, false, false, true, true, false, None, None, false, false),
+        ];
+        for (ts, json, share, tty, ci, no_promo, tips_env, promo_env, expect_some, expect_half) in render_cases {
+            let disabled = tip_disabled_by_opt_out(*no_promo, *tips_env, *promo_env);
+            let res = maybe_lidnight_tip_with(*ts, *json, *share, *tty, *ci, disabled);
+            assert_eq!(res.is_some(), *expect_some, "ts={ts} json={json} share={share} tty={tty} ci={ci} no_promo={no_promo} tips={tips_env:?} promo={promo_env:?}");
+            if let Some(tip) = res {
+                assert_eq!(tip.contains("half price until Jan 16, 2027, 08:00 UTC"), *expect_half, "tip={tip}");
+                assert!(!tip.contains('$'), "tip must not disclose a dollar price: {tip}");
+                assert!(!tip.contains("9.99"), "tip must not disclose 9.99: {tip}");
+                assert!(!tip.to_ascii_lowercase().contains(&forbidden_product), "tip must not confuse ward branding: {tip}");
+                assert!(tip.contains(LIDNIGHT_BUY_URL), "tip must contain checkout url: {tip}");
+                let full_output = format!("{body}{tip}\n\n");
+                let checkout_lines: Vec<&str> = full_output.lines().filter(|l| l.contains("lidnight.app")).collect();
+                assert_eq!(checkout_lines.len(), 1, "must emit exactly 1 checkout line");
+                let last_non_empty = full_output.lines().rfind(|l| !l.trim().is_empty()).unwrap();
+                assert_eq!(last_non_empty, tip.as_str(), "checkout line must be last non-empty line");
+            }
         }
     }
 }
