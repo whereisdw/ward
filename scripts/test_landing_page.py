@@ -1257,6 +1257,9 @@ class LandingPageTests(unittest.TestCase):
             note_html,
             msg="--since-last inside Lidnight Pro note must use <span class=\"flag\">",
         )
+        self.assertIn('id="overnight-note-offer"', note_html)
+        self.assertIn('id="overnight-note-dismiss"', note_html)
+        self.assertIn("2027-01-16T17:00:00+09:00", raw_html)
 
         for llms_path in (LLMS_TXT, ROOT / "docs" / "llms-full.txt"):
             self.assertTrue(llms_path.is_file(), msg=f"missing {llms_path}")
