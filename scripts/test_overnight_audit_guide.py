@@ -17,6 +17,7 @@ import pathlib
 import re
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 
 SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -28,6 +29,7 @@ from test_truthful_write_claims import FORBIDDEN_WRITE_PATTERNS, _plain_text
 ROOT = SCRIPTS_DIR.parent
 GUIDE = ROOT / "docs" / "claude-code-overnight-audit" / "index.html"
 REFERENCE_GUIDE = ROOT / "docs" / "homebrew-cli-json-audit" / "index.html"
+SITEMAP_XML = ROOT / "docs" / "sitemap.xml"
 MAIN_RS = ROOT / "src" / "main.rs"
 
 SCHEME = "https" + "://"
@@ -668,6 +670,71 @@ class OvernightAuditGuideTests(unittest.TestCase):
         for label, sample, expected in cases:
             with self.subTest(case=label):
                 self.assertEqual(find_guided_setup_view_violations(sample), expected)
+
+    def test_lidnight_tip_opt_out_auto_hide_and_sitemap_lastmod(self) -> None:
+        for rust_symbol in (
+            "WARD_NO_TIPS",
+            "stdout_is_tty",
+            "is_ci_env_with",
+            "maybe_lidnight_tip_with",
+        ):
+            with self.subTest(main_rs_symbol=rust_symbol):
+                self.assertIn(rust_symbol, self.main_rs)
+
+        lidnight_sec = _section_html(self.html, "lidnight-pairing")
+        lidnight_plain = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", "", lidnight_sec)).split())
+        faq_sec = _section_html(self.html, "faq")
+        faq_plain = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", "", faq_sec)).split())
+        faq_ld = next(d for d in self.json_ld if isinstance(d, dict) and d.get("@type") == "FAQPage")
+        faq_ld_text = " ".join(e["acceptedAnswer"]["text"] for e in faq_ld.get("mainEntity", []))
+
+        for surface_name, text in (
+            ("#lidnight-pairing", lidnight_plain),
+            ("#faq", faq_plain),
+            ("FAQPage JSON-LD", faq_ld_text),
+        ):
+            for token in (
+                "v0.1.74",
+                "read-only",
+                "WARD_NO_TIPS=1",
+                "piped",
+                "--json",
+                "--share",
+                "CI",
+                "automatically hidden",
+            ):
+                with self.subTest(surface=surface_name, token=token):
+                    self.assertIn(token, text)
+
+        self.assertTrue(SITEMAP_XML.is_file(), msg=f"missing sitemap.xml: {SITEMAP_XML}")
+        tree = ET.parse(SITEMAP_XML)
+        lastmod_by_loc: dict[str, str] = {}
+        for url_el in tree.getroot():
+            if url_el.tag.split("}")[-1] != "url":
+                continue
+            loc_text = ""
+            lastmod_text = ""
+            for child in url_el:
+                local = child.tag.split("}")[-1]
+                if local == "loc" and child.text:
+                    loc_text = child.text.strip()
+                elif local == "lastmod" and child.text:
+                    lastmod_text = child.text.strip()
+            if loc_text and lastmod_text:
+                lastmod_by_loc[loc_text] = lastmod_text
+
+        for url in (
+            PAGES_URL,
+            f"{PAGES_URL}llms.txt",
+            f"{PAGES_URL}llms-full.txt",
+            GUIDE_URL,
+        ):
+            with self.subTest(sitemap_url=url):
+                self.assertEqual(
+                    lastmod_by_loc.get(url),
+                    "2027-01-01",
+                    msg=f"expected sitemap.xml <lastmod> 2027-01-01 for {url}, got {lastmod_by_loc.get(url)!r}",
+                )
 
 
 if __name__ == "__main__":

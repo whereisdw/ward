@@ -86,7 +86,7 @@
         "name": "How does ward pair with Lidnight Pro for lid-closed overnight MacBook runs?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "ward is free (MIT) for read-only local audits. Our separate Mac app Lidnight Pro (one-time purchase) keeps your MacBook awake with the lid closed during overnight agent runs, and ward audit --since-last checks what happened the next morning."
+          "text": "ward is free (MIT) for read-only local audits. Our separate Mac app Lidnight Pro (one-time purchase) keeps your MacBook awake with the lid closed during overnight agent runs, and ward audit --since-last checks what happened the next morning. Since v0.1.74, interactive terminal runs print a single read-only Lidnight tip line at the end of stdout with zero network calls; set WARD_NO_TIPS=1 to hide it, and it is automatically hidden when output is piped or redirected, with --json or --share, or in CI environments."
         }
       },
       {
@@ -387,6 +387,9 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <p>
           Our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed for overnight runs — then <code>ward audit <span class="flag">--since-last</span></code> gives you a 1-minute local audit the next morning before you merge or push overnight work.
         </p>
+        <p>
+          <strong>Terminal tip &amp; opt-out (v0.1.74+):</strong> Interactive TTY runs of <code>ward audit</code> print a single read-only Lidnight tip line at the end of terminal output (zero network calls, zero telemetry, and no extra local files). Set <code>WARD_NO_TIPS=1</code> to hide it; the line is also automatically hidden whenever stdout is piped or redirected, when running with <code><span class="flag">--json</span></code> or <code><span class="flag">--share</span></code>, or in CI environments (<code>CI</code>, <code>GITHUB_ACTIONS</code>, and other standard CI variables).
+        </p>
       </section>
 
       <section id="default-7-day-scan">
@@ -425,7 +428,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <p><strong>How do I audit overnight Claude Code and Codex sessions in under 1 minute each morning?</strong><br>
         Run <code>ward audit <span class="flag">--since-last</span></code> before leaving your MacBook for the night to save a baseline checkpoint in <code>~/.local/state/ward/last-audit.json</code>. The next morning, run <strong>one</strong> command — either <code>ward audit <span class="flag">--since-last</span></code> for the detailed view or <code>ward audit <span class="flag">--since-last</span> <span class="flag">--share</span></code> for a 5-line anonymous summary — because each <code><span class="flag">--since-last</span></code> run updates the checkpoint immediately, so running it twice in a row diffs against the checkpoint you just saved and shows 0 overnight risks.</p>
         <p><strong>How does <code>ward</code> pair with Lidnight Pro for lid-closed overnight MacBook runs?</strong><br>
-        <code>ward</code> is free (MIT) for read-only local audits. Our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight agent runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.</p>
+        <code>ward</code> is free (MIT) for read-only local audits. Our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight agent runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning. Since v0.1.74, interactive terminal runs print a single read-only Lidnight tip line at the end of stdout with zero network calls; set <code>WARD_NO_TIPS=1</code> to hide it, and it is automatically hidden when output is piped or redirected, with <code><span class="flag">--json</span></code> or <code><span class="flag">--share</span></code>, or in CI environments.</p>
         <p><strong>What does <code>ward</code> write locally, and does anything leave my Mac?</strong><br>
         Nothing leaves your Mac. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every matched secret as <code>[masked]</code>. The only local writes are the installed binary plus <code>~/.config/mise/config.toml</code> (when using <code>mise use <span class="flag">-g</span></code>), one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile when needed by the <code>curl</code> installer), and <code>~/.local/state/ward/last-audit.json</code> only when running <code>ward audit <span class="flag">--since-last</span></code>.</p>
         <p><strong>How do I install <code>ward</code> on Apple Silicon macOS, Intel Mac, or Linux?</strong><br>
