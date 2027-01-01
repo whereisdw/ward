@@ -1,7 +1,7 @@
 {
   "name": "ward",
   "displayName": "ward",
-  "version": "0.1.74",
+  "version": "0.1.75",
   "description": "Read-only local audit of Claude Code and Codex session logs for secret files, [masked] secrets, destructive commands, and network calls.",
   "logo": "docs/favicon.svg",
   "author": {

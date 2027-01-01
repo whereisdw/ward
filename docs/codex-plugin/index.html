@@ -78,7 +78,7 @@
         "name": "How do I install the ward-audit OpenAI Codex plugin and skill?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "First install the local ward CLI (Homebrew via brew install whereisdw/ward/ward, a SHA-256 verified v0.1.74 release archive, curl installer, or mise on Apple Silicon macOS, or cargo install --git https://github.com/whereisdw/ward --tag v0.1.74 --locked on Intel Mac and Linux). Then use the repository root .codex-plugin/plugin.json manifest (name ward-audit, skills ./skills/, capabilities Read) or copy skills/ward-audit into ${CODEX_HOME:-$HOME/.codex}/skills/."
+          "text": "First install the local ward CLI (Homebrew via brew install whereisdw/ward/ward, a SHA-256 verified v0.1.75 release archive, curl installer, or mise on Apple Silicon macOS, or cargo install --git https://github.com/whereisdw/ward --tag v0.1.75 --locked on Intel Mac and Linux). Then use the repository root .codex-plugin/plugin.json manifest (name ward-audit, skills ./skills/, capabilities Read) or copy skills/ward-audit into ${CODEX_HOME:-$HOME/.codex}/skills/."
         }
       },
       {
@@ -86,7 +86,7 @@
         "name": "Does the ward-audit skill install ward automatically if it is missing?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. skills/ward-audit/SKILL.md checks command -v ward first and explicitly forbids automatic installation. If ward is missing, the skill stops and asks for explicit user confirmation before running any install command, and avoids mutable latest curl-to-shell pipes in favor of Homebrew, a v0.1.74-pinned SHA-256 verified Apple Silicon release archive, or a pinned cargo install --git --tag v0.1.74 --locked build."
+          "text": "No. skills/ward-audit/SKILL.md checks command -v ward first and explicitly forbids automatic installation. If ward is missing, the skill stops and asks for explicit user confirmation before running any install command, and avoids mutable latest curl-to-shell pipes in favor of Homebrew, a v0.1.75-pinned SHA-256 verified Apple Silicon release archive, or a pinned cargo install --git --tag v0.1.75 --locked build."
         }
       },
       {
@@ -344,7 +344,7 @@
           The repository ships a read-only Codex plugin manifest at <code>.codex-plugin/plugin.json</code> paired with the skill instructions in <code>skills/ward-audit/SKILL.md</code>:
         </p>
         <ul>
-          <li><strong>Plugin identity &amp; metadata:</strong> <code>name</code> is <code>ward-audit</code> (<code>v0.1.74</code>, MIT license, developer <strong>Dawon Labs</strong>, category <strong>Security</strong>), exposing <code>skills</code> at <code>./skills/</code> and <code>capabilities</code> limited to <code>["Read"]</code>.</li>
+          <li><strong>Plugin identity &amp; metadata:</strong> <code>name</code> is <code>ward-audit</code> (<code>v0.1.75</code>, MIT license, developer <strong>Dawon Labs</strong>, category <strong>Security</strong>), exposing <code>skills</code> at <code>./skills/</code> and <code>capabilities</code> limited to <code>["Read"]</code>.</li>
           <li><strong>Default prompt:</strong> <code>Run a read-only ward audit on my last 30 days of Codex and Claude Code logs.</code> (uses <code class="flag">--days 30</code>; the CLI default is the last 7 days).</li>
           <li><strong>Explicit user confirmation before install:</strong> <code>skills/ward-audit/SKILL.md</code> checks <code>command <span class="flag">-v</span> ward</code> first. If <code>ward</code> is missing, it does <strong>not</strong> auto-install it — it stops and asks for explicit user confirmation and avoids piping mutable <code>latest</code> scripts to a shell.</li>
           <li><strong>Privacy &amp; conversation visibility:</strong> <code>ward audit</code> runs locally with zero network calls, zero telemetry, and <code>[masked]</code> secret output. When invoked through an AI assistant tool call inside Codex, the printed summary enters that assistant conversation (sent to OpenAI). Run <code>ward audit</code> directly in your terminal for strictly offline output.</li>
@@ -357,12 +357,12 @@
         <p><strong>Homebrew (Apple Silicon Macs only — recommended; formula verifies SHA-256)</strong> — <code>brew</code> does not run an audit for you, so run <code>ward audit</code> next:</p>
         <div class="cmd-box"><pre><code>brew install whereisdw/ward/ward
 ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
-        <p><strong>Pinned release archive (Apple Silicon Macs only, <code>v0.1.74</code>, SHA-256 verified before extraction, no sudo)</strong> — matches <code>skills/ward-audit/SKILL.md</code> (if <code>~/.local/bin</code> is not on your <code>PATH</code>, run <code>export PATH="$HOME/.local/bin:$PATH"</code> or invoke <code>~/.local/bin/ward audit</code>):</p>
+        <p><strong>Pinned release archive (Apple Silicon Macs only, <code>v0.1.75</code>, SHA-256 verified before extraction, no sudo)</strong> — matches <code>skills/ward-audit/SKILL.md</code> (if <code>~/.local/bin</code> is not on your <code>PATH</code>, run <code>export PATH="$HOME/.local/bin:$PATH"</code> or invoke <code>~/.local/bin/ward audit</code>):</p>
         <div class="cmd-box"><pre><code>base="https://github.com/whereisdw/ward"
 tmp="$(mktemp -d)" &amp;&amp; (
   cd "$tmp" &amp;&amp;
-  curl -fsSLO "$base/releases/download/v0.1.74/ward-darwin-arm64.tar.gz" &amp;&amp;
-  curl -fsSLO "$base/releases/download/v0.1.74/ward-darwin-arm64.tar.gz.sha256" &amp;&amp;
+  curl -fsSLO "$base/releases/download/v0.1.75/ward-darwin-arm64.tar.gz" &amp;&amp;
+  curl -fsSLO "$base/releases/download/v0.1.75/ward-darwin-arm64.tar.gz.sha256" &amp;&amp;
   shasum -a 256 -c ward-darwin-arm64.tar.gz.sha256 &amp;&amp;
   tar -xzf ward-darwin-arm64.tar.gz &amp;&amp;
   mkdir -p "$HOME/.local/bin" &amp;&amp;
@@ -373,7 +373,7 @@ tmp="$(mktemp -d)" &amp;&amp; (
         <p>Or install via <strong>mise</strong> on Apple Silicon macOS (<code>mise 2026.12.18</code> or newer, <code>aqua-registry v4.611.0</code>; <code>mise use <span class="flag">-g</span></code> adds a tool entry to <code>~/.config/mise/config.toml</code>):</p>
         <div class="cmd-box"><pre><code>mise use -g aqua:whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Intel Mac, Linux, or other platforms with Rust (pinned tag + lockfile, matching <code>SKILL.md</code>)</strong>:</p>
-        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward --tag v0.1.74 --locked</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward --tag v0.1.75 --locked</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>Or build the latest main branch from source with Cargo (writes <code>~/.cargo/bin/ward</code>):</p>
         <div class="cmd-box"><pre><code>cargo install --git https://github.com/whereisdw/ward</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p><strong>Copy the <code>ward-audit</code> skill into your Codex skills directory</strong> (<code>${CODEX_HOME:-$HOME/.codex}/skills/</code>):</p>
@@ -423,9 +423,9 @@ tmp="$(mktemp -d)" &amp;&amp; (
       <section id="faq">
         <h2>Frequently asked questions</h2>
         <p><strong>How do I install the ward-audit OpenAI Codex plugin and skill?</strong><br>
-        First install the local <code>ward</code> CLI (Homebrew via <code>brew install whereisdw/ward/ward</code>, a SHA-256 verified <code>v0.1.74</code> release archive, <code>curl</code> installer, or <code>mise</code> on Apple Silicon macOS, or <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward <span class="flag">--tag</span> v0.1.74 <span class="flag">--locked</span></code> on Intel Mac and Linux). Then use the repository root <code>.codex-plugin/plugin.json</code> manifest (name <code>ward-audit</code>, skills <code>./skills/</code>, capabilities Read) or copy <code>skills/ward-audit</code> into <code>${CODEX_HOME:-$HOME/.codex}/skills/</code>.</p>
+        First install the local <code>ward</code> CLI (Homebrew via <code>brew install whereisdw/ward/ward</code>, a SHA-256 verified <code>v0.1.75</code> release archive, <code>curl</code> installer, or <code>mise</code> on Apple Silicon macOS, or <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward <span class="flag">--tag</span> v0.1.75 <span class="flag">--locked</span></code> on Intel Mac and Linux). Then use the repository root <code>.codex-plugin/plugin.json</code> manifest (name <code>ward-audit</code>, skills <code>./skills/</code>, capabilities Read) or copy <code>skills/ward-audit</code> into <code>${CODEX_HOME:-$HOME/.codex}/skills/</code>.</p>
         <p><strong>Does the ward-audit skill install ward automatically if it is missing?</strong><br>
-        No. <code>skills/ward-audit/SKILL.md</code> checks <code>command <span class="flag">-v</span> ward</code> first and explicitly forbids automatic installation. If <code>ward</code> is missing, the skill stops and asks for explicit user confirmation before running any install command, and avoids mutable <code>latest</code> curl-to-shell pipes in favor of Homebrew, a <code>v0.1.74</code>-pinned SHA-256 verified Apple Silicon release archive, or a pinned <code>cargo install <span class="flag">--git</span> <span class="flag">--tag</span> v0.1.74 <span class="flag">--locked</span></code> build.</p>
+        No. <code>skills/ward-audit/SKILL.md</code> checks <code>command <span class="flag">-v</span> ward</code> first and explicitly forbids automatic installation. If <code>ward</code> is missing, the skill stops and asks for explicit user confirmation before running any install command, and avoids mutable <code>latest</code> curl-to-shell pipes in favor of Homebrew, a <code>v0.1.75</code>-pinned SHA-256 verified Apple Silicon release archive, or a pinned <code>cargo install <span class="flag">--git</span> <span class="flag">--tag</span> v0.1.75 <span class="flag">--locked</span></code> build.</p>
         <p><strong>Does running ward-audit inside Codex send session logs or secrets over the network?</strong><br>
         The <code>ward audit</code> CLI scan itself is read-only with zero network calls and zero telemetry, and every matched API key or private key in <code>~/.codex/sessions/**/*.jsonl</code> or <code>~/.claude/projects/**/*.jsonl</code> is printed as <code>[masked]</code>. However, when you invoke <code>ward</code> through an AI assistant tool call inside Codex, the printed summary enters that assistant conversation (sent to OpenAI). For strictly offline output, run <code>ward audit</code> directly in your terminal.</p>
         <p><strong>What local files are written when installing ward or running <span class="flag">--since-last</span>?</strong><br>

@@ -7,7 +7,7 @@ stays aligned with:
   and [package.metadata.binstall.overrides.aarch64-apple-darwin]
 - src/main.rs DEFAULT_DAYS (7), WIDER_HISTORY_DAYS (30), and --json schema fields
 - Install paths: cargo binstall ward-audit, Homebrew (before curl), curl, mise,
-  and cargo install --git (--tag v0.1.74 --locked and main) for Intel Mac / Linux
+  and cargo install --git (--tag v0.1.75 --locked and main) for Intel Mac / Linux
 - OG/Twitter/canonical tags, TechArticle/BreadcrumbList/FAQPage JSON-LD matching #faq
 - Flag nowrap, truthful local-write disclosures, paste-safe copy boxes (zsh -f -n)
 - 6-index registration (README.md, docs/sitemap.xml, docs/index.html, docs/llms.txt,

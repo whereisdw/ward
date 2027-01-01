@@ -4,8 +4,8 @@
 Verifies that the OpenAI Codex Plugin & ward-audit Skill guide stays aligned with:
 - .codex-plugin/plugin.json metadata (name, version, skills, capabilities, category, developerName, defaultPrompt)
 - skills/ward-audit/SKILL.md guarantees (read-only, conversation visibility, [masked], --since-last checkpoint,
-  explicit user confirmation before install, pinned v0.1.74 archive & Cargo --tag --locked, 5 commands, scope)
-- brew-first install ordering (Homebrew -> pinned v0.1.74 archive -> curl -> mise -> Cargo)
+  explicit user confirmation before install, pinned v0.1.75 archive & Cargo --tag --locked, 5 commands, scope)
+- brew-first install ordering (Homebrew -> pinned v0.1.75 archive -> curl -> mise -> Cargo)
 - 7-day default scan window with --days 30 hint and truthful local-write disclosures
 - OG/Twitter/canonical tags, TechArticle/BreadcrumbList/FAQPage JSON-LD matching #faq, flag nowrap, paste-safe copy boxes
 - 6-index registration (README.md, docs/sitemap.xml, docs/index.html, docs/llms.txt, docs/llms-full.txt, Lidnight link)
