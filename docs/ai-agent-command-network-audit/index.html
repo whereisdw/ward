@@ -96,6 +96,14 @@
           "@type": "Answer",
           "text": "No. Running ward audit is read-only during a scan with zero network calls and zero telemetry, and live-looking secrets are always printed as [masked]. Apart from installing the ward binary itself, the only local writes are one PATH line added to ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml when installing via mise use -g, and ~/.local/state/ward/last-audit.json when you run --since-last."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "Does ward print the Lidnight tip line in scripts, --json, or CI output, and how do I hide it in a terminal?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. In v0.1.75+, the read-only Lidnight Pro (one-time purchase) tip line is automatically hidden for non-TTY execution, piped or redirected stdout, --json, --share, and CI environments (CI, GITHUB_ACTIONS, and other standard CI variables), so scripted and CI output stays clean. When running ward audit interactively in a TTY terminal, pass --no-promo or set WARD_NO_PROMO=1 or WARD_NO_TIPS=1 to hide it."
+        }
       }
     ]
   }
@@ -419,7 +427,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
           Want a daily check after overnight runs? See the <a href="../daily-ai-agent-audit/">daily AI agent audit guide</a> or run <code>/ward:audit</code> in-session via the <a href="../claude-code-plugin/">Claude Code plugin</a>.
         </p>
         <p>
-          <strong>Running agents overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
+          <strong>Running agents overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning. In <code>v0.1.75+</code>, the optional Lidnight tip line is automatically hidden for non-TTY execution, piped or redirected stdout, <code><span class="flag">--json</span></code>, <code><span class="flag">--share</span></code>, and CI environments; in interactive TTY terminal runs, pass <code><span class="flag">--no-promo</span></code> or set <code>WARD_NO_PROMO=1</code> or <code>WARD_NO_TIPS=1</code> to hide it.
         </p>
       </section>
       <section id="faq">
@@ -427,6 +435,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <p><strong>How does ward parse chained shell commands and localhost network fetches?</strong><br><code>ward</code> splits compound shell lines on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash <span class="flag">-c</span></code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. Local-only <code>curl</code>, <code>wget</code>, or web fetches targeting <code>localhost</code>, <code>127.0.0.1</code>, <code>0.0.0.0</code>, or <code>[::1]</code> are skipped, and distinct host counts only extract <code>http(s)://</code> URLs from web fetches and matched network commands (package installs, <code>git fetch/pull/clone</code>, <code>docker</code>, and <code>ssh</code> targets without <code>http(s)://</code> are not added to the host list).</p>
         <p><strong>How are approval rules in .claude/settings.local.json and Codex default.rules reported?</strong><br>For sessions inside the scan window (last 7 days by default, or pass <code><span class="flag">--days</span> 30</code> for older history), <code>ward</code> checks <code>.claude/settings.local.json</code> in each working folder of the Claude Code sessions and <code>~/.codex/rules/default.rules</code> when modified within that window. Approval-rule findings are reported under <code>rules_findings</code> in <code>ward audit <span class="flag">--json</span></code>, separate from the 4 executed agent-action counts.</p>
         <p><strong>Does a command and network audit make network calls or modify local files?</strong><br>No. Running <code>ward audit</code> is read-only during a scan with zero network calls and zero telemetry, and live-looking secrets are always printed as <code>[masked]</code>. Apart from installing the <code>ward</code> binary itself, the only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code><span class="flag">--since-last</span></code>.</p>
+        <p><strong>Does ward print the Lidnight tip line in scripts, <span class="flag">--json</span>, or CI output, and how do I hide it in a terminal?</strong><br>No. In <code>v0.1.75+</code>, the read-only Lidnight Pro (one-time purchase) tip line is automatically hidden for non-TTY execution, piped or redirected stdout, <code><span class="flag">--json</span></code>, <code><span class="flag">--share</span></code>, and CI environments (<code>CI</code>, <code>GITHUB_ACTIONS</code>, and other standard CI variables), so scripted and CI output stays clean. When running <code>ward audit</code> interactively in a TTY terminal, pass <code><span class="flag">--no-promo</span></code> or set <code>WARD_NO_PROMO=1</code> or <code>WARD_NO_TIPS=1</code> to hide it.</p>
       </section>
     </article>
 
