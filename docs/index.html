@@ -653,7 +653,7 @@ ward audit</code>
     </section>
 
     <section id="overnight-note" class="guides" aria-label="Overnight lid-closed runs">
-      <p style="margin:0;font-size:13.5px;color:var(--muted)"><strong style="color:var(--text)">Running agents overnight with the lid closed?</strong> <code style="font-family:var(--mono);color:var(--text);font-size:12.5px">ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> ($9.99 one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code style="font-family:var(--mono);color:var(--text);font-size:12.5px">ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.</p>
+      <p style="margin:0;font-size:13.5px;color:var(--muted)"><strong style="color:var(--text)">Running agents overnight with the lid closed?</strong> <code style="font-family:var(--mono);color:var(--text);font-size:12.5px">ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> <span id="overnight-note-offer">($9.99 one-time purchase)</span> keeps your MacBook awake with the lid closed during overnight runs, and <code style="font-family:var(--mono);color:var(--text);font-size:12.5px">ward audit <span class="flag">--since-last</span></code> checks what happened the next morning. <button type="button" id="overnight-note-dismiss" class="copy-btn copy-btn-secondary copy-btn-sm" aria-label="Hide Lidnight Pro note" hidden>Hide</button></p>
     </section>
 
     <footer>
@@ -714,6 +714,53 @@ ward audit</code>
           });
         });
       });
+    })();
+    (function () {
+      var STORAGE_KEY = "ward.overnightNote.dismissed.v1";
+      var HALF_PRICE_END_MS = Date.parse("2027-01-16T17:00:00+09:00");
+      var HALF_PRICE_TEXT = "(50% off until Jan 16, 2027, 17:00 KST — one-time purchase)";
+      var NORMAL_TEXT = "($9.99 one-time purchase)";
+      var note = document.getElementById("overnight-note");
+      var offer = document.getElementById("overnight-note-offer");
+      var dismissBtn = document.getElementById("overnight-note-dismiss");
+      if (!note || !offer || !dismissBtn) return;
+
+      function isDismissed() {
+        try {
+          return window.localStorage && window.localStorage.getItem(STORAGE_KEY) === "1";
+        } catch (err) {
+          return false;
+        }
+      }
+
+      function markDismissed() {
+        try {
+          if (window.localStorage) {
+            window.localStorage.setItem(STORAGE_KEY, "1");
+          }
+        } catch (err) {
+          /* ignore storage restrictions */
+        }
+      }
+
+      function applyOvernightNote(nowMs) {
+        var t = typeof nowMs === "number" ? nowMs : (typeof window.__wardNowMs === "number" ? window.__wardNowMs : Date.now());
+        if (isDismissed()) {
+          note.hidden = true;
+          return;
+        }
+        note.hidden = false;
+        offer.textContent = t < HALF_PRICE_END_MS ? HALF_PRICE_TEXT : NORMAL_TEXT;
+        dismissBtn.hidden = false;
+      }
+
+      dismissBtn.addEventListener("click", function () {
+        markDismissed();
+        note.hidden = true;
+      });
+
+      window.__wardApplyOvernightNote = applyOvernightNote;
+      applyOvernightNote();
     })();
   </script>
 </body>
