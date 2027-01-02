@@ -393,6 +393,107 @@ class DestructiveCommandGuideTests(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertEqual(find_index_sync_gaps(*args), expected)
 
+    def test_v0_1_75_lidnight_tip_auto_hide_and_tty_opt_out(self) -> None:
+        for rust_symbol in (
+            "--no-promo",
+            "WARD_NO_PROMO",
+            "WARD_NO_TIPS",
+            "stdout_is_tty",
+            "is_ci_env_with",
+            "maybe_lidnight_tip_with",
+            "tip_disabled_by_opt_out",
+            "emit_lidnight_tip_if_eligible",
+            "GITHUB_ACTIONS",
+        ):
+            with self.subTest(main_rs_symbol=rust_symbol):
+                self.assertIn(rust_symbol, self.main_rs)
+
+        def find_lidnight_tip_v0175_violations(text: str) -> list[str]:
+            violations: list[str] = []
+            for required in (
+                "v0.1.75",
+                "read-only",
+                "non-TTY",
+                "--no-promo",
+                "WARD_NO_PROMO=1",
+                "WARD_NO_TIPS=1",
+                "piped",
+                "redirected",
+                "--json",
+                "--share",
+                "CI",
+                "automatically hidden",
+                "one-time purchase",
+            ):
+                if required not in text:
+                    violations.append(f"missing:{required}")
+            lower = text.lower()
+            for expiring in ("half price", "half-price", "50%", "jan 16, 2027"):
+                if expiring in lower:
+                    violations.append(f"expiring:{expiring}")
+            return violations
+
+        install_plain = _strip_tags(_section_html(self.html, "install-and-daily"))
+        faq_plain = _strip_tags(_section_html(self.html, "faq"))
+        blocks = re.findall(
+            r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+            self.html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        faq_ld = next(
+            d for d in (json.loads(b) for b in blocks) if isinstance(d, dict) and d.get("@type") == "FAQPage"
+        )
+        faq_ld_text = " ".join(
+            e.get("acceptedAnswer", {}).get("text", "") for e in faq_ld.get("mainEntity", [])
+        )
+
+        for surface_name, text in (
+            ("#install-and-daily", install_plain),
+            ("#faq", faq_plain),
+            ("FAQPage JSON-LD", faq_ld_text),
+        ):
+            with self.subTest(surface=surface_name):
+                self.assertEqual(
+                    find_lidnight_tip_v0175_violations(text),
+                    [],
+                    msg=f"{surface_name} failed v0.1.75 Lidnight tip auto-hide and TTY opt-out contract",
+                )
+
+        for expiring in ("half price", "half-price", "50%", "jan 16, 2027"):
+            with self.subTest(page_expiring=expiring):
+                self.assertNotIn(
+                    expiring,
+                    self.plain.lower(),
+                    msg=f"static guide must not include expiring promo wording: {expiring!r}",
+                )
+
+        valid_sample = (
+            "In v0.1.75+, the read-only Lidnight Pro (one-time purchase) tip line is automatically hidden "
+            "for non-TTY execution, piped or redirected stdout, --json, --share, and CI environments; "
+            "in interactive TTY terminal runs, pass --no-promo or set WARD_NO_PROMO=1 or WARD_NO_TIPS=1 to hide it."
+        )
+        for label, sample, expected in (
+            ("valid", valid_sample, []),
+            ("missing_v0175", valid_sample.replace("v0.1.75+", "v0.1.74+"), ["missing:v0.1.75"]),
+            ("missing_non_tty", valid_sample.replace("non-TTY", "headless"), ["missing:non-TTY"]),
+            ("missing_no_promo", valid_sample.replace("--no-promo", ""), ["missing:--no-promo"]),
+            ("missing_ward_no_promo", valid_sample.replace("WARD_NO_PROMO=1", ""), ["missing:WARD_NO_PROMO=1"]),
+            ("missing_ward_no_tips", valid_sample.replace("WARD_NO_TIPS=1", ""), ["missing:WARD_NO_TIPS=1"]),
+            ("missing_piped", valid_sample.replace("piped", "streamed"), ["missing:piped"]),
+            ("missing_redirected", valid_sample.replace("redirected", "saved"), ["missing:redirected"]),
+            ("missing_json", valid_sample.replace("--json", "--text"), ["missing:--json"]),
+            ("missing_share", valid_sample.replace("--share", "--summary"), ["missing:--share"]),
+            ("missing_ci", valid_sample.replace("CI", "automation"), ["missing:CI"]),
+            ("missing_one_time_purchase", valid_sample.replace("one-time purchase", "paid app"), ["missing:one-time purchase"]),
+            (
+                "expiring_half_price",
+                valid_sample + " Half price until Jan 16, 2027 (50% off).",
+                ["expiring:half price", "expiring:50%", "expiring:jan 16, 2027"],
+            ),
+        ):
+            with self.subTest(lidnight_tip_case=label):
+                self.assertEqual(find_lidnight_tip_v0175_violations(sample), expected)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
