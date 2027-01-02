@@ -96,6 +96,14 @@
           "@type": "Answer",
           "text": "No. ward audit is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every detected secret value as [masked]. Outside installing the binary, the only local writes are one PATH line in ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml when installing via mise use -g, and ~/.local/state/ward/last-audit.json when you run ward audit --since-last."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I hide the v0.1.75 Lidnight tip in interactive terminal runs, and is it suppressed in scripts or CI?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "In v0.1.75+, interactive TTY runs of ward audit print a single read-only Lidnight Pro (one-time purchase) tip line at the end of stdout with zero network calls; pass --no-promo or set WARD_NO_PROMO=1 or WARD_NO_TIPS=1 to hide it. It is automatically hidden whenever stdout is piped or redirected, when running with --json or --share, or in CI environments (CI, GITHUB_ACTIONS, and other standard CI variables)."
+        }
       }
     ]
   }
@@ -404,7 +412,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
           Using Claude Code interactively? Install the plugin with <code>/plugin marketplace add whereisdw/ward</code> followed by <code>/plugin install ward@ward</code>, then run <code>/ward:audit</code> or <code>/ward:daily</code> inside your session.
         </p>
         <p>
-          <strong>Running Claude Code overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
+          <strong>Running Claude Code overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning. In <code>v0.1.75+</code>, interactive TTY runs of <code>ward audit</code> print a single read-only Lidnight tip line at the end of stdout with zero network calls; pass <code><span class="flag">--no-promo</span></code> or set <code>WARD_NO_PROMO=1</code> or <code>WARD_NO_TIPS=1</code> to hide it, and it is automatically hidden whenever stdout is piped or redirected, with <code><span class="flag">--json</span></code> or <code><span class="flag">--share</span></code>, or in CI environments (<code>CI</code>, <code>GITHUB_ACTIONS</code>, and other standard CI variables).
         </p>
       </section>
 
@@ -416,6 +424,8 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <code>ward audit</code> scans the last 7 days by default for fast first results. Pass <code>ward audit <span class="flag">--days</span> 30</code> (or any <code><span class="flag">--days</span> N</code>) for older history, or run <code>ward audit <span class="flag">--since-last</span></code> to show only new risks since your previous local checkpoint.</p>
         <p><strong>Does ward audit modify Claude Code logs, print raw secrets, or send data over the network?</strong><br>
         No. <code>ward audit</code> is read-only during a scan, makes zero network calls, sends zero telemetry, and prints every detected secret value as <code>[masked]</code>. Outside installing the binary, the only local writes are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> when installing via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code>ward audit <span class="flag">--since-last</span></code>.</p>
+        <p><strong>How do I hide the v0.1.75 Lidnight tip in interactive terminal runs, and is it suppressed in scripts or CI?</strong><br>
+        In <code>v0.1.75+</code>, interactive TTY runs of <code>ward audit</code> print a single read-only Lidnight Pro (one-time purchase) tip line at the end of stdout with zero network calls; pass <code><span class="flag">--no-promo</span></code> or set <code>WARD_NO_PROMO=1</code> or <code>WARD_NO_TIPS=1</code> to hide it. It is automatically hidden whenever stdout is piped or redirected, when running with <code><span class="flag">--json</span></code> or <code><span class="flag">--share</span></code>, or in CI environments (<code>CI</code>, <code>GITHUB_ACTIONS</code>, and other standard CI variables).</p>
       </section>
     </article>
 
