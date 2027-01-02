@@ -104,6 +104,14 @@
           "@type": "Answer",
           "text": "During CLI install, the curl installer adds one PATH line to ~/.zshrc (or your shell profile) when needed, mise use -g aqua:whereisdw/ward adds a tool entry to ~/.config/mise/config.toml, and Cargo installs the binary to ~/.cargo/bin/ward. After install, a plain ward audit scan is read-only (last 7 days by default; pass ward audit --days 30 for wider history), while ward audit --since-last writes a small local checkpoint at ~/.local/state/ward/last-audit.json containing timestamp, counts, and recent check dates (no file paths or secrets)."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "Does the Lidnight tip line appear in Codex plugin output, and how do I hide it in a terminal?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. In v0.1.75+, the read-only Lidnight Pro (one-time purchase) tip line is automatically hidden for non-TTY execution (including Codex plugin and skill invocations), piped or redirected stdout, --json, --share, and CI environments (CI, GITHUB_ACTIONS, and other standard CI variables), so plugin output stays clean with zero extra tip lines. When running ward audit interactively in a TTY terminal, pass --no-promo or set WARD_NO_PROMO=1 or WARD_NO_TIPS=1 to hide it."
+        }
       }
     ]
   }
@@ -416,7 +424,7 @@ tmp="$(mktemp -d)" &amp;&amp; (
           <code>ward</code> splits chained shell commands on <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, and <code>|</code>, inspects <code>bash <span class="flag">-c</span></code> subshells and file redirections (<code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>), and skips heredoc bodies. <strong>Static log analysis only:</strong> <code>ward</code> inspects recorded JSONL session logs without executing commands (showing attempted tool calls, including calls that may have been blocked or rejected). It does not inspect <code>.claude/settings.json</code> or hook scripts, does not block commands at runtime, and cannot see actions hidden inside external scripts or runtime variable expansion (<code>eval</code>). See also the <a href="../claude-code-plugin/">Claude Code plugin guide</a> and the <a href="../ai-agent-privacy-read-only-audit/">privacy &amp; read-only guide</a>.
         </p>
         <p>
-          <strong>Running Codex or Claude Code overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
+          <strong>Running Codex or Claude Code overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning. In <code>v0.1.75+</code>, the optional Lidnight tip line is automatically hidden for non-TTY execution (including Codex plugin and skill invocations), piped or redirected stdout, <code><span class="flag">--json</span></code>, <code><span class="flag">--share</span></code>, and CI environments; in interactive TTY terminal runs, pass <code><span class="flag">--no-promo</span></code> or set <code>WARD_NO_PROMO=1</code> or <code>WARD_NO_TIPS=1</code> to hide it.
         </p>
       </section>
 
@@ -430,6 +438,8 @@ tmp="$(mktemp -d)" &amp;&amp; (
         The <code>ward audit</code> CLI scan itself is read-only with zero network calls and zero telemetry, and every matched API key or private key in <code>~/.codex/sessions/**/*.jsonl</code> or <code>~/.claude/projects/**/*.jsonl</code> is printed as <code>[masked]</code>. However, when you invoke <code>ward</code> through an AI assistant tool call inside Codex, the printed summary enters that assistant conversation (sent to OpenAI). For strictly offline output, run <code>ward audit</code> directly in your terminal.</p>
         <p><strong>What local files are written when installing ward or running <span class="flag">--since-last</span>?</strong><br>
         During CLI install, the <code>curl</code> installer adds one <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed, <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> adds a tool entry to <code>~/.config/mise/config.toml</code>, and Cargo installs the binary to <code>~/.cargo/bin/ward</code>. After install, a plain <code>ward audit</code> scan is read-only (last 7 days by default; pass <code class="flag">ward audit --days 30</code> for wider history), while <code class="flag">ward audit --since-last</code> writes a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> containing timestamp, counts, and recent check dates (no file paths or secrets).</p>
+        <p><strong>Does the Lidnight tip line appear in Codex plugin output, and how do I hide it in a terminal?</strong><br>
+        No. In <code>v0.1.75+</code>, the read-only Lidnight Pro (one-time purchase) tip line is automatically hidden for non-TTY execution (including Codex plugin and skill invocations), piped or redirected stdout, <code><span class="flag">--json</span></code>, <code><span class="flag">--share</span></code>, and CI environments (<code>CI</code>, <code>GITHUB_ACTIONS</code>, and other standard CI variables), so plugin output stays clean with zero extra tip lines. When running <code>ward audit</code> interactively in a TTY terminal, pass <code><span class="flag">--no-promo</span></code> or set <code>WARD_NO_PROMO=1</code> or <code>WARD_NO_TIPS=1</code> to hide it.</p>
       </section>
     </article>
 
