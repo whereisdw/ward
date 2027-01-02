@@ -12,6 +12,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 CARGO_TOML = REPO_ROOT / "Cargo.toml"
 MAIN_RS = REPO_ROOT / "src" / "main.rs"
 DOCS_DIR = REPO_ROOT / "docs"
+LLMS_TXT = DOCS_DIR / "llms.txt"
 LLMS_FULL = DOCS_DIR / "llms-full.txt"
 SITEMAP_XML = DOCS_DIR / "sitemap.xml"
 
@@ -281,12 +282,74 @@ def _validate_llms_full_sync(
     return violations
 
 
+LIDNIGHT_BUY_URL = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
+
+LIDNIGHT_FORBIDDEN_EXPIRING_PROMO_RE = re.compile(
+    r"(?:\bhalf[\s-]+price\b|50\s*%)",
+    re.IGNORECASE,
+)
+
+
+def _validate_llms_lidnight_tip_sync(doc_text: str, *, cli_section_prefix: str) -> list[str]:
+    violations: list[str] = []
+
+    if LIDNIGHT_FORBIDDEN_EXPIRING_PROMO_RE.search(doc_text):
+        violations.append("forbidden_expiring_promo_copy")
+
+    try:
+        cli_sec = _extract_section(doc_text, cli_section_prefix)
+    except AssertionError as exc:
+        violations.append(str(exc))
+        cli_sec = ""
+
+    for token in ("--no-promo", "WARD_NO_PROMO=1", "WARD_NO_TIPS=1"):
+        if token not in cli_sec:
+            violations.append(f"missing_cli_opt_out:{token}")
+
+    try:
+        links_sec = _extract_section(doc_text, "Links")
+    except AssertionError as exc:
+        violations.append(str(exc))
+        links_sec = ""
+
+    lidnight_lines = [line.strip() for line in links_sec.splitlines() if LIDNIGHT_BUY_URL in line]
+    if not lidnight_lines:
+        violations.append("missing_links_lidnight_line")
+        return violations
+
+    lidnight_line = " ".join(lidnight_lines)
+    lidnight_lower = lidnight_line.lower()
+
+    for token, label in (
+        ("one-time purchase", "one-time purchase"),
+        ("read-only", "read-only"),
+        ("zero network calls", "zero network calls"),
+        ("zero file writes", "zero file writes"),
+        ("tty", "interactive TTY"),
+        ("--no-promo", "--no-promo"),
+        ("ward_no_promo=1", "WARD_NO_PROMO=1"),
+        ("ward_no_tips=1", "WARD_NO_TIPS=1"),
+        ("--json", "--json"),
+        ("--share", "--share"),
+    ):
+        if token not in lidnight_lower:
+            violations.append(f"missing_lidnight_tip_detail:{label}")
+
+    if not re.search(r"\bpiped?\b", lidnight_lower):
+        violations.append("missing_lidnight_tip_detail:piped")
+    if not re.search(r"\bCI\b", lidnight_line):
+        violations.append("missing_lidnight_tip_detail:CI")
+
+    return violations
+
+
 class LlmsFullSyncTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.cargo_text = CARGO_TOML.read_text(encoding="utf-8")
         cls.cargo_meta = _parse_cargo_metadata(cls.cargo_text)
         cls.main_rs = MAIN_RS.read_text(encoding="utf-8")
+        cls.llms_txt = LLMS_TXT.read_text(encoding="utf-8")
         cls.llms_full = LLMS_FULL.read_text(encoding="utf-8")
         cls.all_sitemap_urls, cls.guide_urls = _parse_sitemap()
 
@@ -316,6 +379,18 @@ class LlmsFullSyncTests(unittest.TestCase):
         for field in JSON_BASE_FIELDS + JSON_SINCE_LAST_FIELDS:
             self.assertIn(f'"{field}"', self.main_rs, msg=f"src/main.rs missing JSON field {field!r}")
 
+    def test_src_main_rs_implements_lidnight_tip_opt_out_and_auto_hide(self) -> None:
+        for symbol in (
+            "--no-promo",
+            "WARD_NO_PROMO",
+            "WARD_NO_TIPS",
+            "fn emit_lidnight_tip_if_eligible(",
+            "fn maybe_lidnight_tip_with(",
+            "fn tip_disabled_by_opt_out(",
+            "fn is_ci_env_with<",
+        ):
+            self.assertIn(symbol, self.main_rs, msg=f"src/main.rs missing Lidnight tip symbol: {symbol!r}")
+
     def test_cargo_toml_binstall_metadata_is_present_and_consistent(self) -> None:
         self.assertEqual(self.cargo_meta["name"], "ward-audit")
         self.assertIn("quick-install", self.cargo_meta["disabled_strategies"])
@@ -332,6 +407,48 @@ class LlmsFullSyncTests(unittest.TestCase):
             wider_days=self.wider_days,
         )
         self.assertEqual(violations, [], msg=f"docs/llms-full.txt drift detected: {violations}")
+
+    def test_llms_and_llms_full_document_lidnight_tip_opt_out_and_auto_hide(self) -> None:
+        for label, doc_text, cli_prefix in (
+            ("docs/llms.txt", self.llms_txt, "Common commands"),
+            ("docs/llms-full.txt", self.llms_full, "CLI options"),
+        ):
+            with self.subTest(doc=label):
+                violations = _validate_llms_lidnight_tip_sync(doc_text, cli_section_prefix=cli_prefix)
+                self.assertEqual(violations, [], msg=f"{label} Lidnight tip drift detected: {violations}")
+
+    def test_lidnight_tip_validator_regression_table(self) -> None:
+        valid_doc = (
+            "## Common commands\n\n"
+            "- `ward audit --no-promo` — hide the interactive TTY Lidnight tip "
+            "(also `WARD_NO_PROMO=1` or `WARD_NO_TIPS=1`; auto-hidden when piped, with `--json`/`--share`, or in CI)\n\n"
+            "## Links\n\n"
+            "- Overnight lid-closed runs (optional companion): `ward` is free (MIT) for read-only local audits; "
+            f"our separate Mac app Lidnight Pro (one-time purchase, {LIDNIGHT_BUY_URL}) keeps a MacBook awake with the lid closed "
+            "during overnight runs, and `ward audit --since-last` checks what happened the next morning. "
+            "Interactive TTY `ward audit` runs print a single read-only Lidnight tip at the end "
+            "(zero network calls, zero file writes); hide it with `--no-promo`, `WARD_NO_PROMO=1`, or `WARD_NO_TIPS=1`, "
+            "and it is automatically hidden when stdout is piped, with `--json` or `--share`, or in CI.\n"
+        )
+        self.assertEqual(_validate_llms_lidnight_tip_sync(valid_doc, cli_section_prefix="Common commands"), [])
+
+        cases: tuple[tuple[str, str, str], ...] = (
+            ("missing_cli_no_promo", valid_doc.replace("`ward audit --no-promo`", "`ward audit`"), "missing_cli_opt_out:--no-promo"),
+            ("missing_ward_no_promo", valid_doc.replace("WARD_NO_PROMO=1", "WARD_QUIET=1"), "missing_lidnight_tip_detail:WARD_NO_PROMO=1"),
+            ("missing_ward_no_tips", valid_doc.replace("WARD_NO_TIPS=1", "WARD_QUIET=1"), "missing_lidnight_tip_detail:WARD_NO_TIPS=1"),
+            ("missing_piped", valid_doc.replace("piped", "redirected"), "missing_lidnight_tip_detail:piped"),
+            ("missing_json_auto_hide", valid_doc.replace("`--json`", "`--quiet`"), "missing_lidnight_tip_detail:--json"),
+            ("missing_share_auto_hide", valid_doc.replace("`--share`", "`--quiet`"), "missing_lidnight_tip_detail:--share"),
+            ("missing_ci_auto_hide", valid_doc.replace("in CI", "in automation"), "missing_lidnight_tip_detail:CI"),
+            ("missing_zero_file_writes", valid_doc.replace("zero file writes", "offline"), "missing_lidnight_tip_detail:zero file writes"),
+            ("missing_one_time_purchase", valid_doc.replace("one-time purchase", "paid"), "missing_lidnight_tip_detail:one-time purchase"),
+            ("forbidden_half_price", valid_doc + "\nHalf price until Jan 16.\n", "forbidden_expiring_promo_copy"),
+            ("forbidden_50_percent", valid_doc + "\n50% off launch promo.\n", "forbidden_expiring_promo_copy"),
+        )
+        for label, mutated, expected in cases:
+            with self.subTest(case=label):
+                violations = _validate_llms_lidnight_tip_sync(mutated, cli_section_prefix="Common commands")
+                self.assertIn(expected, violations, msg=f"case {label} missed {expected!r}; got {violations}")
 
     def test_validator_regression_table_catches_drift(self) -> None:
         base = self.llms_full

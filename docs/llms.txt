@@ -79,6 +79,7 @@ gh repo clone whereisdw/raycast-ward && cd raycast-ward && npm install && npm ru
 - `ward audit --share` (or `ward audit --share --since-last | pbcopy`) — 5-line anonymous summary (counts + install URL, no paths or secrets)
 - `ward audit --share --markdown` (or `ward audit --share --markdown | pbcopy`) — anonymous Markdown table summary (no paths or secrets)
 - `ward audit --json` — machine-readable JSON counts for scripts
+- `ward audit --no-promo` — hide the read-only interactive TTY Lidnight tip at the end of output (also `WARD_NO_PROMO=1` or `WARD_NO_TIPS=1`; automatically hidden when piped, with `--json` or `--share`, or in CI)
 
 ## FAQ
 
@@ -125,4 +126,4 @@ Prebuilt binaries are provided for Apple Silicon macOS only: install via `brew i
 - Raycast extension source: https://github.com/whereisdw/raycast-ward
 - Codex plugin manifest: `.codex-plugin/plugin.json` at repository root (`name=ward-audit`, `skills=./skills/`, `capabilities=["Read"]`; requires local `ward` CLI; guide: https://whereisdw.github.io/ward/codex-audit/)
 - Claude Code plugin commands: `/ward:audit`, `/ward:daily`, `/ward:share` (installed via `/plugin marketplace add whereisdw/ward` and `/plugin install ward@ward`)
-- Overnight lid-closed runs (optional companion): `ward` is free (MIT) for read-only local audits; our separate Mac app Lidnight Pro (one-time purchase, https://lidnight.app/en/buy/?from=ward-audit) keeps a MacBook awake with the lid closed during overnight runs, and `ward audit --since-last` checks what happened the next morning.
+- Overnight lid-closed runs (optional companion): `ward` is free (MIT) for read-only local audits; our separate Mac app Lidnight Pro (one-time purchase, https://lidnight.app/en/buy/?from=ward-audit) keeps a MacBook awake with the lid closed during overnight runs, and `ward audit --since-last` checks what happened the next morning. Interactive TTY `ward audit` runs print a single read-only Lidnight tip at the end (zero network calls, zero file writes); hide it with `--no-promo`, `WARD_NO_PROMO=1`, or `WARD_NO_TIPS=1`, and it is automatically hidden when stdout is piped, with `--json` or `--share`, or in CI.
