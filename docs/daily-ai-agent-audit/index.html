@@ -96,6 +96,14 @@
           "@type": "Answer",
           "text": "During install, the curl installer adds one PATH line to ~/.zshrc (or your shell profile) when needed, and mise use -g aqua:whereisdw/ward records the tool entry in ~/.config/mise/config.toml (Apple Silicon macOS; Intel Mac and Linux use cargo install --git https://github.com/whereisdw/ward). During audits, plain ward audit is read-only, while ward audit --since-last updates ~/.local/state/ward/last-audit.json with timestamps, counts, and recent check dates (no file paths or secrets)."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I hide the interactive Lidnight tip after running ward audit --since-last?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "On interactive TTY runs, ward audit --since-last (and plain ward audit) prints a single read-only Lidnight Pro (one-time purchase) tip at the end with zero network calls and zero extra file writes. Hide it with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1; it is automatically hidden when stdout is piped, with --json or --share, or in CI."
+        }
       }
     ]
   }
@@ -351,6 +359,8 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
       <div class="cmd-box"><pre><code>ward audit --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       <p class="cmd-label">machine-readable JSON counts for local scripts</p>
       <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">daily delta check without the interactive TTY Lidnight tip</p>
+      <div class="cmd-box"><pre><code>ward audit --since-last --no-promo</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           On your first <code>ward audit <span class="flag">--since-last</span></code> run, <code>ward</code> saves a baseline checkpoint; on subsequent runs, the status line prints <code>checked N/7 days</code>. Combining <code><span class="flag">--share</span> <span class="flag">--since-last</span></code> (or <code><span class="flag">--share</span> <span class="flag">--markdown</span> <span class="flag">--since-last</span></code>) includes <code>checked N/7 days</code> in the anonymous summary with no file paths or secrets. Inside Claude Code, you can also run <code>/ward:daily</code> via the <a href="../claude-code-plugin/">Claude Code plugin</a> without leaving your session.
         </p>
@@ -358,7 +368,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
           <strong>Read-only guarantee:</strong> <code>ward audit</code> itself is read-only during a scan — zero network calls, zero telemetry, nothing leaves your machine. The only local writes are one <code>PATH</code> line added to <code>~/.zshrc</code> (or your shell profile) during install and a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> (timestamp, counts, and recent check dates — no file paths or secrets) when you run <code>ward audit <span class="flag">--since-last</span></code>.
         </p>
         <p>
-          <strong>Running agents overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
+          <strong>Running agents overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning. On interactive TTY runs, <code>ward audit <span class="flag">--since-last</span></code> (and plain <code>ward audit</code>) prints a single read-only Lidnight tip at the end with zero network calls and zero extra file writes. Hide it anytime with <code><span class="flag">--no-promo</span></code>, <code>WARD_NO_PROMO=1</code>, or <code>WARD_NO_TIPS=1</code>; it is automatically hidden when stdout is piped, with <code><span class="flag">--json</span></code> or <code><span class="flag">--share</span></code>, or in CI.
         </p>
       </section>
 
@@ -402,6 +412,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <p><strong>How does ward audit <span class="flag">--since-last</span> track overnight or unattended Claude Code and Codex runs?</strong><br>On your first <code>ward audit <span class="flag">--since-last</span></code> run, <code>ward</code> saves a local baseline checkpoint at <code>~/.local/state/ward/last-audit.json</code>. Subsequent runs scan only new Claude Code (<code>~/.claude/projects/**/*.jsonl</code>) and OpenAI Codex CLI (<code>~/.codex/sessions/**/*.jsonl</code>) activity since that checkpoint and print <code>checked N/7 days</code> (also included in <code>ward audit <span class="flag">--share</span> <span class="flag">--since-last</span></code> with counts only and no file paths or secrets). For a wider lookback without advancing the delta checkpoint, run <code>ward audit</code> (last 7 days by default) or <code>ward audit <span class="flag">--days</span> 30</code>.</p>
         <p><strong>Does a daily ward audit send telemetry or print raw secrets in terminal output?</strong><br>No. <code>ward audit</code> runs locally with zero network calls and zero telemetry, and every live-looking API key or private key found in session logs is always printed as <code>[masked]</code>. It also scans <code>.claude/settings.local.json</code> in session working folders and <code>~/.codex/rules/default.rules</code> when modified within the scan window, reporting approval-rule findings separately from executed agent action counts.</p>
         <p><strong>What local files are modified by installing ward or running daily <span class="flag">--since-last</span> checks?</strong><br>During install, the <code>curl</code> installer adds one <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) when needed, and <code>mise use <span class="flag">-g</span> aqua:whereisdw/ward</code> records the tool entry in <code>~/.config/mise/config.toml</code> (Apple Silicon macOS; Intel Mac and Linux use <code>cargo install <span class="flag">--git</span> https://github.com/whereisdw/ward</code>). During audits, plain <code>ward audit</code> is read-only, while <code>ward audit <span class="flag">--since-last</span></code> updates <code>~/.local/state/ward/last-audit.json</code> with timestamps, counts, and recent check dates (no file paths or secrets).</p>
+        <p><strong>How do I hide the interactive Lidnight tip after running ward audit <span class="flag">--since-last</span>?</strong><br>On interactive TTY runs, <code>ward audit <span class="flag">--since-last</span></code> (and plain <code>ward audit</code>) prints a single read-only Lidnight Pro (one-time purchase) tip at the end with zero network calls and zero extra file writes. Hide it with <code><span class="flag">--no-promo</span></code>, <code>WARD_NO_PROMO=1</code>, or <code>WARD_NO_TIPS=1</code>; it is automatically hidden when stdout is piped, with <code><span class="flag">--json</span></code> or <code><span class="flag">--share</span></code>, or in CI.</p>
       </section>
     </article>
 

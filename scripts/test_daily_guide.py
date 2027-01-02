@@ -428,9 +428,135 @@ class DailyGuideTests(unittest.TestCase):
             "zero writes",
             "no writes",
             "azure",
+            "half price",
+            "half-price",
+            "50%",
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, lower_all)
+
+    def test_src_main_rs_implements_lidnight_tip_opt_out_and_auto_hide(self) -> None:
+        for token in (
+            "--no-promo",
+            "WARD_NO_PROMO",
+            "WARD_NO_TIPS",
+            "fn emit_lidnight_tip_if_eligible(",
+            "fn maybe_lidnight_tip_with(",
+            "fn tip_disabled_by_opt_out(",
+            "fn is_ci_env_with<",
+        ):
+            with self.subTest(src_token=token):
+                self.assertIn(token, self.main_rs)
+
+    def test_daily_guide_documents_lidnight_tip_opt_out_and_auto_hide(self) -> None:
+        self.assertEqual(
+            _validate_daily_lidnight_tip_sync(self.html),
+            [],
+            msg="docs/daily-ai-agent-audit/index.html must document v0.1.75 Lidnight tip opt-out and auto-hide in body and FAQ",
+        )
+
+    def test_lidnight_tip_validator_regression_table(self) -> None:
+        valid_doc = (
+            '<script type="application/ld+json">'
+            '{"@context":"https://schema.org","@type":"FAQPage","mainEntity":['
+            '{"@type":"Question","name":"How do I hide the Lidnight tip after ward audit --since-last?",'
+            '"acceptedAnswer":{"@type":"Answer","text":"On interactive TTY runs, ward audit --since-last prints a single read-only Lidnight Pro (one-time purchase) tip with zero network calls and zero extra file writes. Hide it with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1; it is automatically hidden when stdout is piped, with --json or --share, or in CI."}}'
+            "]}</script>"
+            '<section id="daily-commands">'
+            "<pre><code>ward audit --since-last --no-promo</code></pre>"
+            "<p>Lidnight Pro (one-time purchase) tip on interactive TTY runs makes zero network calls and zero extra file writes. "
+            "Hide it with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1; auto-hidden when piped, with --json or --share, or in CI.</p>"
+            "</section>"
+            '<section id="faq">'
+            "<p><strong>How do I hide the Lidnight tip after ward audit --since-last?</strong><br>"
+            "On interactive TTY runs, ward audit --since-last prints a single read-only Lidnight Pro (one-time purchase) tip with zero network calls and zero extra file writes. "
+            "Hide it with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1; it is automatically hidden when stdout is piped, with --json or --share, or in CI.</p>"
+            "</section>"
+        )
+        cases = (
+            ("valid", valid_doc, []),
+            ("expiring_half_price", valid_doc + "<p>half-price launch offer</p>", ["forbidden-expiring-promo:half-price"]),
+            ("expiring_50_percent", valid_doc + "<p>50% off now</p>", ["forbidden-expiring-promo:50%"]),
+            ("missing_body_no_promo_cmd", valid_doc.replace("ward audit --since-last --no-promo", "ward audit --since-last"), ["body-missing:ward audit --since-last --no-promo"]),
+            ("missing_body_ward_no_tips", valid_doc.replace("WARD_NO_TIPS=1", "WARD_NO_PROMO=1", 2).replace("WARD_NO_PROMO=1", "WARD_NO_TIPS=1", 1), ["body-missing:WARD_NO_TIPS=1"]),
+            ("missing_body_extra_writes", valid_doc.replace("zero extra file writes", "local only", 2).replace("local only", "zero extra file writes", 1), ["body-missing:zero extra file writes"]),
+            ("missing_faq_auto_hide_ci", valid_doc.replace("or in CI.", "or in scripts."), ["body-missing-ci-auto-hide", "faq-ld-missing-ci-auto-hide", "faq-visible-missing-ci-auto-hide"]),
+        )
+        for label, sample, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(_validate_daily_lidnight_tip_sync(sample), expected)
+
+
+def _validate_daily_lidnight_tip_sync(doc_html: str) -> list[str]:
+    normalized = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", doc_html)
+    issues: list[str] = []
+
+    lower_doc = normalized.lower()
+    for forbidden in ("half price", "half-price", "50%"):
+        if forbidden in lower_doc:
+            issues.append(f"forbidden-expiring-promo:{forbidden}")
+
+    daily_sec = _section_html(normalized, "daily-commands")
+    daily_plain = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", " ", daily_sec)).split())
+    for token in (
+        "ward audit --since-last --no-promo",
+        "--no-promo",
+        "WARD_NO_PROMO=1",
+        "WARD_NO_TIPS=1",
+        "TTY",
+        "zero network calls",
+        "zero extra file writes",
+        "one-time purchase",
+        "piped",
+        "--json",
+        "--share",
+    ):
+        if token not in daily_plain:
+            issues.append(f"body-missing:{token}")
+    if re.search(r"\bCI\b", daily_plain) is None:
+        issues.append("body-missing-ci-auto-hide")
+
+    ld_blocks = [
+        json.loads(block)
+        for block in re.findall(
+            r'<script\s+type="application/ld\+json">(.*?)</script>',
+            normalized,
+            flags=re.DOTALL,
+        )
+    ]
+    faq_blocks = [b for b in ld_blocks if b.get("@type") == "FAQPage"]
+    if len(faq_blocks) != 1:
+        issues.append("faq-ld-count")
+        return issues
+
+    faq_ld_text = " ".join(
+        f"{item.get('name', '')} {item.get('acceptedAnswer', {}).get('text', '')}"
+        for item in faq_blocks[0].get("mainEntity", [])
+    )
+    faq_visible = " ".join(
+        html_lib.unescape(re.sub(r"<[^>]+>", " ", _section_html(normalized, "faq"))).split()
+    )
+
+    for scope, text in (("faq-ld", faq_ld_text), ("faq-visible", faq_visible)):
+        for token in (
+            "Lidnight",
+            "--no-promo",
+            "WARD_NO_PROMO=1",
+            "WARD_NO_TIPS=1",
+            "TTY",
+            "zero network calls",
+            "zero extra file writes",
+            "one-time purchase",
+            "piped",
+            "--json",
+            "--share",
+        ):
+            if token not in text:
+                issues.append(f"{scope}-missing:{token}")
+        if re.search(r"\bCI\b", text) is None:
+            issues.append(f"{scope}-missing-ci-auto-hide")
+
+    return issues
 
 
 if __name__ == "__main__":
