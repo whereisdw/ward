@@ -56,6 +56,90 @@ def _strip_tags(fragment: str) -> str:
     return re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", "", fragment))).strip()
 
 
+_FORBIDDEN_EXPIRING_PROMO_PATTERNS = (
+    (re.compile(r"\bhalf[\s-]price\b", re.IGNORECASE), "forbidden expiring half-price wording"),
+    (re.compile(r"\b50\s*%", re.IGNORECASE), "forbidden expiring 50% wording"),
+    (re.compile(r"\bJan\s+16,\s*2027\b", re.IGNORECASE), "forbidden expiring Jan 16, 2027 deadline"),
+)
+
+
+def _validate_share_lidnight_tip_contract(doc_html: str) -> list[str]:
+    violations: list[str] = []
+    plain_all = _strip_tags(doc_html)
+    for pat, label in _FORBIDDEN_EXPIRING_PROMO_PATTERNS:
+        if pat.search(plain_all):
+            violations.append(label)
+
+    try:
+        share_formats_plain = _strip_tags(_section_html(doc_html, "share-formats"))
+    except AssertionError:
+        share_formats_plain = ""
+    try:
+        install_plain = _strip_tags(_section_html(doc_html, "install-and-share"))
+    except AssertionError:
+        install_plain = ""
+    body_plain = f"{share_formats_plain} {install_plain}".strip()
+
+    for token, label in (
+        ("--share", "body missing --share auto-hide"),
+        ("--share --markdown", "body missing --share --markdown auto-hide"),
+        ("--json", "body missing --json auto-hide"),
+        ("CI", "body missing CI auto-hide"),
+        ("--no-promo", "body missing --no-promo opt-out"),
+        ("WARD_NO_PROMO=1", "body missing WARD_NO_PROMO=1 opt-out"),
+        ("WARD_NO_TIPS=1", "body missing WARD_NO_TIPS=1 opt-out"),
+        ("one-time purchase", "body missing one-time purchase wording"),
+    ):
+        if token not in body_plain:
+            violations.append(label)
+
+    if not re.search(r"\bpiped?\b", body_plain, re.IGNORECASE):
+        violations.append("body missing pipe/piped stdout auto-hide")
+    if "TTY" not in body_plain:
+        violations.append("body missing interactive TTY context")
+
+    try:
+        faq_plain = _strip_tags(_section_html(doc_html, "faq"))
+    except AssertionError:
+        violations.append("missing #faq section")
+        faq_plain = ""
+
+    faq_ld_answers: list[str] = []
+    for raw_block in re.findall(
+        r'<script\s+type=["\']application/ld\+json["\']\s*>(.*?)</script>',
+        doc_html,
+        flags=re.DOTALL | re.IGNORECASE,
+    ):
+        data = json.loads(raw_block)
+        if isinstance(data, dict) and data.get("@type") == "FAQPage":
+            for entry in data.get("mainEntity", []):
+                if isinstance(entry, dict):
+                    q = re.sub(r"\s+", " ", str(entry.get("name", ""))).strip()
+                    a = re.sub(r"\s+", " ", str(entry.get("acceptedAnswer", {}).get("text", ""))).strip()
+                    faq_ld_answers.append(f"{q} {a}")
+
+    faq_ld_joined = " ".join(faq_ld_answers)
+    for surface, text in (("faq-visible", faq_plain), ("faq-jsonld", faq_ld_joined)):
+        for token in (
+            "--share",
+            "--markdown",
+            "--json",
+            "CI",
+            "--no-promo",
+            "WARD_NO_PROMO=1",
+            "WARD_NO_TIPS=1",
+            "one-time purchase",
+        ):
+            if token not in text:
+                violations.append(f"{surface} missing {token}")
+        if not re.search(r"\bpiped?\b", text, re.IGNORECASE):
+            violations.append(f"{surface} missing pipe/piped stdout auto-hide")
+        if "TTY" not in text:
+            violations.append(f"{surface} missing interactive TTY context")
+
+    return violations
+
+
 class ShareMarkdownGuideTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -353,6 +437,79 @@ class ShareMarkdownGuideTests(unittest.TestCase):
         for label, args, expected in cases:
             with self.subTest(case=label):
                 self.assertEqual(find_index_sync_gaps(*args), expected)
+
+
+    def test_src_main_rs_lidnight_tip_auto_hide_and_opt_out_contract(self) -> None:
+        for token in (
+            "--no-promo",
+            "WARD_NO_PROMO",
+            "WARD_NO_TIPS",
+            "GITHUB_ACTIONS",
+            "fn emit_lidnight_tip_if_eligible(",
+            "fn maybe_lidnight_tip_with(",
+            "fn tip_disabled_by_opt_out(",
+            "fn is_ci_env_with<",
+        ):
+            with self.subTest(src_token=token):
+                self.assertIn(token, self.main_rs)
+
+    def test_share_guide_documents_lidnight_tip_auto_hide_and_opt_out(self) -> None:
+        self.assertEqual(
+            _validate_share_lidnight_tip_contract(self.html),
+            [],
+            msg="docs/ai-agent-share-markdown-report/index.html must document v0.1.75 Lidnight tip auto-hide and interactive TTY opt-out in body and FAQ",
+        )
+
+    def test_lidnight_tip_contract_validator_table(self) -> None:
+        faq_q = "Does the interactive Lidnight tip appear in ward audit --share, --share --markdown, or piped pbcopy output?"
+        faq_a = (
+            "No. On interactive TTY runs, ward audit prints a single read-only Lidnight Pro "
+            "(one-time purchase) tip at the end with zero network calls and zero extra file writes. "
+            "It is automatically hidden for --share, --share --markdown, --json, piped or redirected stdout "
+            "(such as pbcopy), and CI environments (CI, GITHUB_ACTIONS, etc.). To hide it on interactive "
+            "TTY runs too, pass --no-promo or set WARD_NO_PROMO=1 or WARD_NO_TIPS=1."
+        )
+        valid_doc = (
+            '<script type="application/ld+json">'
+            + json.dumps(
+                {
+                    "@context": f"{SCHEME}schema.org",
+                    "@type": "FAQPage",
+                    "mainEntity": [
+                        {
+                            "@type": "Question",
+                            "name": faq_q,
+                            "acceptedAnswer": {"@type": "Answer", "text": faq_a},
+                        }
+                    ],
+                }
+            )
+            + "</script>"
+            '<section id="share-formats">'
+            "<p>The interactive TTY Lidnight Pro (one-time purchase) tip is automatically hidden for "
+            "--share, --share --markdown, --json, piped stdout (pbcopy), and CI environments. "
+            "On interactive TTY runs, hide it with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1.</p>"
+            "</section>"
+            '<section id="install-and-share"><p>one-time purchase</p></section>'
+            f'<section id="faq"><p><strong>{faq_q}</strong><br>{faq_a}</p></section>'
+        )
+        cases = (
+            ("valid", valid_doc, False),
+            ("forbidden_half_price", valid_doc.replace("one-time purchase", "one-time purchase; half price"), True),
+            ("forbidden_50_pct", valid_doc.replace("one-time purchase", "one-time purchase (50% off)"), True),
+            ("missing_no_promo", valid_doc.replace("--no-promo", "--quiet"), True),
+            ("missing_ward_no_promo", valid_doc.replace("WARD_NO_PROMO=1", "NO_PROMO=1"), True),
+            ("missing_ward_no_tips", valid_doc.replace("WARD_NO_TIPS=1", "NO_TIPS=1"), True),
+            ("missing_ci", valid_doc.replace("CI", "env"), True),
+            ("missing_pipe", valid_doc.replace("piped", "redirected"), True),
+        )
+        for label, snippet, expect_violation in cases:
+            with self.subTest(case=label):
+                violations = _validate_share_lidnight_tip_contract(snippet)
+                if expect_violation:
+                    self.assertTrue(violations, msg=f"expected violation for {label}")
+                else:
+                    self.assertEqual(violations, [], msg=f"unexpected violations for {label}: {violations}")
 
 
 if __name__ == "__main__":

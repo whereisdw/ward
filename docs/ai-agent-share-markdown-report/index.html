@@ -104,6 +104,14 @@
           "@type": "Answer",
           "text": "No. ward audit scans the last 7 days by default (pass ward audit --days 30 for older history) with zero network calls and zero telemetry — --share only prints text to stdout so you decide where to paste it. The only local writes outside installing the binary are one PATH line in ~/.zshrc (or your shell profile) during curl install, a tool entry in ~/.config/mise/config.toml via mise use -g, and ~/.local/state/ward/last-audit.json when you run ward audit --since-last."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "Does the interactive Lidnight tip appear in ward audit --share, --share --markdown, or piped output?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. On interactive TTY runs, ward audit prints a single read-only Lidnight Pro (one-time purchase) tip at the end with zero network calls and zero extra file writes. It is automatically hidden for --share, --share --markdown, --json, piped or redirected stdout (such as pbcopy), and CI environments (CI, GITHUB_ACTIONS, etc.), so shared summaries and Markdown tables stay clean. To hide it on interactive TTY runs too, pass --no-promo or set WARD_NO_PROMO=1 or WARD_NO_TIPS=1."
+        }
       }
     ]
   }
@@ -348,6 +356,7 @@
           <li><strong>Markdown table (<code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code>):</strong> ready for GitHub PRs, issues, or status notes. Emits a <code>| Metric | Count |</code> table with rows for <code>Sessions scanned</code>, <code>Agent actions</code>, <code>Secret-file hits</code>, <code>Live-looking secrets sent to model</code>, <code>Destructive commands</code>, <code>Network commands</code> (with host count), and an optional <code>Approval-rule findings</code> row when non-zero, closing with <code>Read-only local scan — no paths, hostnames, or raw secrets included.</code></li>
           <li><strong>Daily delta &amp; 7-day check streak (<code><span class="flag">--since-last</span></code>):</strong> adding <code class="flag">--since-last</code> scopes counts to new activity since your previous checkpoint in <code>~/.local/state/ward/last-audit.json</code> and includes <code>checked N/7 days</code> in the status line or Markdown heading (see the <a href="../daily-ai-agent-audit/">daily audit guide</a>).</li>
           <li><strong>Clean <code>stdout</code> for <code>pbcopy</code> &amp; scripts:</strong> under <code class="flag">--share</code> or <code class="flag">--json</code>, <code>ward</code> suppresses progress output so piping into <code>pbcopy</code> never captures progress lines, and writes any checkpoint save warning to <code>stderr</code>.</li>
+          <li><strong>Lidnight tip auto-hide &amp; interactive TTY opt-out (v0.1.75):</strong> on interactive TTY runs, <code>ward audit</code> prints one read-only Lidnight Pro (one-time purchase) tip at the end with zero network calls and zero extra file writes. It is automatically hidden for <code class="flag">--share</code>, <code><span class="flag">--share</span> <span class="flag">--markdown</span></code>, <code class="flag">--json</code>, piped or redirected <code>stdout</code> (such as <code>pbcopy</code>), and CI environments (<code>CI</code>, <code>GITHUB_ACTIONS</code>, etc.), so shared summaries and Markdown tables stay clean. To hide it on interactive TTY runs too, pass <code class="flag">--no-promo</code> or set <code>WARD_NO_PROMO=1</code> or <code>WARD_NO_TIPS=1</code>.</li>
         </ul>
         <p class="cmd-label">Sample output from <code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code> (aggregate counts only):</p>
         <pre class="sample">### ward audit (last 7 days)
@@ -407,6 +416,8 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <div class="cmd-box"><pre><code>ward audit --days 30 --share --markdown</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p class="cmd-label">Machine-readable JSON counts for CI or local scripts (see the <a href="../homebrew-cli-json-audit/">Homebrew &amp; CLI JSON guide</a>)</p>
         <div class="cmd-box"><pre><code>ward audit --json</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+        <p class="cmd-label">Interactive TTY audit without the trailing Lidnight tip (or set <code>WARD_NO_PROMO=1</code> / <code>WARD_NO_TIPS=1</code>)</p>
+        <div class="cmd-box"><pre><code>ward audit --no-promo</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           <strong>Running agents overnight with the lid closed?</strong> <code>ward</code> is free (MIT) for read-only local audits; our separate Mac app <a href="https://lidnight.app/en/buy/?from=ward-audit">Lidnight Pro</a> (one-time purchase) keeps your MacBook awake with the lid closed during overnight runs, and <code>ward audit <span class="flag">--since-last</span></code> checks what happened the next morning.
         </p>
@@ -422,6 +433,8 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         Even in full local terminal output without <code class="flag">--share</code>, <code>ward</code> replaces PEM private keys, recognized API key and token patterns, and common credential forms (<code>password=</code>/<code>token=</code>/<code>api_key=</code> assignments, <code>Authorization</code> and <code>X-API-Key</code> headers, <code class="flag">--password</code> and <code class="flag">--token</code> flags, URL userinfo credentials, <code class="flag">curl -u</code>, and <code class="flag">mysql -p</code>) with <code>[masked]</code>, while leaving shell variable references and <code>PWD</code>/<code>OLDPWD</code> intact.</p>
         <p><strong>Does ward audit <span class="flag">--share</span> upload anything or modify my session logs?</strong><br>
         No. <code>ward audit</code> scans the last 7 days by default (pass <code class="flag">ward audit --days 30</code> for older history) with zero network calls and zero telemetry — <code class="flag">--share</code> only prints text to <code>stdout</code> so you decide where to paste it. The only local writes outside installing the binary are one <code>PATH</code> line in <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, a tool entry in <code>~/.config/mise/config.toml</code> via <code>mise use <span class="flag">-g</span></code>, and <code>~/.local/state/ward/last-audit.json</code> when you run <code class="flag">ward audit --since-last</code>.</p>
+        <p><strong>Does the interactive Lidnight tip appear in ward audit <span class="flag">--share</span>, <span class="flag">--share</span> <span class="flag">--markdown</span>, or piped output?</strong><br>
+        No. On interactive TTY runs, <code>ward audit</code> prints a single read-only Lidnight Pro (one-time purchase) tip at the end with zero network calls and zero extra file writes. It is automatically hidden for <code class="flag">--share</code>, <code><span class="flag">--share</span> <span class="flag">--markdown</span></code>, <code class="flag">--json</code>, piped or redirected <code>stdout</code> (such as <code>pbcopy</code>), and CI environments (<code>CI</code>, <code>GITHUB_ACTIONS</code>, etc.), so shared summaries and Markdown tables stay clean. To hide it on interactive TTY runs too, pass <code class="flag">--no-promo</code> or set <code>WARD_NO_PROMO=1</code> or <code>WARD_NO_TIPS=1</code>.</p>
       </section>
     </article>
 
