@@ -3,12 +3,15 @@
 
 Verifies:
 - Single-line placement (no duplicate Lidnight links in docs/index.html or README.md; #hero-install untouched)
-- Before 2027-01-16T17:00:00+09:00 (2027-01-16T08:00:00Z): shows 50% off notice + Hide button
-- At/after 2027-01-16T17:00:00+09:00: automatically reverts to ($9.99 one-time purchase)
+- Static HTML keeps the normal ($9.99 one-time purchase) copy so no-JS stays accurate forever
+- Inline script switches #overnight-note-offer to half price until Jan 16, 2027, 08:00 UTC before 2027-01-16T08:00:00Z
+- 1 second before deadline (2027-01-16T07:59:59Z) and 1ms before deadline show half-price copy + Hide button
+- At/after exact deadline (2027-01-16T08:00:00Z) automatically reverts to ($9.99 one-time purchase)
 - Dismiss/opt-out button persists in localStorage and stays hidden on revisit (and fails safe if storage throws)
-- README.md line documents the half-price deadline and CLI opt-out (WARD_NO_PROMO=1 / --no-promo)
-- No countdown pressure wording (ward-0081) and no unreleased 'ward Pro' wording (ward-0088)
+- Zero horizontal overflow at 390px viewport width while the half-price notice and Hide button are visible
+- No countdown pressure wording (ward-0081), no discount/coupon code, and no unreleased 'ward Pro' wording (ward-0088)
 """
+import importlib.util
 import json
 import pathlib
 import re
@@ -19,13 +22,15 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LANDING_HTML = ROOT / "docs" / "index.html"
+LANDING_TEST = ROOT / "scripts" / "test_landing_page.py"
 README_MD = ROOT / "README.md"
 
 SCHEME = "https" + "://"
 LIDNIGHT_BUY_URL = f"{SCHEME}lidnight.app/en/buy/?from=ward-audit"
 # 2027-01-16 17:00:00 KST == 2027-01-16 08:00:00 UTC
-DEADLINE_ISO_KST = "2027-01-16T17:00:00+09:00"
+DEADLINE_ISO_UTC = "2027-01-16T08:00:00Z"
 DEADLINE_MS = 1_800_086_400_000
+EXPECTED_HALF_PRICE_PHRASE = "half price until Jan 16, 2027, 08:00 UTC"
 JSC_PATH = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 
 
@@ -43,6 +48,14 @@ def _extract_inline_script(html: str) -> str:
     if not matches:
         raise AssertionError("missing inline <script> block in docs/index.html")
     return matches[-1]
+
+
+def _load_landing_test_helper():
+    spec = importlib.util.spec_from_file_location("ward_landing_page_test_helper", str(LANDING_TEST))
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.LandingPageTests("_run_chrome_probe")
 
 
 def _run_inline_script_probe(inline_js: str) -> dict:
@@ -108,15 +121,23 @@ function runPage(opts) {{
 
 var DEADLINE = {DEADLINE_MS};
 var out = {{
-  parsedDeadlineMs: Date.parse({json.dumps(DEADLINE_ISO_KST)})
+  parsedDeadlineMs: Date.parse({json.dumps(DEADLINE_ISO_UTC)})
 }};
 
-// 1. Fresh visit 1ms before deadline, then transition across deadline, then dismiss
+// 1. Fresh visit 1 second before deadline (2027-01-16T07:59:59Z)
 var sharedStore = {{}};
-var page1 = runPage({{ nowMs: DEADLINE - 1, store: sharedStore }});
+var page1 = runPage({{ nowMs: DEADLINE - 1000, store: sharedStore }});
 var apply = page1.window.__wardApplyOvernightNote;
 out.hasApply = typeof apply === "function";
-out.initialBefore = {{
+out.oneSecBefore = {{
+  noteHidden: page1.elements["overnight-note"].hidden,
+  btnHidden: page1.elements["overnight-note-dismiss"].hidden,
+  text: page1.elements["overnight-note-offer"].textContent
+}};
+
+// 2. 1ms before deadline, exact deadline, and 1 day after deadline
+apply(DEADLINE - 1);
+out.oneMsBefore = {{
   noteHidden: page1.elements["overnight-note"].hidden,
   btnHidden: page1.elements["overnight-note-dismiss"].hidden,
   text: page1.elements["overnight-note-offer"].textContent
@@ -136,6 +157,7 @@ out.afterDeadline = {{
   text: page1.elements["overnight-note-offer"].textContent
 }};
 
+// 3. Dismiss via Hide button
 apply(DEADLINE - 1000);
 page1.elements["overnight-note-dismiss"].click();
 out.afterClick = {{
@@ -143,8 +165,8 @@ out.afterClick = {{
   stored: sharedStore["ward.overnightNote.dismissed.v1"] || null
 }};
 
-// 2. Simulated page reload with persisted localStorage before and after deadline
-var reloadBefore = runPage({{ nowMs: DEADLINE - 500, store: sharedStore }});
+// 4. Simulated page reload with persisted localStorage before and after deadline
+var reloadBefore = runPage({{ nowMs: DEADLINE - 1000, store: sharedStore }});
 out.revisitBefore = {{
   noteHidden: reloadBefore.elements["overnight-note"].hidden
 }};
@@ -153,7 +175,7 @@ out.revisitAfter = {{
   noteHidden: reloadAfter.elements["overnight-note"].hidden
 }};
 
-// 3. Restricted storage (localStorage throws) fails safe
+// 5. Restricted storage (localStorage throws) fails safe
 var blocked = runPage({{ nowMs: DEADLINE - 1000, throwStorage: true }});
 out.storageBlockedBefore = {{
   noteHidden: blocked.elements["overnight-note"].hidden,
@@ -203,7 +225,7 @@ class LidnightPromoNoticeTests(unittest.TestCase):
         assert hero_match is not None
         self.assertNotIn("lidnight.app", hero_match.group(1))
 
-        # #overnight-note section structure: 1 <p>, offer span with normal fallback, dismiss button
+        # #overnight-note section structure: 1 <p>, offer span with normal fallback (no promo in static HTML), dismiss button
         note_match = re.search(
             r'<section\b[^>]*\bid="overnight-note"[^>]*>(.*?)</section>',
             html,
@@ -217,16 +239,30 @@ class LidnightPromoNoticeTests(unittest.TestCase):
         self.assertEqual(len(paragraphs), 1, msg="#overnight-note must stay a single <p> line")
         self.assertIn('id="overnight-note-offer"', note_html)
         self.assertIn("($9.99 one-time purchase)", note_html)
+        self.assertNotIn("half price", note_html.lower(), msg="static HTML must keep normal fallback copy")
+        self.assertNotIn("50% off", note_html.lower(), msg="static HTML must keep normal fallback copy")
         self.assertIn('id="overnight-note-dismiss"', note_html)
         self.assertIn(f'href="{LIDNIGHT_BUY_URL}"', note_html)
+        self.assertNotIn("white-space:nowrap", note_html.replace(" ", "").lower())
 
-        # Inline script uses exact KST deadline and localStorage opt-out, with zero countdown pressure
-        self.assertIn(DEADLINE_ISO_KST, html, msg=f"missing deadline {DEADLINE_ISO_KST} in docs/index.html")
+        # Inline script uses exact UTC deadline, requested half-price wording, localStorage opt-out,
+        # and zero countdown pressure or discount codes
+        self.assertIn(DEADLINE_ISO_UTC, html, msg=f"missing deadline {DEADLINE_ISO_UTC} in docs/index.html")
+        self.assertIn(
+            EXPECTED_HALF_PRICE_PHRASE,
+            html,
+            msg=f"missing required half-price phrase {EXPECTED_HALF_PRICE_PHRASE!r} in docs/index.html",
+        )
         self.assertIn("localStorage", html, msg="missing localStorage persistence for dismiss button")
         self.assertNotRegex(
             html.lower(),
             r"\bsetinterval\b|\bcountdown\b|\bdays?\s+left\b|\bhours?\s+left\b",
             msg="ward-0081: countdown pressure UI is forbidden",
+        )
+        self.assertNotRegex(
+            html.lower(),
+            r"\b(?:promo|discount|coupon)\s+code\b",
+            msg="discount/coupon code wording is forbidden in #overnight-note",
         )
         self.assertNotRegex(
             html,
@@ -242,14 +278,19 @@ class LidnightPromoNoticeTests(unittest.TestCase):
         self.assertEqual(res["parsedDeadlineMs"], DEADLINE_MS)
         self.assertTrue(res["hasApply"], msg=f"missing __wardApplyOvernightNote helper: {res}")
 
-        # 1ms before deadline: half-price copy + visible Hide button
-        before = res["initialBefore"]
-        self.assertFalse(before["noteHidden"], msg=f"note should be visible before deadline: {before}")
-        self.assertFalse(before["btnHidden"], msg=f"Hide button should be visible before deadline: {before}")
-        self.assertIn("50% off", before["text"].lower())
-        self.assertIn("Jan 16, 2027, 17:00 KST", before["text"])
+        # 1 second before deadline (2027-01-16T07:59:59Z) and 1ms before deadline:
+        # half-price copy with exact required UTC phrasing + visible Hide button
+        for key in ("oneSecBefore", "oneMsBefore"):
+            before = res[key]
+            with self.subTest(phase=key):
+                self.assertFalse(before["noteHidden"], msg=f"note should be visible at {key}: {before}")
+                self.assertFalse(before["btnHidden"], msg=f"Hide button should be visible at {key}: {before}")
+                self.assertIn(EXPECTED_HALF_PRICE_PHRASE, before["text"])
+                self.assertIn("one-time purchase", before["text"])
+                self.assertNotIn("50% off", before["text"].lower())
+                self.assertNotIn("17:00 KST", before["text"])
 
-        # Exact deadline and 1 day after: automatically reverts to normal wording
+        # Exact deadline (2027-01-16T08:00:00Z) and 1 day after: automatically reverts to normal wording
         for key in ("atDeadline", "afterDeadline"):
             state = res[key]
             with self.subTest(phase=key):
@@ -272,8 +313,69 @@ class LidnightPromoNoticeTests(unittest.TestCase):
         blocked_before = res["storageBlockedBefore"]
         self.assertFalse(blocked_before["noteHidden"])
         self.assertFalse(blocked_before["btnHidden"])
-        self.assertIn("50% off", blocked_before["text"].lower())
+        self.assertIn(EXPECTED_HALF_PRICE_PHRASE, blocked_before["text"])
         self.assertTrue(res["storageBlockedAfterClick"]["noteHidden"])
+
+    def test_overnight_note_390px_no_horizontal_overflow(self) -> None:
+        html = LANDING_HTML.read_text(encoding="utf-8")
+        probe_script = (
+            "<script>"
+            "(function () {"
+            f"  if (typeof window.__wardApplyOvernightNote === 'function') {{"
+            f"    window.__wardApplyOvernightNote({DEADLINE_MS - 1000});"
+            "  }"
+            "  var note = document.getElementById('overnight-note');"
+            "  var offer = document.getElementById('overnight-note-offer');"
+            "  var btn = document.getElementById('overnight-note-dismiss');"
+            "  var nr = note ? note.getBoundingClientRect() : null;"
+            "  var br = btn ? btn.getBoundingClientRect() : null;"
+            "  var out = {"
+            "    overflowX: document.documentElement.scrollWidth > window.innerWidth,"
+            "    scrollWidth: document.documentElement.scrollWidth,"
+            "    innerWidth: window.innerWidth,"
+            "    noteHidden: note ? note.hidden : null,"
+            "    noteScrollWidth: note ? Math.ceil(note.scrollWidth) : null,"
+            "    noteClientWidth: note ? Math.floor(note.clientWidth) : null,"
+            "    noteRight: nr ? Math.round(nr.right) : null,"
+            "    offerText: offer ? offer.textContent : null,"
+            "    btnHidden: btn ? btn.hidden : null,"
+            "    btnRight: br ? Math.round(br.right) : null"
+            "  };"
+            "  var pre = document.createElement('pre');"
+            "  pre.id = 'ward-overnight-390-probe';"
+            "  pre.textContent = JSON.stringify(out);"
+            "  document.body.appendChild(pre);"
+            "})();"
+            "</script>"
+        )
+        helper = _load_landing_test_helper()
+        metrics = helper._run_chrome_probe(html, probe_script, "ward-overnight-390-probe", "390,844")
+        if metrics is None:
+            self.skipTest("no usable headless Chrome/Chromium available for 390px viewport geometry check")
+        self.assertFalse(metrics["overflowX"], msg=f"horizontal overflow at 390x844: {metrics}")
+        self.assertLessEqual(
+            metrics["scrollWidth"],
+            metrics["innerWidth"],
+            msg=f"document horizontal overflow at 390x844: {metrics}",
+        )
+        self.assertFalse(metrics["noteHidden"], msg=f"#overnight-note unexpectedly hidden at 390x844: {metrics}")
+        self.assertIn(EXPECTED_HALF_PRICE_PHRASE, metrics["offerText"] or "")
+        self.assertLessEqual(
+            metrics["noteScrollWidth"],
+            metrics["noteClientWidth"],
+            msg=f"#overnight-note clipped horizontally at 390x844: {metrics}",
+        )
+        self.assertLessEqual(
+            metrics["noteRight"],
+            metrics["innerWidth"],
+            msg=f"#overnight-note overflows 390px width: {metrics}",
+        )
+        self.assertFalse(metrics["btnHidden"], msg=f"#overnight-note-dismiss hidden at 390x844: {metrics}")
+        self.assertLessEqual(
+            metrics["btnRight"],
+            metrics["innerWidth"],
+            msg=f"#overnight-note-dismiss overflows 390px width: {metrics}",
+        )
 
     def test_readme_single_line_lidnight_half_price_and_opt_out(self) -> None:
         text = README_MD.read_text(encoding="utf-8")
