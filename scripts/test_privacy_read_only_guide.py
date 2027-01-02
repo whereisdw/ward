@@ -435,5 +435,139 @@ class PrivacyReadOnlyGuideTests(unittest.TestCase):
                 self.assertEqual(find_guided_setup_view_violations(sample), expected)
 
 
+    def test_src_main_rs_lidnight_tip_compile_time_read_only_and_opt_out(self) -> None:
+        for token in (
+            "const LIDNIGHT_BUY_URL: &str",
+            "--no-promo",
+            "WARD_NO_PROMO",
+            "WARD_NO_TIPS",
+            "fn emit_lidnight_tip_if_eligible(",
+            "fn maybe_lidnight_tip_with(",
+            "fn tip_disabled_by_opt_out(",
+            "fn is_ci_env_with<",
+        ):
+            with self.subTest(src_token=token):
+                self.assertIn(token, self.main_rs)
+
+    def test_privacy_guide_documents_lidnight_tip_read_only_opt_out_and_auto_hide(self) -> None:
+        self.assertEqual(
+            _validate_privacy_lidnight_tip_sync(self.html),
+            [],
+            msg="docs/ai-agent-privacy-read-only-audit/index.html must document v0.1.75 Lidnight tip compile-time constant read-only guarantee, opt-out, and auto-hide in body and FAQ",
+        )
+
+    def test_lidnight_tip_privacy_validator_table(self) -> None:
+        valid_doc = (
+            '<script type="application/ld+json">'
+            '{"@context":"https://schema.org","@type":"FAQPage","mainEntity":['
+            '{"@type":"Question","name":"Does the interactive Lidnight tip make network calls or write local files?",'
+            '"acceptedAnswer":{"@type":"Answer","text":"No. The trailing Lidnight Pro (one-time purchase) tip is printed from a compile-time constant on interactive TTY runs with zero network calls, zero telemetry, and zero extra file writes. Hide it with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1; it is automatically hidden when stdout is piped, with --json or --share, or in CI."}}'
+            "]}</script>"
+            '<section id="privacy-guarantees">'
+            "<ul><li>The interactive TTY Lidnight tip is a compile-time constant with zero network calls, zero telemetry, and zero extra file writes. "
+            "Hide it with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1; auto-hidden when piped, with --json or --share, or in CI.</li></ul>"
+            "</section>"
+            '<section id="verify-offline">'
+            "<pre><code>ward audit --no-promo</code></pre>"
+            "</section>"
+            '<section id="faq">'
+            "<p><strong>Does the interactive Lidnight tip make network calls or write local files?</strong><br>"
+            "No. The trailing Lidnight Pro (one-time purchase) tip is printed from a compile-time constant on interactive TTY runs with zero network calls, zero telemetry, and zero extra file writes. "
+            "Hide it with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1; it is automatically hidden when stdout is piped, with --json or --share, or in CI.</p>"
+            "</section>"
+        )
+        cases = (
+            ("valid", valid_doc, []),
+            ("expiring_half_price", valid_doc + "<p>half-price launch</p>", ["forbidden-expiring-promo:half-price"]),
+            ("expiring_50_percent", valid_doc + "<p>50% off</p>", ["forbidden-expiring-promo:50%"]),
+            ("missing_compile_time_constant", valid_doc.replace("compile-time constant", "static text"), ["body-missing:compile-time constant", "faq-ld-missing:compile-time constant", "faq-visible-missing:compile-time constant"]),
+            ("missing_verify_no_promo_cmd", valid_doc.replace("ward audit --no-promo", "ward audit"), ["verify-offline-missing:ward audit --no-promo"]),
+            ("missing_ward_no_tips", valid_doc.replace("WARD_NO_TIPS=1", "WARD_NO_PROMO=1"), ["body-missing:WARD_NO_TIPS=1", "faq-ld-missing:WARD_NO_TIPS=1", "faq-visible-missing:WARD_NO_TIPS=1"]),
+            ("missing_ci_auto_hide", valid_doc.replace("or in CI.", "or in scripts."), ["body-missing-ci-auto-hide", "faq-ld-missing-ci-auto-hide", "faq-visible-missing-ci-auto-hide"]),
+        )
+        for label, sample, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(_validate_privacy_lidnight_tip_sync(sample), expected)
+
+
+def _validate_privacy_lidnight_tip_sync(doc_html: str) -> list[str]:
+    normalized = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", doc_html)
+    issues: list[str] = []
+
+    lower_doc = normalized.lower()
+    for forbidden in ("half price", "half-price", "50%"):
+        if forbidden in lower_doc:
+            issues.append(f"forbidden-expiring-promo:{forbidden}")
+
+    privacy_sec = _section_html(normalized, "privacy-guarantees")
+    privacy_plain = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", privacy_sec)).split())
+    for token in (
+        "Lidnight",
+        "compile-time constant",
+        "TTY",
+        "zero network calls",
+        "zero telemetry",
+        "zero extra file writes",
+        "--no-promo",
+        "WARD_NO_PROMO=1",
+        "WARD_NO_TIPS=1",
+        "piped",
+        "--json",
+        "--share",
+    ):
+        if token not in privacy_plain:
+            issues.append(f"body-missing:{token}")
+    if re.search(r"\bCI\b", privacy_plain) is None:
+        issues.append("body-missing-ci-auto-hide")
+
+    verify_sec = _section_html(normalized, "verify-offline")
+    verify_plain = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", verify_sec)).split())
+    if "ward audit --no-promo" not in verify_plain:
+        issues.append("verify-offline-missing:ward audit --no-promo")
+
+    ld_blocks = [
+        json.loads(block)
+        for block in re.findall(
+            r'<script\s+type="application/ld\+json">(.*?)</script>',
+            normalized,
+            flags=re.DOTALL,
+        )
+    ]
+    faq_blocks = [b for b in ld_blocks if b.get("@type") == "FAQPage"]
+    if len(faq_blocks) != 1:
+        return issues + ["faq-ld-count"]
+
+    faq_ld_text = " ".join(
+        f"{item.get('name', '')} {item.get('acceptedAnswer', {}).get('text', '')}"
+        for item in faq_blocks[0].get("mainEntity", [])
+    )
+    faq_visible = " ".join(
+        html.unescape(re.sub(r"<[^>]+>", " ", _section_html(normalized, "faq"))).split()
+    )
+
+    for scope, text in (("faq-ld", faq_ld_text), ("faq-visible", faq_visible)):
+        for token in (
+            "Lidnight",
+            "one-time purchase",
+            "compile-time constant",
+            "TTY",
+            "zero network calls",
+            "zero telemetry",
+            "zero extra file writes",
+            "--no-promo",
+            "WARD_NO_PROMO=1",
+            "WARD_NO_TIPS=1",
+            "piped",
+            "--json",
+            "--share",
+        ):
+            if token not in text:
+                issues.append(f"{scope}-missing:{token}")
+        if re.search(r"\bCI\b", text) is None:
+            issues.append(f"{scope}-missing-ci-auto-hide")
+
+    return issues
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

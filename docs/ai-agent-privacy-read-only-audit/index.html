@@ -96,6 +96,14 @@
           "@type": "Answer",
           "text": "Installing ward writes the binary (such as ~/.local/bin/ward, Homebrew, mise, or Cargo) and, depending on your install method, may add one PATH line to ~/.zshrc (or your shell profile) during curl install or a tool entry in ~/.config/mise/config.toml when using mise use -g. Plain ward audit is read-only during scans, while ward audit --since-last writes a small checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) to ~/.local/state/ward/last-audit.json."
         }
+      },
+      {
+        "@type": "Question",
+        "name": "Does the interactive Lidnight tip make network calls or write local files?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. On interactive TTY runs, the trailing Lidnight Pro (one-time purchase) tip is printed from a compile-time constant with zero network calls, zero telemetry, and zero extra file writes. Hide it with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1; it is automatically hidden when stdout is piped, with --json or --share, or in CI."
+        }
       }
     ]
   }
@@ -337,6 +345,7 @@
           <li><strong>Zero network calls &amp; zero telemetry:</strong> <code>ward</code> is a standalone ~2.5 MB MIT-licensed Rust binary that never phones home, never uploads transcripts, and works identically with Wi-Fi turned off.</li>
           <li><strong>Masked output:</strong> API keys, private keys and passwords in common forms are printed as <code>[masked]</code>.</li>
           <li><strong>Anonymous share summaries:</strong> <code>ward audit <span class="flag">--share</span></code> and <code>ward audit <span class="flag">--share</span> <span class="flag">--markdown</span></code> emit only aggregate counts and the install URL — never repository names, file paths, hostnames, or secrets.</li>
+          <li><strong>Read-only interactive TTY tip (v0.1.75):</strong> On interactive TTY runs, <code>ward audit</code> prints a single trailing Lidnight tip from a compile-time constant — zero network calls, zero telemetry, and zero extra file writes. Hide it anytime with <code><span class="flag">--no-promo</span></code>, <code>WARD_NO_PROMO=1</code>, or <code>WARD_NO_TIPS=1</code>; it is automatically hidden when stdout is piped, with <code><span class="flag">--json</span></code> or <code><span class="flag">--share</span></code>, or in CI.</li>
         </ul>
         <p class="note">
           <strong>Truthful local write disclosure:</strong> <code>ward audit</code> itself is read-only during a scan. Apart from installing the <code>ward</code> binary itself (<code>~/.local/bin/ward</code> with the curl installer, or the Homebrew/mise/Cargo install directory), the only local writes are (1) one <code>PATH</code> line appended to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install, (2) a tool entry written to <code>~/.config/mise/config.toml</code> when installing via <code>mise use <span class="flag">-g</span></code>, and (3) a small local checkpoint at <code>~/.local/state/ward/last-audit.json</code> containing only timestamp, counts, and recent check dates (no file paths or secrets) when you opt into <code>ward audit <span class="flag">--since-last</span></code>.
@@ -365,6 +374,8 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
       <p class="cmd-label">Anonymous 5-line or Markdown table summary (no paths or secrets)</p>
       <div class="cmd-box"><pre><code>ward audit --share</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
       <div class="cmd-box"><pre><code>ward audit --share --markdown | pbcopy</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
+      <p class="cmd-label">Interactive TTY scan without the trailing Lidnight tip</p>
+      <div class="cmd-box"><pre><code>ward audit --no-promo</code></pre><button type="button" class="copy-btn" data-copy-pre aria-label="Copy command">Copy</button></div>
         <p>
           You can also run local-only checks from <a href="../raycast-ai-agent-audit/">Raycast</a>, on a <a href="../daily-ai-agent-audit/">daily schedule</a>, or scripted via <a href="../homebrew-cli-json-audit/">Homebrew and CLI JSON</a>. If you instead invoke <code>ward</code> inside <a href="../claude-code-plugin/">Claude Code via the plugin</a>, the scan itself still runs locally, but its output is returned into your Claude conversation and sent to Anthropic — run <code>ward audit</code> directly in your terminal when you want strictly offline, local-only output.
         </p>
@@ -393,6 +404,7 @@ ward audit</code></pre><button type="button" class="copy-btn" data-copy-pre aria
         <p><strong>Can ward audit run completely offline without sending session logs or secrets?</strong><br>Yes. Running <code>ward audit</code> directly in your terminal is read-only during a scan with zero network calls and zero telemetry, so it works with Wi-Fi turned off. It scans the last 7 days by default (pass <code><span class="flag">--days</span> 30</code> for older history), masks detected secrets as <code>[masked]</code>, and <code>ward audit <span class="flag">--share</span></code> prints aggregate counts plus the install URL with no repo names, file paths, hostnames, or secrets.</p>
         <p><strong>How does running ward audit in the terminal differ from the Claude Code plugin for privacy?</strong><br>The Claude Code plugin runs the same local scan on your machine, but its output enters the Claude conversation and is sent to Anthropic. If you want strictly offline, local-only output that never enters an AI conversation, run <code>ward audit</code> directly in your terminal.</p>
         <p><strong>Which local files can ward install or <span class="flag">--since-last</span> write to?</strong><br>Installing <code>ward</code> writes the binary (such as <code>~/.local/bin/ward</code>, Homebrew, mise, or Cargo) and, depending on your install method, may add one <code>PATH</code> line to <code>~/.zshrc</code> (or your shell profile) during <code>curl</code> install or a tool entry in <code>~/.config/mise/config.toml</code> when using <code>mise use <span class="flag">-g</span></code>. Plain <code>ward audit</code> is read-only during scans, while <code>ward audit <span class="flag">--since-last</span></code> writes a small checkpoint (timestamp, counts, and recent check dates — no file paths or secrets) to <code>~/.local/state/ward/last-audit.json</code>.</p>
+        <p><strong>Does the interactive Lidnight tip make network calls or write local files?</strong><br>No. On interactive TTY runs, the trailing Lidnight Pro (one-time purchase) tip is printed from a compile-time constant with zero network calls, zero telemetry, and zero extra file writes. Hide it with <code><span class="flag">--no-promo</span></code>, <code>WARD_NO_PROMO=1</code>, or <code>WARD_NO_TIPS=1</code>; it is automatically hidden when stdout is piped, with <code><span class="flag">--json</span></code> or <code><span class="flag">--share</span></code>, or in CI.</p>
       </section>
     </article>
 
