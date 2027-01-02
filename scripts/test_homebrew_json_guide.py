@@ -629,5 +629,144 @@ class HomebrewJsonGuideTest(unittest.TestCase):
                     extract_main_rs_json_schema(sample)
 
 
+    def test_src_main_rs_lidnight_tip_auto_hide_and_opt_out_contract(self) -> None:
+        src = MAIN_RS_PATH.read_text(encoding="utf-8")
+        for token in (
+            "--no-promo",
+            "WARD_NO_PROMO",
+            "WARD_NO_TIPS",
+            "GITHUB_ACTIONS",
+            "fn emit_lidnight_tip_if_eligible(",
+            "fn maybe_lidnight_tip_with(",
+            "fn tip_disabled_by_opt_out(",
+            "fn is_ci_env_with<",
+        ):
+            with self.subTest(src_token=token):
+                self.assertIn(token, src)
+
+    def test_homebrew_guide_documents_lidnight_tip_output_contract(self) -> None:
+        self.assertEqual(
+            _validate_homebrew_lidnight_tip_contract(self.html),
+            [],
+            msg="docs/homebrew-cli-json-audit/index.html must document v0.1.75 Lidnight tip auto-hide and opt-out output contract in body and FAQ",
+        )
+
+    def test_lidnight_tip_contract_validator_table(self) -> None:
+        valid_doc = (
+            '<script type="application/ld+json">'
+            '{"@context":"https://schema.org","@type":"FAQPage","mainEntity":['
+            '{"@type":"Question","name":"Does the interactive Lidnight tip affect ward audit --json, pipes, or CI scripts?",'
+            '"acceptedAnswer":{"@type":"Answer","text":"No. The single-line Lidnight Pro (one-time purchase) tip only prints on interactive TTY runs (zero network calls, zero extra file writes) and is automatically hidden for --json, --share, piped or redirected stdout, and CI environments (CI, GITHUB_ACTIONS, etc.). Hide it on interactive TTY runs with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1."}}'
+            "]}</script>"
+            '<section id="cli-automation">'
+            "<pre><code>ward audit --no-promo</code></pre>"
+            "<p>On interactive TTY runs, ward audit prints a single read-only Lidnight Pro (one-time purchase) tip at the end with zero network calls and zero extra file writes. "
+            "It is automatically hidden for --json, --share, piped or redirected stdout, and CI environments (CI, GITHUB_ACTIONS, etc.), and can be hidden on TTY runs with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1.</p>"
+            "</section>"
+            '<section id="faq">'
+            "<p><strong>Does the interactive Lidnight tip affect ward audit --json, pipes, or CI scripts?</strong><br>"
+            "No. The single-line Lidnight Pro (one-time purchase) tip only prints on interactive TTY runs (zero network calls, zero extra file writes) and is automatically hidden for --json, --share, piped or redirected stdout, and CI environments (CI, GITHUB_ACTIONS, etc.). "
+            "Hide it on interactive TTY runs with --no-promo, WARD_NO_PROMO=1, or WARD_NO_TIPS=1.</p>"
+            "</section>"
+        )
+        cases = (
+            ("valid", valid_doc, []),
+            ("expiring_half_price", valid_doc + "<p>half-price offer</p>", ["forbidden-expiring-promo:half-price"]),
+            ("expiring_50_percent", valid_doc + "<p>50% off</p>", ["forbidden-expiring-promo:50%"]),
+            ("missing_body_no_promo_cmd", valid_doc.replace("ward audit --no-promo", "ward audit"), ["body-missing:ward audit --no-promo"]),
+            ("missing_github_actions", valid_doc.replace("GITHUB_ACTIONS", "BUILD_ENV"), ["body-missing:GITHUB_ACTIONS", "faq-ld-missing:GITHUB_ACTIONS", "faq-visible-missing:GITHUB_ACTIONS"]),
+            ("missing_redirected", valid_doc.replace("redirected", "captured"), ["body-missing:redirected", "faq-ld-missing:redirected", "faq-visible-missing:redirected"]),
+            ("missing_ward_no_tips", valid_doc.replace("WARD_NO_TIPS=1", "WARD_NO_PROMO=1"), ["body-missing:WARD_NO_TIPS=1", "faq-ld-missing:WARD_NO_TIPS=1", "faq-visible-missing:WARD_NO_TIPS=1"]),
+        )
+        for label, sample, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(_validate_homebrew_lidnight_tip_contract(sample), expected)
+
+
+def _validate_homebrew_lidnight_tip_contract(doc_html: str) -> list[str]:
+    normalized = re.sub(r'<span class="flag">([^<]*)</span>', r"\1", doc_html)
+    issues: list[str] = []
+
+    lower_doc = normalized.lower()
+    for forbidden in ("half price", "half-price", "50%"):
+        if forbidden in lower_doc:
+            issues.append(f"forbidden-expiring-promo:{forbidden}")
+
+    cli_match = re.search(
+        r'<section\b[^>]*\bid="cli-automation"[^>]*>(.*?)</section>',
+        normalized,
+        flags=re.DOTALL,
+    )
+    if cli_match is None:
+        return issues + ["missing-cli-automation-section"]
+    cli_plain = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", cli_match.group(1))).split())
+    for token in (
+        "ward audit --no-promo",
+        "--no-promo",
+        "WARD_NO_PROMO=1",
+        "WARD_NO_TIPS=1",
+        "TTY",
+        "zero network calls",
+        "zero extra file writes",
+        "--json",
+        "--share",
+        "piped",
+        "redirected",
+        "GITHUB_ACTIONS",
+    ):
+        if token not in cli_plain:
+            issues.append(f"body-missing:{token}")
+    if re.search(r"\bCI\b", cli_plain) is None:
+        issues.append("body-missing-ci-auto-hide")
+
+    ld_blocks = [
+        json.loads(block)
+        for block in re.findall(
+            r'<script\s+type="application/ld\+json">(.*?)</script>',
+            normalized,
+            flags=re.DOTALL,
+        )
+    ]
+    faq_blocks = [b for b in ld_blocks if b.get("@type") == "FAQPage"]
+    if len(faq_blocks) != 1:
+        return issues + ["faq-ld-count"]
+
+    faq_ld_text = " ".join(
+        f"{item.get('name', '')} {item.get('acceptedAnswer', {}).get('text', '')}"
+        for item in faq_blocks[0].get("mainEntity", [])
+    )
+    faq_match = re.search(
+        r'<section\b[^>]*\bid="faq"[^>]*>(.*?)</section>',
+        normalized,
+        flags=re.DOTALL,
+    )
+    if faq_match is None:
+        return issues + ["missing-faq-section"]
+    faq_visible = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", faq_match.group(1))).split())
+
+    for scope, text in (("faq-ld", faq_ld_text), ("faq-visible", faq_visible)):
+        for token in (
+            "Lidnight",
+            "one-time purchase",
+            "--no-promo",
+            "WARD_NO_PROMO=1",
+            "WARD_NO_TIPS=1",
+            "TTY",
+            "zero network calls",
+            "zero extra file writes",
+            "--json",
+            "--share",
+            "piped",
+            "redirected",
+            "GITHUB_ACTIONS",
+        ):
+            if token not in text:
+                issues.append(f"{scope}-missing:{token}")
+        if re.search(r"\bCI\b", text) is None:
+            issues.append(f"{scope}-missing-ci-auto-hide")
+
+    return issues
+
+
 if __name__ == "__main__":
     unittest.main()
