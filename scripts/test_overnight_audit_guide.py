@@ -673,13 +673,43 @@ class OvernightAuditGuideTests(unittest.TestCase):
 
     def test_lidnight_tip_opt_out_auto_hide_and_sitemap_lastmod(self) -> None:
         for rust_symbol in (
+            "--no-promo",
+            "WARD_NO_PROMO",
             "WARD_NO_TIPS",
             "stdout_is_tty",
             "is_ci_env_with",
             "maybe_lidnight_tip_with",
+            "tip_disabled_by_opt_out",
+            "emit_lidnight_tip_if_eligible",
+            "GITHUB_ACTIONS",
         ):
             with self.subTest(main_rs_symbol=rust_symbol):
                 self.assertIn(rust_symbol, self.main_rs)
+
+        def find_lidnight_tip_v0175_violations(text: str) -> list[str]:
+            violations: list[str] = []
+            for required in (
+                "v0.1.75",
+                "read-only",
+                "--no-promo",
+                "WARD_NO_PROMO=1",
+                "WARD_NO_TIPS=1",
+                "piped",
+                "redirected",
+                "--json",
+                "--share",
+                "CI",
+                "automatically hidden",
+                "one-time purchase",
+            ):
+                if required not in text:
+                    violations.append(f"missing:{required}")
+            if "v0.1.74" in text:
+                violations.append("stale:v0.1.74")
+            for expiring in ("half price", "half-price", "50%", "jan 16, 2027"):
+                if expiring in text.lower():
+                    violations.append(f"expiring:{expiring}")
+            return violations
 
         lidnight_sec = _section_html(self.html, "lidnight-pairing")
         lidnight_plain = " ".join(html_lib.unescape(re.sub(r"<[^>]+>", "", lidnight_sec)).split())
@@ -693,18 +723,42 @@ class OvernightAuditGuideTests(unittest.TestCase):
             ("#faq", faq_plain),
             ("FAQPage JSON-LD", faq_ld_text),
         ):
-            for token in (
-                "v0.1.74",
-                "read-only",
-                "WARD_NO_TIPS=1",
-                "piped",
-                "--json",
-                "--share",
-                "CI",
-                "automatically hidden",
-            ):
-                with self.subTest(surface=surface_name, token=token):
-                    self.assertIn(token, text)
+            with self.subTest(surface=surface_name):
+                self.assertEqual(
+                    find_lidnight_tip_v0175_violations(text),
+                    [],
+                    msg=f"{surface_name} failed v0.1.75 Lidnight tip contract",
+                )
+
+        for expiring in ("half price", "half-price", "50%", "jan 16, 2027"):
+            with self.subTest(page_expiring=expiring):
+                self.assertNotIn(
+                    expiring,
+                    self.plain.lower(),
+                    msg=f"static guide must not include expiring promo wording: {expiring!r}",
+                )
+
+        valid_tip_sample = (
+            "Lidnight Pro (one-time purchase) keeps your MacBook awake. "
+            "Since v0.1.75, interactive TTY runs print a single read-only Lidnight tip line; "
+            "pass --no-promo or set WARD_NO_PROMO=1 / WARD_NO_TIPS=1 to hide it, and it is "
+            "automatically hidden when stdout is piped or redirected, with --json or --share, "
+            "or in CI environments."
+        )
+        for label, sample, expected in (
+            ("valid", valid_tip_sample, []),
+            ("stale_v0174", valid_tip_sample.replace("v0.1.75", "v0.1.74"), ["missing:v0.1.75", "stale:v0.1.74"]),
+            ("missing_no_promo", valid_tip_sample.replace("--no-promo", ""), ["missing:--no-promo"]),
+            ("missing_ward_no_promo", valid_tip_sample.replace("WARD_NO_PROMO=1", ""), ["missing:WARD_NO_PROMO=1"]),
+            ("missing_ward_no_tips", valid_tip_sample.replace("WARD_NO_TIPS=1", ""), ["missing:WARD_NO_TIPS=1"]),
+            (
+                "expiring_half_price",
+                valid_tip_sample + " Half price until Jan 16, 2027 (50% off).",
+                ["expiring:half price", "expiring:50%", "expiring:jan 16, 2027"],
+            ),
+        ):
+            with self.subTest(lidnight_tip_case=label):
+                self.assertEqual(find_lidnight_tip_v0175_violations(sample), expected)
 
         self.assertTrue(SITEMAP_XML.is_file(), msg=f"missing sitemap.xml: {SITEMAP_XML}")
         tree = ET.parse(SITEMAP_XML)
